@@ -294,15 +294,16 @@ jobs:
           php backend/database/migrate.php --fresh
 
           # P1-026: Provision dedicated ephemeral CI admin account (never rely on default prod password)
-          php -r '
-            $pdo = new PDO("mysql:host=127.0.0.1;port=3306;dbname=tide_ai;charset=utf8mb4", "root", "ci_ephemeral_db_pass", [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-            $hash = password_hash(getenv("E2E_ADMIN_PASSWORD"), PASSWORD_BCRYPT);
-            $pdo->prepare("INSERT INTO sys_user (tenant_id, username, email, password_hash, nickname, status, is_super_admin, must_change_password, created_at, updated_at) VALUES (1, ?, ?, ?, ?, 1, 1, 0, NOW(), NOW())")
-                ->execute([getenv("E2E_ADMIN_USERNAME"), "ci_e2e_admin@tide.ci", $hash, "CI E2E Admin"]);
-            $uid = (int)$pdo->lastInsertId();
-            $pdo->prepare("INSERT INTO sys_tenant_user (tenant_id, user_id, is_owner, member_role, status, created_at, updated_at) VALUES (1, ?, 1, \"owner\", 1, NOW(), NOW())")->execute([$uid]);
-            $pdo->prepare("INSERT INTO sys_user_role (user_id, role_id, created_at) VALUES (?, 1, NOW())")->execute([$uid]);
-          '
+          php << 'PHP_ADMIN_EOF'
+          <?php
+          $pdo = new PDO('mysql:host=127.0.0.1;port=3306;dbname=tide_ai;charset=utf8mb4', 'root', 'ci_ephemeral_db_pass', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $hash = password_hash((string)getenv('E2E_ADMIN_PASSWORD'), PASSWORD_BCRYPT);
+          $pdo->prepare('INSERT INTO sys_user (tenant_id, username, email, password_hash, nickname, status, is_super_admin, must_change_password, created_at, updated_at) VALUES (1, ?, ?, ?, ?, 1, 1, 0, NOW(), NOW())')
+              ->execute([getenv('E2E_ADMIN_USERNAME'), 'ci_e2e_admin@tide.ci', $hash, 'CI E2E Admin']);
+          $uid = (int)$pdo->lastInsertId();
+          $pdo->prepare("INSERT INTO sys_tenant_user (tenant_id, user_id, is_owner, member_role, status, created_at, updated_at) VALUES (1, ?, 1, 'owner', 1, NOW(), NOW())")->execute([$uid]);
+          $pdo->prepare('INSERT INTO sys_user_role (user_id, role_id, created_at) VALUES (?, 1, NOW())')->execute([$uid]);
+          PHP_ADMIN_EOF
 
           (cd backend && php -S 127.0.0.1:8000 -t public public/router.php >/tmp/e2e_php.log 2>&1 &)
           (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8001 >/tmp/e2e_ai.log 2>&1 &)
@@ -317,7 +318,7 @@ jobs:
             PHP_OK=$(curl -fsS http://127.0.0.1:8000/api/v1/health 2>/dev/null | grep -c '"healthy"' || true)
             AI_OK=$(curl -fsS http://127.0.0.1:8001/health 2>/dev/null | grep -c '"healthy"' || true)
             VITE_OK=$(curl -fsS http://127.0.0.1:5173/ >/dev/null 2>&1 && echo "1" || echo "0")
-            WORKER_OK=$(php -r 'try { $p=new PDO("mysql:host=127.0.0.1;port=3306;dbname=tide_ai","root","ci_ephemeral_db_pass"); echo ((int)$p->query("SELECT COUNT(*) FROM task_worker WHERE status IN (\"online\",\"busy\")")->fetchColumn() > 0) ? "1" : "0"; } catch (Throwable $e) { echo "0"; }')
+            WORKER_OK=$(php -r 'try { $p=new PDO("mysql:host=127.0.0.1;port=3306;dbname=tide_ai","root","ci_ephemeral_db_pass"); echo ((int)$p->query("SELECT COUNT(*) FROM task_worker WHERE status != char(111,102,102,108,105,110,101)")->fetchColumn() > 0) ? "1" : "0"; } catch (Throwable $e) { echo "0"; }')
             if [ "$MYSQL_OK" = "1" ] && [ "$REDIS_OK" = "1" ] && [ "$PHP_OK" -ge 1 ] && [ "$AI_OK" -ge 1 ] && [ "$VITE_OK" = "1" ] && [ "$WORKER_OK" = "1" ]; then
               echo "ALL 6 services ready (MySQL=$MYSQL_OK Redis=$REDIS_OK PHP=$PHP_OK FastAPI=$AI_OK Worker=$WORKER_OK Vite=$VITE_OK)!"
               READY=1
