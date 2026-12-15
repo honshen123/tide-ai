@@ -41,7 +41,7 @@
         <el-input v-model="basePrompt" placeholder="商品核心外观描述（锁定款式结构）" class="flex-1" />
       </div>
 
-      <el-table :data="skus" size="small" border max-height="320" :row-class-name="tableRowClassName">
+      <el-table ref="skuTableRef" :data="skus" size="small" border max-height="320" :row-class-name="tableRowClassName">
         <el-table-column label="#" width="44" align="center">
           <template #default="{ $index }">{{ $index + 1 }}</template>
         </el-table-column>
@@ -163,6 +163,7 @@ const aspectRatio = ref('1:1')
 const submitting = ref(false)
 const parsing = ref(false)
 const highlightedRow = ref<number | null>(null)
+const skuTableRef = ref<any>(null)
 const activeTask = ref<any>(null)
 let timer: any = null
 
@@ -213,7 +214,11 @@ function tableRowClassName({ rowIndex }: { rowIndex: number }) {
 
 function focusRow(index: number) {
   highlightedRow.value = index
-  ElMessage.warning(`已定位至第 ${index + 1} 行：${rowErrorMap.value[index]?.join('；')}`)
+  const rows = skuTableRef.value?.$el?.querySelectorAll('.el-table__body-wrapper tbody tr')
+  if (rows && rows[index]) {
+    rows[index].scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+  ElMessage.warning(`已滚动定位至第 ${index + 1} 行：${rowErrorMap.value[index]?.join('；')}`)
 }
 
 function addSku() {

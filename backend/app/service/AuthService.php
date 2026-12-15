@@ -47,7 +47,56 @@ class AuthService
             throw new BizException('该邮箱已被注册', 40902, 409);
         }
 
+        $inviteCode = trim((string)($input['invite_code'] ?? ''));
+
         $creditService = new CreditService();
+
+        // 若携带团队邀请码，则加入邀请方所属租户（校验有效期与成员配额），并标记邀请已接受
+        if ($inviteCode !== '') {
+            $created = Db::transaction(function () use ($username, $email, $password, $nickname, $inviteCode) {
+                $inv = Db::name('sys_team_invitation')->where('invite_code', $inviteCode)->lock(true)->find();
+                if (!$inv || $inv['status'] !== 'pending' || strtotime((string)$inv['expires_at']) < time()) {
+                    throw new BizException('团队邀请码无效、已撤销或已过期', 42217, 422);
+                }
+                $tenantId = (int)$inv['tenant_id'];
+                $tenant = Db::name('sys_tenant')->where('id', $tenantId)->whereNull('deleted_at')->find();
+                if (!$tenant || (int)$tenant['status'] !== 1) {
+                    throw new BizException('邀请方商家空间已停用', 40313, 403);
+                }
+                $currentMembers = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
+                if ($currentMembers >= (int)($tenant['max_members'] ?? 5)) {
+                    throw new BizException('邀请方商家团队成员数量已达配额上限', 40325, 403);
+                }
+                $now = date('Y-m-d H:i:s');
+                $userId = (int)Db::name('sys_user')->insertGetId([
+                    'tenant_id'      => $tenantId,
+                    'username'       => $username,
+                    'email'          => $email,
+                    'password_hash'  => password_hash($password, PASSWORD_BCRYPT),
+                    'nickname'       => $nickname,
+                    'is_super_admin' => 0,
+                    'status'         => 1,
+                    'created_at'     => $now,
+                    'updated_at'     => $now,
+                ]);
+                Db::name('sys_tenant_user')->insert([
+                    'tenant_id'   => $tenantId,
+                    'user_id'     => $userId,
+                    'is_owner'    => 0,
+                    'member_role' => (string)$inv['member_role'],
+                    'status'      => 1,
+                    'created_at'  => $now,
+                    'updated_at'  => $now,
+                ]);
+                $memberRoleId = (int)Db::name('sys_role')->where('code', 'merchant_member')->value('id');
+                if ($memberRoleId > 0) {
+                    Db::name('sys_user_role')->insert(['user_id' => $userId, 'role_id' => $memberRoleId, 'created_at' => $now]);
+                }
+                Db::name('sys_team_invitation')->where('id', $inv['id'])->update(['status' => 'accepted']);
+                return ['user_id' => $userId, 'tenant_id' => $tenantId];
+            });
+            return $this->issueLoginPayload($created['user_id'], $ip, $userAgent);
+        }
 
         $created = Db::transaction(function () use ($username, $email, $password, $companyName, $nickname, $creditService) {
             $freePlan = Db::name('membership_plan')->where('code', 'free')->find();

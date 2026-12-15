@@ -159,6 +159,7 @@
             <el-tag :type="statusTagType(activeTask.status)" size="small">{{ statusLabel(activeTask.status) }}</el-tag>
           </div>
           <div class="flex items-center gap-2">
+            <el-button size="small" plain @click="versionDrawer = true">历史版本 ({{ historyList.length }})</el-button>
             <el-button v-if="(activeTask.results?.length || 0) >= 2" size="small" plain @click="compareVisible = true">多图对比</el-button>
             <el-button v-if="activeTask.results?.length" size="small" type="primary" plain @click="downloadZip(activeTask.task_no)">
               打包下载 ZIP
@@ -326,6 +327,38 @@
       </template>
     </el-dialog>
 
+    <!-- 历史版本抽屉（支持版本回溯恢复与跨版本对比） -->
+    <el-drawer v-model="versionDrawer" title="创作历史版本记录" size="420px">
+      <div class="space-y-3">
+        <div
+          v-for="(item, idx) in historyList"
+          :key="item.task_no"
+          class="p-3 rounded-xl border border-[#E8EAF0] bg-[#FAFBFD] space-y-2"
+        >
+          <div class="flex items-center justify-between">
+            <el-tag size="small" type="primary">v{{ historyList.length - idx }}</el-tag>
+            <span class="text-[11px] text-[#9096A5]">{{ item.created_at }}</span>
+          </div>
+          <div class="flex gap-2.5 items-start">
+            <img
+              v-if="item.results?.[0]"
+              :src="item.results[0].thumbnail_url || item.results[0].file_url"
+              class="w-16 h-16 rounded-lg object-cover border shrink-0"
+            />
+            <div class="min-w-0 flex-1 text-xs space-y-1">
+              <div class="font-medium text-[#20232B] line-clamp-2">{{ item.prompt }}</div>
+              <div class="text-[11px] text-[#9096A5]">{{ item.model_code }} · {{ statusLabel(item.status) }}</div>
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-1">
+            <el-button size="small" plain @click="restoreVersion(item)">恢复此版本参数</el-button>
+            <el-button size="small" type="primary" plain @click="viewVersion(item)">切换画布查看</el-button>
+          </div>
+        </div>
+        <el-empty v-if="historyList.length === 0" description="暂无历史版本" />
+      </div>
+    </el-drawer>
+
     <AssetPickerDialog v-model="pickerVisible" :max-select="4" @confirm="onPickAssets" />
   </div>
 </template>
@@ -356,6 +389,7 @@ const activeTask = ref<any>(null)
 const historyList = ref<any[]>([])
 const templates = ref<any[]>([])
 const compareVisible = ref(false)
+const versionDrawer = ref(false)
 const inpaintVisible = ref(false)
 const inpaintTarget = ref<any>(null)
 const inpaintPrompt = ref('')
@@ -561,11 +595,22 @@ async function submitInpaint() {
   }
   submittingInpaint.value = true
   try {
+    // 将 Canvas 涂抹蒙版真实导出为 PNG 并上传至租户资产库
+    let maskAssetId: number | undefined
+    if (maskCanvasRef.value) {
+      const blob = await new Promise<Blob | null>((resolve) => maskCanvasRef.value!.toBlob(resolve, 'image/png'))
+      if (blob) {
+        const maskFile = new File([blob], `inpaint_mask_${Date.now()}.png`, { type: 'image/png' })
+        const uploadedMask = await assetApi.upload(maskFile, 'upload')
+        maskAssetId = uploadedMask.id
+      }
+    }
     const res = await generationApi.image({
       model_id: form.model_id,
       title: `[局部重绘] ${inpaintPrompt.value.slice(0, 24)}`,
       prompt: `基于原图进行局部重绘，仅修改指定蒙版区域：${inpaintPrompt.value}，保持未涂抹区域商品主体完全一致`,
       input_asset_ids: inpaintTarget.value?.asset_file_id ? [inpaintTarget.value.asset_file_id] : [],
+      mask_asset_id: maskAssetId,
       resolution: form.resolution,
       aspect_ratio: form.aspect_ratio,
       count: 1,
@@ -574,11 +619,24 @@ async function submitInpaint() {
     inpaintVisible.value = false
     activeTask.value = res.task
     startPolling(res.task.task_no)
-    ElMessage.success('局部重绘任务已提交队列')
+    ElMessage.success('局部重绘任务（含蒙版文件）已提交队列')
     await authStore.fetchProfile()
   } finally {
     submittingInpaint.value = false
   }
+}
+
+function restoreVersion(item: any) {
+  form.prompt = item.prompt
+  if (item.params?.resolution) form.resolution = item.params.resolution
+  if (item.params?.aspect_ratio) form.aspect_ratio = item.params.aspect_ratio
+  versionDrawer.value = false
+  ElMessage.success('已恢复该历史版本的提示词与生成参数')
+}
+
+function viewVersion(item: any) {
+  activeTask.value = item
+  versionDrawer.value = false
 }
 
 function statusLabel(s: string) {

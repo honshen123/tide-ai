@@ -27,6 +27,9 @@ class OperationsController
         if ($category !== '') {
             $tplQuery->where('category', $category);
         }
+        if ($market !== '') {
+            $tplQuery->where('title|description|prompt_content', 'like', "%{$market}%");
+        }
         $templates = $tplQuery->order('usage_count', 'desc')->select()->toArray();
 
         $dailyRows = Db::name('statistics_daily')

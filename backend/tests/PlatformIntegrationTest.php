@@ -262,15 +262,38 @@ class PlatformIntegrationTest extends TestCase
     /** 第九阶段: 团队邀请/配额、在线设备会话与异常登录检测、真实/AI预测分离趋势、Excel模板下载 */
     public function testStage9TeamInviteDevicesTrendsAndSkuExcel(): void
     {
-        // 1. 团队邀请生成与撤销
+        // 1. 团队邀请生成 -> 受邀人注册加入原租户 -> 重复使用邀请码被拒绝
+        // 先将商家 A 配额提升为 3，验证配额校验与正常邀请加入闭环
+        $aProf = $this->jsonReq('GET', '/api/v1/user/profile', [], $this->merchantAToken);
+        $aTenantId = (int)$aProf['body']['data']['tenant']['id'];
+        $this->jsonReq('PUT', "/api/v1/admin/tenants/{$aTenantId}", ['max_members' => 3], $this->adminToken);
+
         $inv = $this->jsonReq('POST', '/api/v1/user/team/invitations', [
             'email'       => 'designer@brand.com',
             'member_role' => 'operator',
         ], $this->merchantAToken);
         $this->assertSame(201, $inv['status']);
-        $invId = (int)$inv['body']['data']['id'];
+        $inviteCode = (string)$inv['body']['data']['invite_code'];
         $this->assertNotEmpty($inv['body']['data']['invite_link']);
-        $this->assertSame(200, $this->jsonReq('DELETE', "/api/v1/user/team/invitations/{$invId}", [], $this->merchantAToken)['status']);
+
+        $sfx = bin2hex(random_bytes(4));
+        $joined = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'    => "inv_{$sfx}",
+            'email'       => "inv_{$sfx}@brand.com",
+            'password'    => 'InvitePass@123',
+            'invite_code' => $inviteCode,
+        ]);
+        $this->assertSame(201, $joined['status']);
+        $this->assertSame($aTenantId, (int)$joined['body']['data']['profile']['tenant']['id']);
+
+        // 同一邀请码不可重复使用
+        $reuse = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'    => "inv2_{$sfx}",
+            'email'       => "inv2_{$sfx}@brand.com",
+            'password'    => 'InvitePass@123',
+            'invite_code' => $inviteCode,
+        ]);
+        $this->assertSame(422, $reuse['status']);
 
         // 2. 在线设备会话 + 登录异常结构
         $sess = $this->jsonReq('GET', '/api/v1/user/sessions', [], $this->merchantAToken);

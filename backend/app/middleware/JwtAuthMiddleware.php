@@ -41,11 +41,14 @@ class JwtAuthMiddleware
         } catch (Throwable) {
         }
 
-        // 检查在线设备会话是否已被强制下线
+        // 检查在线设备会话是否已被强制下线，并更新最近活跃时间
         if ($jti !== '') {
             $sess = Db::name('sys_user_session')->where('jti', $jti)->find();
             if ($sess && $sess['revoked_at'] !== null) {
                 throw new BizException('当前设备会话已被强制下线，请重新登录', 40104, 401);
+            }
+            if ($sess && (time() - strtotime((string)$sess['last_active_at'])) >= 60) {
+                Db::name('sys_user_session')->where('id', $sess['id'])->update(['last_active_at' => date('Y-m-d H:i:s')]);
             }
         }
 

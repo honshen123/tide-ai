@@ -70,7 +70,8 @@
         </el-form>
 
         <el-form v-else ref="regRef" :model="regForm" :rules="regRules" label-position="top" @submit.prevent="submitRegister">
-          <el-form-item label="店铺/企业名称" prop="company_name">
+          <el-alert v-if="regForm.invite_code" type="success" show-icon :closable="false" class="!mb-3" :title="`您正通过团队邀请码 (${regForm.invite_code}) 加入商家空间`" />
+          <el-form-item v-if="!regForm.invite_code" label="店铺/企业名称" prop="company_name">
             <el-input v-model="regForm.company_name" size="large" placeholder="例如：星海女装跨境旗舰店" />
           </el-form-item>
           <el-form-item label="登录用户名" prop="username">
@@ -92,12 +93,13 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -107,7 +109,16 @@ const loginRef = ref<FormInstance>()
 const regRef = ref<FormInstance>()
 
 const loginForm = reactive({ username: '', password: '' })
-const regForm = reactive({ company_name: '', username: '', email: '', password: '' })
+const regForm = reactive({ company_name: '', username: '', email: '', password: '', invite_code: '' })
+
+onMounted(() => {
+  const qInv = route?.query?.invite
+  const inv = typeof qInv === 'string' ? qInv.trim() : ''
+  if (inv) {
+    regForm.invite_code = inv
+    mode.value = 'register'
+  }
+})
 
 const loginRules = {
   username: [{ required: true, message: '请输入用户名或邮箱', trigger: 'blur' }],

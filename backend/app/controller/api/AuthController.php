@@ -208,6 +208,12 @@ class AuthController
     public function createInvitation(Request $request): Response
     {
         $tenantId = (int)$request->tenantId;
+        $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
+        $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
+        $maxMembers = (int)($tenant['max_members'] ?? 5);
+        if ($currentCount >= $maxMembers) {
+            throw new BizException("当前团队成员已达配额上限 ({$maxMembers} 人)，无法继续邀请", 40325, 403);
+        }
         $email = strtolower(trim((string)$request->post('email', '')));
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             throw new BizException('请输入有效的被邀请人邮箱', 42219, 422);

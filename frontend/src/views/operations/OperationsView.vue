@@ -145,8 +145,9 @@
               <el-tag v-if="row.is_current" size="small" type="success" class="ml-1.5">当前设备</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="ip" label="登录 IP" width="130" />
-          <el-table-column prop="created_at" label="登录时间" width="165" />
+          <el-table-column prop="ip" label="登录 IP" width="125" />
+          <el-table-column prop="last_active_at" label="最近活跃" width="160" />
+          <el-table-column prop="created_at" label="登录时间" width="160" />
           <el-table-column prop="expires_at" label="会话过期" width="165" />
           <el-table-column label="操作" width="110">
             <template #default="{ row }">
