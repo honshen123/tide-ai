@@ -65,41 +65,20 @@
 
         <div v-if="authStore.isAdmin">
           <div class="px-3 mb-2 text-[11px] font-medium text-[#A0A6B5]">管理</div>
-          <button
-            type="button"
-            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition mb-1"
+          <router-link
+            v-for="item in adminNav"
+            :key="item.path"
+            :to="item.path"
+            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition mb-1"
             :class="
-              route.path.startsWith('/admin')
-                ? 'bg-white text-[#3E5BFF] shadow-xs'
+              isActive(item.path)
+                ? 'bg-[#3E5BFF] text-white shadow-[0_4px_12px_rgba(62,91,255,0.28)]'
                 : 'text-[#2C313D] hover:bg-white/70'
             "
-            @click="adminExpanded = !adminExpanded"
           >
-            <span class="flex items-center gap-3">
-              <el-icon :size="17"><Setting /></el-icon>
-              <span>SaaS 运营中心</span>
-            </span>
-            <el-icon :size="12" class="transition-transform" :class="adminExpanded ? 'rotate-180' : ''">
-              <ArrowDown />
-            </el-icon>
-          </button>
-
-          <div v-show="adminExpanded" class="pl-3 space-y-1">
-            <router-link
-              v-for="sub in adminSubNav"
-              :key="sub.path"
-              :to="sub.path"
-              class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition"
-              :class="
-                isActive(sub.path)
-                  ? 'bg-[#3E5BFF] text-white shadow-[0_4px_12px_rgba(62,91,255,0.28)]'
-                  : 'text-[#525866] hover:bg-white/70 hover:text-[#20232B]'
-              "
-            >
-              <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="isActive(sub.path) ? 'bg-white' : 'bg-[#C2C7D4]'" />
-              <span>{{ sub.label }}</span>
-            </router-link>
-          </div>
+            <el-icon :size="17"><component :is="item.icon" /></el-icon>
+            <span>{{ item.label }}</span>
+          </router-link>
         </div>
       </nav>
 
@@ -207,22 +186,30 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown,
   Bell,
   Calendar,
+  Coin,
+  Cpu,
   CreditCard,
+  DataAnalysis,
   FolderOpened,
   HomeFilled,
+  List,
   Monitor,
   PictureFilled,
   Setting,
+  Shop,
+  Tickets,
   TrendCharts,
   User,
+  UserFilled,
   VideoCameraFilled,
+  Wallet,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api'
@@ -251,27 +238,17 @@ const spaceNav = [
   { path: '/billing', label: '套餐与积分', icon: CreditCard },
 ]
 
-const adminSubNav = [
-  { path: '/admin/dashboard', label: '控制台看板' },
-  { path: '/admin/tenants', label: '商家管理' },
-  { path: '/admin/users', label: '用户管理' },
-  { path: '/admin/models', label: '模型与密钥中心' },
-  { path: '/admin/tasks', label: '任务与队列监控' },
-  { path: '/admin/credits', label: '积分与规则' },
-  { path: '/admin/orders', label: '套餐与订单' },
-  { path: '/admin/payments', label: '支付渠道配置' },
-  { path: '/admin/settings', label: '系统配置' },
+const adminNav = [
+  { path: '/admin/dashboard', label: '控制台看板', icon: DataAnalysis },
+  { path: '/admin/tenants', label: '商家管理', icon: Shop },
+  { path: '/admin/users', label: '用户管理', icon: UserFilled },
+  { path: '/admin/models', label: '模型与密钥中心', icon: Cpu },
+  { path: '/admin/tasks', label: '任务与队列监控', icon: List },
+  { path: '/admin/credits', label: '积分与规则', icon: Coin },
+  { path: '/admin/orders', label: '套餐与订单', icon: Tickets },
+  { path: '/admin/payments', label: '支付渠道配置', icon: Wallet },
+  { path: '/admin/settings', label: '系统配置', icon: Setting },
 ]
-
-const adminExpanded = ref(route.path.startsWith('/admin'))
-watch(
-  () => route.path,
-  (p) => {
-    if (p.startsWith('/admin')) {
-      adminExpanded.value = true
-    }
-  }
-)
 
 const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创作')
 const shortPlanName = computed(() => {
