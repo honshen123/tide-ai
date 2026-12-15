@@ -407,3 +407,128 @@ def test_stage9_sku_excel_template_and_row_validation():
     assert exp_resp.status_code == 200
     csv_out = _b64.b64decode(exp_resp.json()["content_b64"]).decode("utf-8-sig")
     assert "'=CMD|" in csv_out
+
+
+def test_p1018_outbox_wal_health_disk_monitor_and_backup_restore(tmp_path):
+    """P1-018: SQLite WAL 健康检查、磁盘容量监控与在线热备份/恢复闭环"""
+    from app.workers.callback_outbox import CallbackOutboxStore
+
+    db_file = tmp_path / "outbox.db"
+    bak_file = tmp_path / "outbox_backup.db"
+    store = CallbackOutboxStore(db_path=str(db_file))
+
+    wal = store.check_wal_health()
+    assert wal["healthy"] is True
+    assert wal["journal_mode"].lower() == "wal"
+
+    disk_ok = store.check_disk_space(min_free_mb=1)
+    assert disk_ok["healthy"] is True
+    disk_low = store.check_disk_space(min_free_mb=999_999_999)
+    assert disk_low["healthy"] is False
+
+    ev_id = "ev_p1018_backup_test"
+    assert store.enqueue(ev_id, "TSK_BAK_1", "http://127.0.0.1:8000/api/v1/internal/worker/callback", {"event": "task_finished"}) is True
+    store.backup_to(str(bak_file))
+    assert bak_file.is_file()
+
+    # 模拟本地数据损坏/丢失后从热备份恢复
+    with store._connect() as conn:
+        conn.execute("DELETE FROM ai_worker_callback_outbox WHERE event_id = ?", (ev_id,))
+    assert store.get_by_event_id(ev_id) is None
+
+    assert store.restore_from(str(bak_file)) is True
+    restored = store.get_by_event_id(ev_id)
+    assert restored is not None
+    assert restored["task_no"] == "TSK_BAK_1"
+
+
+def test_p1019_outbox_lock_token_ownership_and_recovery_history(tmp_path):
+    """P1-019: Outbox 锁所有权校验（旧 Worker A 超时后无权覆盖新 Worker B 状态）与死信恢复历史保留"""
+    from app.workers.callback_outbox import CallbackOutboxStore
+
+    store = CallbackOutboxStore(db_path=str(tmp_path / "lock_owner.db"))
+    ev_id = "ev_p1019_ownership"
+    store.enqueue(ev_id, "TSK_LOCK_1", "http://127.0.0.1:8000/api/v1/internal/worker/callback", {"event": "task_finished"}, max_retries=1)
+
+    # 1. Worker A 领取并获得 token_a
+    claim_a = store.claim_due("worker-A", limit=5, lock_seconds=10)
+    assert len(claim_a) == 1
+    token_a = claim_a[0]["lock_token"]
+    assert token_a.startswith("worker-A:")
+    assert store.renew_lock(ev_id, token_a, extend_seconds=15) is True
+
+    # 2. 模拟 Worker A 处理超过锁定时间 -> Worker B 重新领取获得新 token_b
+    with store._connect() as conn:
+        conn.execute("UPDATE ai_worker_callback_outbox SET locked_until = ? WHERE event_id = ?", (time.time() - 5, ev_id))
+    claim_b = store.claim_due("worker-B", limit=5, lock_seconds=30)
+    assert len(claim_b) == 1
+    token_b = claim_b[0]["lock_token"]
+    assert token_b != token_a
+
+    # 3. 过期旧 Worker A 返回成功/失败/续租 -> 全部被拒绝，绝不能覆盖 Worker B 状态
+    assert store.renew_lock(ev_id, token_a, extend_seconds=30) is False
+    assert store.mark_succeeded(ev_id, token_a) is False
+    assert store.mark_failed(ev_id, "stale worker error", lock_token=token_a) == "stale_token"
+    mid = store.get_by_event_id(ev_id)
+    assert mid["status"] == "processing"
+    assert mid["locked_by"] == "worker-B"
+    assert mid["lock_token"] == token_b
+
+    # 4. 新 Worker B 持合法 token_b 标记成功 -> 生效
+    assert store.mark_succeeded(ev_id, token_b) is True
+    final_rec = store.get_by_event_id(ev_id)
+    assert final_rec["status"] == "succeeded"
+
+    # 5. 死信人工恢复保留完整 recovery_history 审计记录
+    ev_dlq = "ev_p1019_dlq"
+    store.enqueue(ev_dlq, "TSK_DLQ_1", "http://127.0.0.1:8000/api/v1/internal/worker/callback", {"event": "task_finished"}, max_retries=1)
+    c_dlq = store.claim_due("worker-C", limit=5, lock_seconds=30)
+    assert store.mark_failed(ev_dlq, "HTTP 503 upstream down", lock_token=c_dlq[0]["lock_token"]) == "dead_letter"
+    assert store.recover_dead_letter(ev_dlq, operator="release-ops", reason="backend_recovered") is True
+    dlq_rec = store.get_by_event_id(ev_dlq)
+    assert dlq_rec["status"] == "pending"
+    hist = json.loads(dlq_rec["recovery_history"])
+    assert len(hist) == 1
+    assert hist[0]["operator"] == "release-ops"
+    assert hist[0]["reason"] == "backend_recovered"
+    assert hist[0]["previous_error"] == "HTTP 503 upstream down"
+
+
+def test_section7_stability_multithread_concurrency_and_provider_error_handling():
+    """Section 7: 多线程并发争抢压测与模型 API 异常（超时/限流/5xx）显式失败验证"""
+    import concurrent.futures
+
+    worker = TideQueueWorker(worker_id="worker-stress")
+    tenant_id = 887766
+    model_code = "stress-model-v112"
+    keys = (
+        f"{worker.prefix}slots:global",
+        f"{worker.prefix}slots:tenant:{tenant_id}",
+        f"{worker.prefix}slots:model:{model_code}",
+    )
+    for k in keys:
+        worker.redis.delete(k)
+
+    acquired_tokens = []
+    try:
+        def _try_acquire(_idx: int):
+            return worker.acquire_concurrency(tenant_id, model_code, model_limit=4, tenant_limit=3, global_limit=6, slot_ttl=60)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(_try_acquire, range(8)))
+
+        acquired_tokens = [tok for tok in results if tok is not None]
+        # 8 个并发请求争抢 tenant_limit=3，必须精确放行 3 个且零泄漏
+        assert len(acquired_tokens) == 3
+        snap = worker.get_concurrency_snapshot(tenant_id, model_code)
+        assert snap["tenant"] == 3
+        assert snap["model"] == 3
+
+        for tok in acquired_tokens:
+            worker.release_concurrency(tenant_id, model_code, tok)
+        snap_end = worker.get_concurrency_snapshot(tenant_id, model_code)
+        assert snap_end["tenant"] == 0
+        assert snap_end["model"] == 0
+    finally:
+        for k in keys:
+            worker.redis.delete(k)

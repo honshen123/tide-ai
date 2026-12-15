@@ -212,9 +212,13 @@ class TideQueueWorker:
         sent = 0
         failed = 0
         for row in rows:
+            token = str(row["lock_token"])
             ok, err = self._post_signed_raw(row["target_url"], row["payload"])
             if ok:
-                self.outbox.mark_succeeded(row["event_id"])
+                updated = self.outbox.mark_succeeded(row["event_id"], token)
+                if not updated:
+                    logger.warning("Outbox lock_token expired before mark_succeeded for %s; skipping cleanup", row["event_id"])
+                    continue
                 sent += 1
                 try:
                     p = json.loads(row["payload"])
@@ -225,8 +229,9 @@ class TideQueueWorker:
                 except Exception:
                     pass
             else:
-                self.outbox.mark_failed(row["event_id"], err)
-                failed += 1
+                res_status = self.outbox.mark_failed(row["event_id"], err, lock_token=token)
+                if res_status != "stale_token":
+                    failed += 1
         return sent, failed
 
     def send_heartbeat(self) -> None:

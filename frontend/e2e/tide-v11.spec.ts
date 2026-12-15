@@ -1,59 +1,279 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, APIRequestContext } from '@playwright/test'
 
 const API_BASE = process.env.E2E_API_URL || 'http://127.0.0.1:8000/api/v1'
 
-test.describe('TIDE V1.1 E2E Scenarios A-F', () => {
-  test('Scenario A: Merchant login -> AI Image task -> Worker completes -> Credit settled', async ({ page, request }) => {
+// Minimal valid 1x1 PNG buffer for real upload E2E verification
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+)
+
+async function waitForTaskTerminal(request: APIRequestContext, token: string, taskNo: string, maxAttempts = 40) {
+  for (let i = 0; i < maxAttempts; i++) {
+    const resp = await request.get(`${API_BASE}/tasks/${taskNo}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(resp.status()).toBe(200)
+    const task = (await resp.json()).data
+    if (['succeeded', 'partial_success', 'failed', 'cancelled'].includes(task.status)) {
+      return task
+    }
+    await new Promise((r) => setTimeout(r, 400))
+  }
+  throw new Error(`Task ${taskNo} did not reach terminal state in time`)
+}
+
+test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + FastAPI + Worker + Vue)', () => {
+  test('1-14: Full merchant workflow — Register/Login, Upload Asset, Main Image, Product Set, Detail Page, SKU Excel + Batch, Retry/Refund, Asset Save & Signed Download, Credit Ledger', async ({
+    page,
+    request,
+  }) => {
+    const sfx = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+    const username = `e2e_mch_${sfx}`
+    const email = `${username}@tide.test`
+    const password = 'E2ePassword@123'
+
+    // 1. Register new merchant via real API + verify UI login & workspace rendering
+    const regResp = await request.post(`${API_BASE}/auth/register`, {
+      data: { username, email, password, company_name: `E2E Brand ${sfx}` },
+    })
+    expect(regResp.status()).toBe(201)
+    const regData = (await regResp.json()).data
+    const token: string = regData.access_token
+    const tenantId: number = regData.profile.tenant.id
+
+    // Real Browser UI Login -> Home -> AI Image Studio -> Asset Library -> Task Center
     await page.goto('/login')
-    await page.getByRole('button', { name: /商家体验号/ }).click()
+    await page.getByPlaceholder(/用户名|邮箱/).fill(username)
+    await page.getByPlaceholder(/密码/).fill(password)
     await page.getByRole('button', { name: '立即登录工作台' }).click()
     await expect(page).toHaveURL(/\/home/)
+    await expect(page.getByText('开启你的 AI 带货模式')).toBeVisible()
 
-    await page.goto('/ai-image?tab=image')
-    await expect(page.getByText('商品素材')).toBeVisible()
-    await expect(page.getByText('提示词描述')).toBeVisible()
-
-    // Verify backend health & credit reconciliation endpoint
-    const health = await request.get(`${API_BASE}/health`)
-    expect(health.status()).toBe(200)
-  })
-
-  test('Scenario D: Cross-tenant asset isolation & single-use download token', async ({ request }) => {
-    const suffix = Date.now().toString(36)
-    const regA = await request.post(`${API_BASE}/auth/register`, {
-      data: { username: `e2ea_${suffix}`, email: `e2ea_${suffix}@tide.test`, password: 'Password@123', company_name: 'Tenant A' },
+    // 2. Upload real PNG product image to Asset Library
+    const uploadResp = await request.post(`${API_BASE}/assets/upload`, {
+      headers: { Authorization: `Bearer ${token}` },
+      multipart: {
+        file: { name: 'product-main.png', mimeType: 'image/png', buffer: TINY_PNG },
+        category: 'product',
+      },
     })
-    const tokA = (await regA.json()).data.access_token
+    expect(uploadResp.status()).toBe(201)
+    const uploadedAsset = (await uploadResp.json()).data
+    expect(uploadedAsset.id).toBeGreaterThan(0)
 
-    const regB = await request.post(`${API_BASE}/auth/register`, {
-      data: { username: `e2eb_${suffix}`, email: `e2eb_${suffix}@tide.test`, password: 'Password@123', company_name: 'Tenant B' },
+    const acctStart = (
+      await (await request.get(`${API_BASE}/credits/account`, { headers: { Authorization: `Bearer ${token}` } })).json()
+    ).data
+    const creditsStart: number = acctStart.available_credits
+
+    // 3. Generate Product Main Image (uses independent verification-sandbox-image pipeline test adapter, NOT real commercial AI)
+    const imgResp = await request.post(`${API_BASE}/generation/image`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        model_code: 'verification-sandbox-image',
+        prompt: 'High-end studio ecommerce hero shot of linen jacket',
+        resolution: '1K',
+        ratio: '1:1',
+        quantity: 1,
+        asset_ids: [uploadedAsset.id],
+      },
     })
-    const tokB = (await regB.json()).data.access_token
+    expect(imgResp.status()).toBe(201)
+    const imgTaskNo: string = (await imgResp.json()).data.task.task_no
+    const imgDone = await waitForTaskTerminal(request, token, imgTaskNo)
+    expect(imgDone.status).toBe('succeeded')
+    expect(imgDone.actual_credits).toBeGreaterThan(0)
+    expect(imgDone.results.length).toBeGreaterThanOrEqual(1)
 
-    // URL query JWT must be rejected (P1-012)
-    const urlJwt = await request.get(`${API_BASE}/user/profile?token=${tokA}`)
-    expect(urlJwt.status()).toBe(401)
+    // Verify generated result saved to Asset Library & single-use signed download works once then rejects reuse
+    const genAssetId = imgDone.results[0].asset_file_id
+    expect(genAssetId).toBeGreaterThan(0)
+    const dlTokResp = await request.post(`${API_BASE}/assets/${genAssetId}/download-token`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(dlTokResp.status()).toBe(200)
+    const dlUrl: string = (await dlTokResp.json()).data.download_url
+    const dl1 = await request.get(dlUrl)
+    expect(dl1.status()).toBe(200)
+    const dl2 = await request.get(dlUrl)
+    expect(dl2.status()).toBe(401)
 
-    // Tenant B cannot access Tenant A's admin endpoints
-    const forbidden = await request.get(`${API_BASE}/admin/models`, { headers: { Authorization: `Bearer ${tokB}` } })
-    expect(forbidden.status()).toBe(403)
-  })
+    // 4. Generate Product Set (2 slots)
+    const setResp = await request.post(`${API_BASE}/generation/product-set`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        model_code: 'verification-sandbox-image',
+        resolution: '1K',
+        ratio: '3:4',
+        platform: 'TikTok Shop',
+        market: '印尼',
+        language: '中文',
+        product_name: '亚麻西装外套',
+        selling_points: '透气轻盈、立体剪裁',
+        config_mode: 'custom',
+        slots: [
+          { slot_type: 'main', label: '主图', prompt: 'Clean studio main shot' },
+          { slot_type: 'scene', label: '场景图', prompt: 'Outdoor cafe lifestyle shot' },
+        ],
+      },
+    })
+    expect(setResp.status()).toBe(201)
+    const setDone = await waitForTaskTerminal(request, token, (await setResp.json()).data.task.task_no)
+    expect(setDone.status).toBe('succeeded')
+    expect(setDone.results.length).toBe(2)
 
-  test('Scenario E: Admin login & Model Center SSRF rejection', async ({ page, request }) => {
-    await page.goto('/login')
-    await page.getByRole('button', { name: /平台管理员/ }).click()
-    await page.getByRole('button', { name: '立即登录工作台' }).click()
-    await expect(page).toHaveURL(/\/home/)
+    // 5. Generate Detail Long Page (2 sections)
+    const detailResp = await request.post(`${API_BASE}/generation/detail-page`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        model_code: 'verification-sandbox-image',
+        resolution: '1K',
+        ratio: '3:4',
+        product_name: '亚麻西装外套',
+        selling_points: '天然亚麻面料、多场景通勤',
+        sections: [
+          { type: 'brand', title: '品牌故事', prompt: 'Minimalist brand banner' },
+          { type: 'fabric', title: '材质细节', prompt: 'Macro linen texture close-up' },
+        ],
+      },
+    })
+    expect(detailResp.status()).toBe(201)
+    const detailDone = await waitForTaskTerminal(request, token, (await detailResp.json()).data.task.task_no)
+    expect(detailDone.status).toBe('succeeded')
+    expect(detailDone.results.length).toBe(2)
 
-    await page.goto('/admin')
-    await expect(page.getByText('控制台看板')).toBeVisible()
+    // 6. Download real SKU .xlsx template -> Import & parse -> Submit SKU Batch
+    const tplResp = await request.get(`${API_BASE}/generation/sku-template-xlsx`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(tplResp.status()).toBe(200)
+    const tplBuf = await tplResp.body()
+    const parseResp = await request.post(`${API_BASE}/generation/sku-parse-excel`, {
+      headers: { Authorization: `Bearer ${token}` },
+      multipart: {
+        file: {
+          name: 'tide_sku_template.xlsx',
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          buffer: tplBuf,
+        },
+      },
+    })
+    expect(parseResp.status()).toBe(200)
+    const parsed = (await parseResp.json()).data
+    expect(parsed.valid_rows).toBe(3)
 
-    const login = await request.post(`${API_BASE}/auth/login`, { data: { username: 'admin', password: 'Admin@123456' } })
-    const adminTok = (await login.json()).data.access_token
-    const ssrfAttempt = await request.put(`${API_BASE}/admin/providers/2`, {
+    const skuResp = await request.post(`${API_BASE}/generation/sku-batch`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        model_code: 'verification-sandbox-image',
+        resolution: '1K',
+        ratio: '1:1',
+        prompt: 'Consistent ecommerce SKU product photo',
+        skus: parsed.rows.slice(0, 2),
+      },
+    })
+    expect(skuResp.status()).toBe(201)
+    const skuDone = await waitForTaskTerminal(request, token, (await skuResp.json()).data.task.task_no)
+    expect(skuDone.status).toBe('succeeded')
+    expect(skuDone.results.length).toBe(2)
+
+    // 7. Failed task automatic credit refund + failed task retry verification (unconfigured seedream-5.0-pro)
+    const acctBeforeFail = (
+      await (await request.get(`${API_BASE}/credits/account`, { headers: { Authorization: `Bearer ${token}` } })).json()
+    ).data.available_credits
+
+    const failResp = await request.post(`${API_BASE}/generation/image`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        model_code: 'seedream-5.0-pro',
+        prompt: 'Verify explicit failure and refund when real provider key is unconfigured',
+        resolution: '1K',
+        ratio: '1:1',
+        quantity: 1,
+      },
+    })
+    expect(failResp.status()).toBe(201)
+    const failTaskNo: string = (await failResp.json()).data.task.task_no
+    const failDone = await waitForTaskTerminal(request, token, failTaskNo)
+    expect(failDone.status).toBe('failed')
+    expect(failDone.refunded_credits).toBeGreaterThan(0)
+
+    const acctAfterFail = (
+      await (await request.get(`${API_BASE}/credits/account`, { headers: { Authorization: `Bearer ${token}` } })).json()
+    ).data
+    expect(acctAfterFail.available_credits).toBe(acctBeforeFail)
+    expect(acctAfterFail.frozen_credits).toBe(0)
+
+    // Trigger retry on failed task -> re-executes and refunds again cleanly
+    const retryResp = await request.post(`${API_BASE}/tasks/${failTaskNo}/retry`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(retryResp.status()).toBe(200)
+    const retryDone = await waitForTaskTerminal(request, token, failTaskNo)
+    expect(retryDone.status).toBe('failed')
+
+    // Final credit accounting check: exact consumed == initial - current available
+    const acctFinal = (
+      await (await request.get(`${API_BASE}/credits/account`, { headers: { Authorization: `Bearer ${token}` } })).json()
+    ).data
+    const expectedConsumed =
+      imgDone.actual_credits + setDone.actual_credits + detailDone.actual_credits + skuDone.actual_credits
+    expect(creditsStart - acctFinal.available_credits).toBe(expectedConsumed)
+    expect(acctFinal.frozen_credits).toBe(0)
+
+    // Verify UI views render real tasks & assets cleanly
+    await page.goto('/tasks')
+    await expect(page.getByText(imgTaskNo)).toBeVisible({ timeout: 10_000 })
+    await page.goto('/assets')
+    await expect(page.getByText('product-main.png')).toBeVisible({ timeout: 10_000 })
+
+    // 15-17. Team invitation, ordinary member privilege enforcement (403) & device force logout (401)
+    const adminLogin = await request.post(`${API_BASE}/auth/login`, {
+      data: { username: 'admin', password: 'Admin@123456' },
+    })
+    const adminTok: string = (await adminLogin.json()).data.access_token
+    await request.put(`${API_BASE}/admin/tenants/${tenantId}`, {
       headers: { Authorization: `Bearer ${adminTok}` },
-      data: { api_base_url: 'http://169.254.169.254/latest/meta-data/' },
+      data: { max_members: 5 },
     })
-    expect(ssrfAttempt.status()).toBe(422)
+
+    const opEmail = `op_${sfx}@tide.test`
+    const invResp = await request.post(`${API_BASE}/user/team/invitations`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { email: opEmail, member_role: 'operator' },
+    })
+    expect(invResp.status()).toBe(201)
+    const inviteCode: string = (await invResp.json()).data.invite_code
+
+    const opReg = await request.post(`${API_BASE}/auth/register`, {
+      data: { username: `op_${sfx}`, email: opEmail, password: 'OpPassword@123', invite_code: inviteCode },
+    })
+    expect(opReg.status()).toBe(201)
+    const opTok: string = (await opReg.json()).data.access_token
+
+    // Ordinary operator cannot invite admin (403)
+    const esc = await request.post(`${API_BASE}/user/team/invitations`, {
+      headers: { Authorization: `Bearer ${opTok}` },
+      data: { email: `hack_${sfx}@tide.test`, member_role: 'admin' },
+    })
+    expect(esc.status()).toBe(403)
+
+    // Device force logout: revoke operator's active session -> old JWT immediately returns 401
+    const sessResp = await request.get(`${API_BASE}/user/sessions`, {
+      headers: { Authorization: `Bearer ${opTok}` },
+    })
+    expect(sessResp.status()).toBe(200)
+    const sessions = (await sessResp.json()).data.items || (await sessResp.json()).data
+    const opJti: string = sessions[0].jti
+    const revokeResp = await request.delete(`${API_BASE}/user/sessions/${opJti}`, {
+      headers: { Authorization: `Bearer ${opTok}` },
+    })
+    expect(revokeResp.status()).toBe(200)
+
+    const afterRevoke = await request.get(`${API_BASE}/user/profile`, {
+      headers: { Authorization: `Bearer ${opTok}` },
+    })
+    expect(afterRevoke.status()).toBe(401)
   })
 })

@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     WORKER_LEASE_TTL_SECONDS: int = 60
     WORKER_LEASE_RENEW_INTERVAL_SECONDS: int = 20
     WORKER_MAX_RETRIES: int = 3
+    WORKER_OUTBOX_DB_PATH: str = ""
+    WORKER_OUTBOX_MIN_FREE_MB: int = 100
 
     def active_service_secret(self) -> str:
         return (self.INTERNAL_SERVICE_SECRET or self.INTERNAL_WEBHOOK_SECRET or "").strip()
