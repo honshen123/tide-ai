@@ -74,9 +74,9 @@ test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + Fa
         model_code: 'verification-sandbox-image',
         prompt: 'High-end studio ecommerce hero shot of linen jacket',
         resolution: '1K',
-        ratio: '1:1',
-        quantity: 1,
-        asset_ids: [uploadedAsset.id],
+        aspect_ratio: '1:1',
+        count: 1,
+        input_asset_ids: [uploadedAsset.id],
       },
     })
     expect(imgResp.status()).toBe(201)
@@ -94,9 +94,10 @@ test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + Fa
     })
     expect(dlTokResp.status()).toBe(200)
     const dlUrl: string = (await dlTokResp.json()).data.download_url
-    const dl1 = await request.get(dlUrl)
+    const fullDlUrl = new URL(dlUrl, API_BASE).toString()
+    const dl1 = await request.get(fullDlUrl)
     expect(dl1.status()).toBe(200)
-    const dl2 = await request.get(dlUrl)
+    const dl2 = await request.get(fullDlUrl)
     expect(dl2.status()).toBe(401)
 
     // 4. Generate Product Set (2 slots)
@@ -104,8 +105,9 @@ test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + Fa
       headers: { Authorization: `Bearer ${token}` },
       data: {
         model_code: 'verification-sandbox-image',
+        prompt: '亚麻西装外套 TikTok Shop 印尼市场高级轻奢商品套图',
         resolution: '1K',
-        ratio: '3:4',
+        aspect_ratio: '3:4',
         platform: 'TikTok Shop',
         market: '印尼',
         language: '中文',
@@ -113,8 +115,8 @@ test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + Fa
         selling_points: '透气轻盈、立体剪裁',
         config_mode: 'custom',
         slots: [
-          { slot_type: 'main', label: '主图', prompt: 'Clean studio main shot' },
-          { slot_type: 'scene', label: '场景图', prompt: 'Outdoor cafe lifestyle shot' },
+          { slot_type: 'main', slot_label: '主图', prompt: 'Clean studio main shot' },
+          { slot_type: 'scene', slot_label: '场景图', prompt: 'Outdoor cafe lifestyle shot' },
         ],
       },
     })
@@ -128,13 +130,14 @@ test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + Fa
       headers: { Authorization: `Bearer ${token}` },
       data: {
         model_code: 'verification-sandbox-image',
+        prompt: '亚麻西装外套电商详情长图：天然亚麻面料、多场景通勤',
         resolution: '1K',
-        ratio: '3:4',
+        aspect_ratio: '3:4',
         product_name: '亚麻西装外套',
         selling_points: '天然亚麻面料、多场景通勤',
         sections: [
-          { type: 'brand', title: '品牌故事', prompt: 'Minimalist brand banner' },
-          { type: 'fabric', title: '材质细节', prompt: 'Macro linen texture close-up' },
+          { type: 'brand', label: '品牌故事', prompt: 'Minimalist brand banner' },
+          { type: 'fabric', label: '材质细节', prompt: 'Macro linen texture close-up' },
         ],
       },
     })
@@ -264,7 +267,8 @@ test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + Fa
       headers: { Authorization: `Bearer ${opTok}` },
     })
     expect(sessResp.status()).toBe(200)
-    const sessions = (await sessResp.json()).data.items || (await sessResp.json()).data
+    const sessBody = await sessResp.json()
+    const sessions = Array.isArray(sessBody.data) ? sessBody.data : sessBody.data.items
     const opJti: string = sessions[0].jti
     const revokeResp = await request.delete(`${API_BASE}/user/sessions/${opJti}`, {
       headers: { Authorization: `Bearer ${opTok}` },
