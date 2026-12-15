@@ -5,11 +5,9 @@ namespace app\controller\api;
 
 use app\common\ApiResponse;
 use app\common\BizException;
-use app\common\EnvLoader;
+use app\common\ServiceAuth;
 use app\service\ModelCenterService;
-use app\service\StorageService;
 use app\service\TaskQueueService;
-use GuzzleHttp\Client;
 use think\facade\Db;
 use think\Request;
 use think\Response;
@@ -137,13 +135,11 @@ class GenerationController
                 ->whereNull('deleted_at')
                 ->select()
                 ->toArray();
-            $storage = new StorageService();
             foreach ($assets as $a) {
                 $assetPaths[] = [
-                    'id'         => (int)$a['id'],
-                    'name'       => $a['original_name'],
-                    'local_path' => $storage->getAbsolutePath($a['storage_key']),
-                    'file_url'   => $a['file_url'],
+                    'id'          => (int)$a['id'],
+                    'name'        => $a['original_name'],
+                    'storage_key' => $a['storage_key'],
                 ];
             }
         }
@@ -156,18 +152,14 @@ class GenerationController
             ->value('id');
         $runtime = $llmModelId > 0 ? (new ModelCenterService())->resolveModelRuntimeConfig($llmModelId) : null;
 
-        $aiUrl = rtrim((string)EnvLoader::get('AI_SERVICE_URL', 'http://127.0.0.1:8001'), '/');
         try {
-            $client = new Client(['timeout' => 45]);
-            $resp = $client->post("{$aiUrl}/internal/assist", [
-                'json' => [
-                    'action'        => $action,
-                    'payload'       => $payload,
-                    'assets'        => $assetPaths,
-                    'model_runtime' => $runtime,
-                ],
-            ]);
-            $body = json_decode((string)$resp->getBody(), true) ?: [];
+            $body = ServiceAuth::postToAiService('/internal/assist', [
+                'action'        => $action,
+                'tenant_id'     => $tenantId,
+                'payload'       => $payload,
+                'assets'        => $assetPaths,
+                'model_runtime' => $runtime,
+            ], 45.0);
             return ApiResponse::success($body);
         } catch (Throwable $e) {
             throw new BizException('AI 辅助服务暂时不可用: ' . $e->getMessage(), 50310, 503);

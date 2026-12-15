@@ -4,10 +4,8 @@ declare(strict_types=1);
 namespace app\controller\api;
 
 use app\common\ApiResponse;
-use app\common\BizException;
-use app\common\Crypto;
-use app\common\EnvLoader;
 use app\common\RedisClient;
+use app\common\ServiceAuth;
 use app\service\TaskQueueService;
 use think\facade\Db;
 use think\Request;
@@ -38,19 +36,16 @@ class InternalController
     public function workerCallback(Request $request): Response
     {
         $rawBody = $request->getInput();
-        $sig = (string)$request->header('x-tide-signature', '');
-        $res = (new TaskQueueService())->handleWorkerCallback($rawBody, $sig);
+        // P0-001: 强制验证内部服务 HMAC-SHA256 签名 + 时间窗 + Redis Nonce 防重放
+        ServiceAuth::verifyIncomingRequest($request, $rawBody);
+        $res = (new TaskQueueService())->handleVerifiedWorkerCallback($rawBody);
         return ApiResponse::success($res);
     }
 
     public function workerHeartbeat(Request $request): Response
     {
         $rawBody = $request->getInput();
-        $sig = (string)$request->header('x-tide-signature', '');
-        $secret = (string)EnvLoader::get('INTERNAL_WEBHOOK_SECRET', 'tide-internal-hmac-secret-change-me-2026');
-        if (!Crypto::verifyHmac($rawBody, $sig, $secret)) {
-            throw new BizException('Worker 心跳签名无效', 40190, 401);
-        }
+        ServiceAuth::verifyIncomingRequest($request, $rawBody);
         $data = json_decode($rawBody, true) ?: [];
         $workerId = (string)($data['worker_id'] ?? 'worker-01');
         $now = date('Y-m-d H:i:s');
@@ -91,7 +86,7 @@ class InternalController
             'openapi' => '3.0.3',
             'info'    => [
                 'title'   => 'TIDE 潮汐 AI 电商内容工作台 API',
-                'version' => '1.0.0',
+                'version' => '1.1.0',
             ],
             'servers' => [['url' => '/api/v1']],
         ]);

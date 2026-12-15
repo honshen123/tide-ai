@@ -4,6 +4,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional
 
+from app.core.storage_guard import StorageAccessError, safe_resolve_storage_path
 from app.image.processor import analyze_image_cv
 from app.providers.registry import build_provider
 
@@ -160,11 +161,16 @@ def run_agent_plan(request_data: Dict[str, Any]) -> Dict[str, Any]:
     tool_calls: List[Dict[str, Any]] = []
     visual_notes: List[Dict[str, Any]] = []
 
-    # 1. 白名单工具调用：OpenCV 真实分析已上传的参考素材
+    tenant_id = request_data.get("tenant_id")
+    # 1. 白名单工具调用：OpenCV 真实分析已上传的参考素材（通过安全存储路径解析，严禁读取任意绝对路径）
     for asset in assets[:4]:
-        lp = asset.get("local_path")
-        if lp:
-            cv_info = analyze_image_cv(lp)
+        skey = asset.get("storage_key")
+        if skey:
+            try:
+                resolved = safe_resolve_storage_path(str(skey), tenant_id=int(tenant_id) if tenant_id else None, require_image=True)
+                cv_info = analyze_image_cv(str(resolved))
+            except StorageAccessError:
+                cv_info = {"ok": False}
             if cv_info.get("ok"):
                 visual_notes.append({"asset_name": asset.get("name"), **cv_info})
                 tool_calls.append({
@@ -298,9 +304,16 @@ def run_assist_action(request_data: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     if action == "analyze_reference":
-        # 爆款复刻合规拆解（严格仅分析构图、色彩、光影、排版结构，绝不提供去水印或复制受保护商标功能）
+        # 爆款复刻合规拆解（严格仅分析构图、光影、色彩与排版结构，绝不提供去水印或复制受保护商标功能）
         cv_info: Dict[str, Any] = {}
-        if assets and assets[0].get("local_path"):
+        tenant_id = request_data.get("tenant_id")
+        if assets and assets[0].get("storage_key"):
+            try:
+                resolved = safe_resolve_storage_path(str(assets[0]["storage_key"]), tenant_id=int(tenant_id) if tenant_id else None, require_image=True)
+                cv_info = analyze_image_cv(str(resolved))
+            except StorageAccessError:
+                cv_info = {}
+        elif assets and assets[0].get("local_path"):
             cv_info = analyze_image_cv(assets[0]["local_path"])
         colors = cv_info.get("dominant_colors") or ["#F5F6F9", "#405CFF", "#20232B"]
         lighting = cv_info.get("lighting_style") or "柔和商业棚拍光"

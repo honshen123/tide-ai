@@ -6,7 +6,8 @@ namespace app\service;
 use app\common\BizException;
 use app\common\Crypto;
 use app\common\EnvLoader;
-use GuzzleHttp\Client;
+use app\common\SecurityConfig;
+use app\common\ServiceAuth;
 use think\facade\Db;
 use Throwable;
 
@@ -133,6 +134,10 @@ class ModelCenterService
             throw new BizException('服务商不存在', 40403, 404);
         }
 
+        if (array_key_exists('api_base_url', $data)) {
+            SecurityConfig::validateProviderUrl((string)$data['api_base_url'], (int)$provider['is_sandbox'] === 1);
+        }
+
         $update = ['updated_at' => date('Y-m-d H:i:s')];
         foreach (['name', 'api_base_url', 'auth_type', 'timeout_seconds', 'max_concurrency', 'weight', 'status'] as $field) {
             if (array_key_exists($field, $data)) {
@@ -160,23 +165,23 @@ class ModelCenterService
     public function testModelConnection(int $modelId, int $tenantId, int $userId): array
     {
         $runtime = $this->resolveModelRuntimeConfig($modelId);
-        $aiUrl = rtrim((string)EnvLoader::get('AI_SERVICE_URL', 'http://127.0.0.1:8001'), '/');
+        // P0-003: 发送到 Python 前二次验证 SSRF 与白名单
+        if (!$runtime['is_sandbox'] && $runtime['api_base_url'] !== '') {
+            SecurityConfig::validateProviderUrl($runtime['api_base_url'], false);
+        }
         $start = microtime(true);
 
         try {
-            $client = new Client(['timeout' => 25]);
-            $resp = $client->post("{$aiUrl}/internal/providers/test", [
-                'json' => [
-                    'provider_code'       => $runtime['provider_code'],
-                    'adapter_class'       => $runtime['adapter_class'],
-                    'api_base_url'        => $runtime['api_base_url'],
-                    'api_key'             => $runtime['api_key'],
-                    'provider_model_name' => $runtime['provider_model_name'],
-                    'model_type'          => $runtime['model_type'],
-                    'is_sandbox'          => $runtime['is_sandbox'],
-                ],
-            ]);
-            $body = json_decode((string)$resp->getBody(), true) ?: [];
+            $body = ServiceAuth::postToAiService('/internal/providers/test', [
+                'provider_code'       => $runtime['provider_code'],
+                'adapter_class'       => $runtime['adapter_class'],
+                'api_base_url'        => $runtime['api_base_url'],
+                'api_key'             => $runtime['api_key'],
+                'provider_model_name' => $runtime['provider_model_name'],
+                'model_type'          => $runtime['model_type'],
+                'is_sandbox'          => $runtime['is_sandbox'],
+                'allowed_domains'     => SecurityConfig::allowedProviderDomains(),
+            ], 25.0);
             $latency = (int)round((microtime(true) - $start) * 1000);
             $ok = (bool)($body['ok'] ?? false);
 
@@ -194,7 +199,7 @@ class ModelCenterService
                 'call_type'        => 'test',
                 'request_payload'  => json_encode(['model_id' => $modelId]),
                 'response_summary' => json_encode($body, JSON_UNESCAPED_UNICODE),
-                'http_status'      => $resp->getStatusCode(),
+                'http_status'      => 200,
                 'latency_ms'       => $latency,
                 'estimated_cost'   => 0,
                 'is_success'       => $ok ? 1 : 0,

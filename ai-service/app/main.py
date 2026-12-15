@@ -3,18 +3,23 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 import redis
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from app.agents.ecommerce_agent import run_agent_plan, run_assist_action
 from app.core.config import settings
+from app.core.security import verify_internal_service_auth
+from app.core.ssrf import SSRFViolationError
+from app.core.storage_guard import StorageAccessError, safe_resolve_storage_path
 from app.image.processor import analyze_image_cv
-from app.providers.registry import PROVIDER_REGISTRY, build_provider
+from app.providers.registry import build_provider
 
 app = FastAPI(
     title="TIDE 潮汐 AI 执行服务",
-    version="1.0.0",
-    description="独立部署的 AI 模型适配器、OpenCV 视觉分析与电商 Agent 引擎服务",
+    version="1.1.0",
+    docs_url="/docs" if settings.APP_ENV.lower() == "development" else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if settings.APP_ENV.lower() == "development" else None,
 )
 
 
@@ -26,10 +31,12 @@ class ProviderTestRequest(BaseModel):
     provider_model_name: str = ""
     model_type: str = "image_gen"
     is_sandbox: bool = False
+    allowed_domains: Optional[List[str]] = None
 
 
 class AssistRequest(BaseModel):
     action: str = Field(..., description="optimize_prompt|write_selling_points|analyze_reference")
+    tenant_id: Optional[int] = None
     payload: Dict[str, Any] = Field(default_factory=dict)
     assets: List[Dict[str, Any]] = Field(default_factory=list)
     model_runtime: Optional[Dict[str, Any]] = None
@@ -37,6 +44,7 @@ class AssistRequest(BaseModel):
 
 class AgentPlanRequest(BaseModel):
     message: str
+    tenant_id: Optional[int] = None
     mode: str = "create"
     agent_mode: bool = True
     skill_code: Optional[str] = None
@@ -47,14 +55,21 @@ class AgentPlanRequest(BaseModel):
 
 
 class ImageAnalyzeRequest(BaseModel):
-    image_path: str
+    tenant_id: int = Field(..., gt=0)
+    storage_key: str = Field(..., min_length=3, max_length=512)
 
 
 @app.get("/health")
 def health() -> Dict[str, Any]:
+    """P0-002: 最小化健康检查响应，不暴露服务商列表、路径或配置"""
     redis_ok = False
     try:
-        r = redis.Redis(host=settings.REDIS_HOST, port=settings.REDIS_PORT, password=settings.REDIS_PASSWORD or None, socket_connect_timeout=2)
+        r = redis.Redis(
+            host=settings.REDIS_HOST,
+            port=settings.REDIS_PORT,
+            password=settings.REDIS_PASSWORD or None,
+            socket_connect_timeout=2,
+        )
         redis_ok = bool(r.ping())
     except Exception:
         redis_ok = False
@@ -62,26 +77,45 @@ def health() -> Dict[str, Any]:
         "service": "tide-ai-service",
         "status": "healthy" if redis_ok else "degraded",
         "redis": redis_ok,
-        "registered_providers": list(PROVIDER_REGISTRY.keys()),
     }
 
 
 @app.post("/internal/providers/test")
-def test_provider(req: ProviderTestRequest) -> Dict[str, Any]:
-    provider = build_provider(req.model_dump())
-    return provider.validate_config()
+def test_provider(
+    req: ProviderTestRequest,
+    _service_id: str = Depends(verify_internal_service_auth),
+) -> Dict[str, Any]:
+    try:
+        provider = build_provider(req.model_dump())
+        return provider.validate_config()
+    except SSRFViolationError as exc:
+        raise HTTPException(status_code=400, detail=f"SSRF_BLOCKED: {exc}") from exc
 
 
 @app.post("/internal/assist")
-def assist(req: AssistRequest) -> Dict[str, Any]:
+def assist(
+    req: AssistRequest,
+    _service_id: str = Depends(verify_internal_service_auth),
+) -> Dict[str, Any]:
     return run_assist_action(req.model_dump())
 
 
 @app.post("/internal/agent/plan")
-def agent_plan(req: AgentPlanRequest) -> Dict[str, Any]:
+def agent_plan(
+    req: AgentPlanRequest,
+    _service_id: str = Depends(verify_internal_service_auth),
+) -> Dict[str, Any]:
     return run_agent_plan(req.model_dump())
 
 
 @app.post("/internal/image/analyze")
-def image_analyze(req: ImageAnalyzeRequest) -> Dict[str, Any]:
-    return analyze_image_cv(req.image_path)
+def image_analyze(
+    req: ImageAnalyzeRequest,
+    _service_id: str = Depends(verify_internal_service_auth),
+) -> Dict[str, Any]:
+    """P0-004: 仅接受服务端已鉴权的 tenant_id + storage_key，严格限制在存储根目录内"""
+    try:
+        resolved = safe_resolve_storage_path(req.storage_key, tenant_id=req.tenant_id, require_image=True)
+    except StorageAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return analyze_image_cv(str(resolved))

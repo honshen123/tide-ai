@@ -5,12 +5,10 @@ namespace app\controller\api;
 
 use app\common\ApiResponse;
 use app\common\BizException;
-use app\common\EnvLoader;
 use app\common\IdGenerator;
+use app\common\ServiceAuth;
 use app\service\ModelCenterService;
-use app\service\StorageService;
 use app\service\TaskQueueService;
-use GuzzleHttp\Client;
 use think\facade\Db;
 use think\Request;
 use think\Response;
@@ -126,14 +124,12 @@ class AgentController
                 ->whereNull('deleted_at')
                 ->select()
                 ->toArray();
-            $storage = new StorageService();
             foreach ($rows as $a) {
                 $assets[] = [
-                    'id'         => (int)$a['id'],
-                    'name'       => $a['original_name'],
-                    'file_url'   => $a['file_url'],
-                    'local_path' => $storage->getAbsolutePath($a['storage_key']),
-                    'category'   => $a['category'],
+                    'id'          => (int)$a['id'],
+                    'name'        => $a['original_name'],
+                    'storage_key' => $a['storage_key'],
+                    'category'    => $a['category'],
                 ];
             }
         }
@@ -164,22 +160,18 @@ class AgentController
         $llmModelId = (int)Db::name('ai_model')->whereIn('model_type', ['image_vision', 'prompt_opt', 'text'])->where('status', 1)->order('is_default', 'desc')->value('id');
         $llmRuntime = $llmModelId > 0 ? $modelCenter->resolveModelRuntimeConfig($llmModelId) : null;
 
-        $aiUrl = rtrim((string)EnvLoader::get('AI_SERVICE_URL', 'http://127.0.0.1:8001'), '/');
         try {
-            $client = new Client(['timeout' => 45]);
-            $resp = $client->post("{$aiUrl}/internal/agent/plan", [
-                'json' => [
-                    'message'          => $message,
-                    'mode'             => $mode,
-                    'agent_mode'       => $agentEnabled,
-                    'skill_code'       => $skillCode,
-                    'assets'           => $assets,
-                    'history'          => array_map(fn($h) => ['role' => $h['role'], 'content' => $h['content']], $history),
-                    'available_models' => $availableModels,
-                    'model_runtime'    => $llmRuntime,
-                ],
-            ]);
-            $agentResult = json_decode((string)$resp->getBody(), true) ?: [];
+            $agentResult = ServiceAuth::postToAiService('/internal/agent/plan', [
+                'message'          => $message,
+                'tenant_id'        => $tenantId,
+                'mode'             => $mode,
+                'agent_mode'       => $agentEnabled,
+                'skill_code'       => $skillCode,
+                'assets'           => $assets,
+                'history'          => array_map(fn($h) => ['role' => $h['role'], 'content' => $h['content']], $history),
+                'available_models' => $availableModels,
+                'model_runtime'    => $llmRuntime,
+            ], 45.0);
         } catch (Throwable $e) {
             throw new BizException('AI Agent 服务暂时不可用: ' . $e->getMessage(), 50320, 503);
         }

@@ -8,9 +8,14 @@ from typing import Any, Dict, List, Optional
 import httpx
 from PIL import Image
 
+from app.core.ssrf import (
+    SSRFViolationError,
+    create_safe_httpx_client,
+    read_limited_bytes,
+    validate_outbound_url,
+)
 from .base import BaseAIProvider, GeneratedImageOutput, ProviderError
 
-# 火山方舟 Seedream (Volcengine Ark) 官方 Images API 尺寸映射表
 SEEDREAM_SIZE_MAP = {
     ("1K", "1:1"): "1024x1024",
     ("1K", "3:4"): "864x1152",
@@ -31,11 +36,7 @@ SEEDREAM_SIZE_MAP = {
 
 
 class SeedreamProvider(BaseAIProvider):
-    """
-    火山方舟 Seedream 官方接口适配器
-    标准接口: POST {api_base_url}/images/generations (Bearer Token)
-    文档参考: https://www.volcengine.com/docs/82379/1541523
-    """
+    """火山方舟 Seedream 官方接口适配器（已加固 SSRF/超时/禁重定向/响应上限）"""
 
     def get_provider_name(self) -> str:
         return "Volcengine Ark Seedream"
@@ -50,22 +51,27 @@ class SeedreamProvider(BaseAIProvider):
                 "error_code": "PROVIDER_NOT_CONFIGURED",
                 "message": "Seedream API 地址未配置，请在管理后台【模型管理】中填写火山方舟 API Base URL",
             }
+        try:
+            endpoint = validate_outbound_url(f"{self.config.api_base_url.rstrip('/')}/models")
+        except SSRFViolationError as exc:
+            return {"ok": False, "error_code": "SSRF_BLOCKED", "message": str(exc)}
+
         if not self.config.api_key:
             return {
                 "ok": False,
                 "error_code": "PROVIDER_NOT_CONFIGURED",
                 "message": "Seedream API Key 未配置，请在管理后台【模型管理】中填写火山方舟 ARK API Key",
             }
-        # 轻量探测接口鉴权可达性
         headers = {
             "Authorization": f"Bearer {self.config.api_key}",
             **self.config.extra_headers,
         }
         try:
-            with httpx.Client(timeout=15.0) as client:
-                resp = client.get(f"{self.config.api_base_url.rstrip('/')}/models", headers=headers)
+            with create_safe_httpx_client(read_timeout=15.0) as client:
+                resp = client.get(endpoint, headers=headers)
+            if 300 <= resp.status_code < 400:
+                return {"ok": False, "error_code": "SSRF_REDIRECT_BLOCKED", "message": "安全策略禁止自动跟随重定向"}
             if resp.status_code in (200, 404, 405):
-                # 404/405 说明域名与鉴权网关可达，仅无 /models 列表路由
                 return {"ok": True, "message": f"Seedream 端点连通正常 (HTTP {resp.status_code})"}
             if resp.status_code in (401, 403):
                 return {"ok": False, "error_code": "AUTH_FAILED", "message": "Seedream API Key 鉴权失败，请检查密钥权限"}
@@ -91,6 +97,11 @@ class SeedreamProvider(BaseAIProvider):
                 retryable=False,
             )
 
+        try:
+            endpoint = validate_outbound_url(f"{self.config.api_base_url.rstrip('/')}/images/generations")
+        except SSRFViolationError as exc:
+            raise ProviderError(str(exc), error_code="SSRF_BLOCKED", http_status=400, retryable=False) from exc
+
         size = SEEDREAM_SIZE_MAP.get((resolution.upper(), aspect_ratio), "1024x1024")
         payload: Dict[str, Any] = {
             "model": self.config.provider_model_name or "doubao-seedream-5-0-pro",
@@ -100,7 +111,6 @@ class SeedreamProvider(BaseAIProvider):
             "watermark": False,
         }
 
-        # 支持参考图图生图（若传入本地参考图则编码为 data URI）
         if ref_image_paths:
             encoded_refs = []
             for p in ref_image_paths[:4]:
@@ -120,16 +130,17 @@ class SeedreamProvider(BaseAIProvider):
             "Content-Type": "application/json",
             **self.config.extra_headers,
         }
-        endpoint = f"{self.config.api_base_url.rstrip('/')}/images/generations"
 
         try:
-            with httpx.Client(timeout=float(self.config.timeout_seconds)) as client:
+            with create_safe_httpx_client(read_timeout=float(self.config.timeout_seconds)) as client:
                 resp = client.post(endpoint, json=payload, headers=headers)
         except httpx.TimeoutException as exc:
             raise ProviderError(f"Seedream 生成请求超时: {exc}", error_code="TIMEOUT", http_status=504, retryable=True) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(f"Seedream 网络请求异常: {exc}", error_code="NETWORK_ERROR", http_status=502, retryable=True) from exc
 
+        if 300 <= resp.status_code < 400:
+            raise ProviderError("安全策略禁止自动跟随上游重定向", error_code="SSRF_REDIRECT_BLOCKED", http_status=400, retryable=False)
         if resp.status_code in (401, 403):
             raise ProviderError(f"Seedream 鉴权失败 (HTTP {resp.status_code})", error_code="AUTH_FAILED", http_status=resp.status_code, retryable=False)
         if resp.status_code == 429 or resp.status_code >= 500:
@@ -146,10 +157,14 @@ class SeedreamProvider(BaseAIProvider):
         if first.get("b64_json"):
             img_bytes = base64.b64decode(first["b64_json"])
         elif first.get("url"):
-            with httpx.Client(timeout=60.0) as dl_client:
-                img_resp = dl_client.get(first["url"])
+            try:
+                dl_url = validate_outbound_url(str(first["url"]), allowed_domains=[])
+            except SSRFViolationError as exc:
+                raise ProviderError(f"上游返回图片地址不安全: {exc}", error_code="SSRF_BLOCKED", http_status=400, retryable=False) from exc
+            with create_safe_httpx_client(read_timeout=60.0) as dl_client:
+                img_resp = dl_client.get(dl_url)
                 img_resp.raise_for_status()
-                img_bytes = img_resp.content
+                img_bytes = read_limited_bytes(img_resp)
         else:
             raise ProviderError("Seedream 返回结构缺少 b64_json 与 url", error_code="INVALID_RESPONSE", http_status=502, retryable=False)
 
@@ -164,5 +179,5 @@ class SeedreamProvider(BaseAIProvider):
             height=h,
             is_sandbox=False,
             estimated_cost=0.20 if resolution == "1K" else (0.32 if resolution == "2K" else 0.55),
-            metadata={"provider": "seedream", "model": payload["model"], "size": size},
+            metadata={"provider": "seedream", "model": payload["model"], "size": size, "cost_is_estimated": True},
         )
