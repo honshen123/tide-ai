@@ -7,9 +7,6 @@ declare(strict_types=1);
  */
 
 $envFile = dirname(__DIR__, 2) . '/.env';
-if (!file_exists($envFile)) {
-    $envFile = dirname(__DIR__, 2) . '/.env.example';
-}
 $env = [];
 if (file_exists($envFile)) {
     foreach (file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {

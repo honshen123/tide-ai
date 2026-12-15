@@ -95,7 +95,7 @@ SET @col_tb := (
   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_generation_task' AND COLUMN_NAME = 'current_billing_batch_id'
 );
 SET @sql := IF(@col_tb = 0,
-  'ALTER TABLE `ai_generation_task` ADD COLUMN `current_billing_batch_id` VARCHAR(64) DEFAULT NULL AFTER `price_version`',
+  'ALTER TABLE `ai_generation_task` ADD COLUMN `current_billing_batch_id` VARCHAR(64) DEFAULT NULL',
   'SELECT 1'
 );
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
