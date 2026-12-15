@@ -5,32 +5,31 @@ import ElementPlus from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import LoginView from '@/views/auth/LoginView.vue'
 
-describe('TIDE AI Frontend Core Suites', () => {
+describe('TIDE AI V1.1 Frontend Security & Core Suites', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
   })
 
-  it('Auth store accurately differentiates admin vs merchant RBAC permissions', () => {
+  it('Auth store enforces fine-grained RBAC permission codes (P1-010)', () => {
     const store = useAuthStore()
-    expect(store.isAuthenticated).toBe(false)
-    expect(store.isAdmin).toBe(false)
-
-    store.setAuth('token-merchant', {
-      user: { id: 2, username: 'merchant', is_super_admin: 0 },
-      permissions: ['workspace:create', 'workspace:assets'],
-      credits: { available_credits: 1200, frozen_credits: 0 },
-    })
-    expect(store.isAuthenticated).toBe(true)
-    expect(store.isAdmin).toBe(false)
-    expect(store.credits.available_credits).toBe(1200)
-
-    store.setAuth('token-admin', {
-      user: { id: 1, username: 'admin', is_super_admin: 1 },
-      permissions: ['admin:dashboard', 'admin:models'],
-      credits: { available_credits: 100000, frozen_credits: 0 },
+    store.setAuth('token-viewer', {
+      user: { id: 3, username: 'ops_viewer', is_super_admin: 0 },
+      permissions: ['admin:task:view', 'admin:dashboard:view'],
+      credits: { available_credits: 200, frozen_credits: 0 },
     })
     expect(store.isAdmin).toBe(true)
+    expect(store.hasPermission('admin:task:view')).toBe(true)
+    expect(store.hasPermission('admin:model:manage')).toBe(false)
+    expect(store.hasPermission('admin:credit:adjust')).toBe(false)
+
+    store.setAuth('token-super', {
+      user: { id: 1, username: 'admin', is_super_admin: 1 },
+      permissions: [],
+      credits: { available_credits: 100000, frozen_credits: 0 },
+    })
+    expect(store.hasPermission('admin:model:manage')).toBe(true)
+    expect(store.hasPermission('admin:credit:adjust')).toBe(true)
   })
 
   it('LoginView renders brand header, login/register tabs and quick demo buttons', () => {

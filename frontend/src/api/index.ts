@@ -11,7 +11,12 @@ export const authApi = {
   notices: () => http.get('/user/notices') as Promise<any[]>,
   markNoticeRead: (id: number) => http.post(`/user/notices/${id}/read`) as Promise<any>,
   devices: () => http.get('/user/devices') as Promise<any[]>,
+  sessions: () => http.get('/user/sessions') as Promise<any[]>,
+  revokeSession: (jti: string) => http.delete(`/user/sessions/${jti}`) as Promise<any>,
   team: () => http.get('/user/team') as Promise<any[]>,
+  createTeamMember: (data: any) => http.post('/user/team', data) as Promise<any>,
+  updateTeamMember: (id: number, data: any) => http.put(`/user/team/${id}`, data) as Promise<any>,
+  deleteTeamMember: (id: number) => http.delete(`/user/team/${id}`) as Promise<any>,
   dicts: () => http.get('/dicts') as Promise<any>,
 }
 
@@ -73,6 +78,8 @@ export const taskApi = {
   cancel: (taskNo: string) => http.post(`/tasks/${taskNo}/cancel`) as Promise<any>,
   batchRetry: (taskNos: string[]) => http.post('/tasks/batch-retry', { task_nos: taskNos }) as Promise<any>,
   batchDelete: (taskNos: string[]) => http.post('/tasks/batch-delete', { task_nos: taskNos }) as Promise<any>,
+  createStreamToken: () => http.post('/tasks/stream-token') as Promise<any>,
+  createDownloadToken: (taskNo: string) => http.post(`/tasks/${taskNo}/download-token`) as Promise<any>,
 }
 
 export const agentApi = {

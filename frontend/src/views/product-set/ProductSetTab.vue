@@ -256,7 +256,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Picture } from '@element-plus/icons-vue'
 import { creditApi, generationApi, taskApi } from '@/api'
-import { getAuthDownloadUrl } from '@/api/http'
+import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 
@@ -440,7 +440,7 @@ async function retryTask() {
 }
 
 function downloadZip(taskNo: string) {
-  window.open(getAuthDownloadUrl(`/tasks/${taskNo}/download`), '_blank')
+  openSignedTaskZip(taskNo)
 }
 
 onBeforeUnmount(() => {

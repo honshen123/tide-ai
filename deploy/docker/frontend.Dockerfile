@@ -1,8 +1,9 @@
 FROM node:20-alpine AS builder
 
 WORKDIR /app
-COPY frontend/package*.json ./
-RUN npm ci || npm install
+COPY frontend/package.json frontend/package-lock.json ./
+# 第六阶段: 生产构建强制使用 npm ci，严禁静默回退 npm install
+RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 

@@ -159,7 +159,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { assetApi } from '@/api'
-import { getAuthDownloadUrl } from '@/api/http'
+import { openSignedAssetDownload } from '@/api/http'
 
 const categories = [
   { label: '全部素材', value: '' },
@@ -302,8 +302,10 @@ async function batchDelete() {
   loadAssets()
 }
 
-function batchDownload() {
-  window.open(getAuthDownloadUrl(`/assets/batch-download?ids=${selectedIds.value.join(',')}`), '_blank')
+async function batchDownload() {
+  for (const id of selectedIds.value) {
+    await openSignedAssetDownload(id)
+  }
 }
 
 async function promptCreateFolder() {

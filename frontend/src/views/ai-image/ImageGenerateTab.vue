@@ -287,7 +287,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { FolderOpened, Picture, UploadFilled } from '@element-plus/icons-vue'
 import { assetApi, creditApi, generationApi, taskApi } from '@/api'
-import { getAuthDownloadUrl } from '@/api/http'
+import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 
@@ -458,7 +458,7 @@ function applyTemplate(tpl: any) {
 }
 
 function downloadZip(taskNo: string) {
-  window.open(getAuthDownloadUrl(`/tasks/${taskNo}/download`), '_blank')
+  openSignedTaskZip(taskNo)
 }
 
 function statusLabel(s: string) {

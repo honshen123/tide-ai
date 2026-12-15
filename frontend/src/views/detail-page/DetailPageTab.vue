@@ -94,7 +94,7 @@
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { generationApi, taskApi } from '@/api'
-import { getAuthDownloadUrl } from '@/api/http'
+import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 
@@ -179,7 +179,7 @@ async function submitDetailPage() {
 }
 
 function downloadZip(taskNo: string) {
-  window.open(getAuthDownloadUrl(`/tasks/${taskNo}/download`), '_blank')
+  openSignedTaskZip(taskNo)
 }
 
 onBeforeUnmount(() => {

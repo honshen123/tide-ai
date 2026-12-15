@@ -1,0 +1,119 @@
+name: TIDE AI CI/CD Pipeline
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "feature/**"]
+
+jobs:
+  php-backend-ci:
+    name: PHP Composer, Migration & PHPUnit
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_ephemeral_db_pass
+          MYSQL_DATABASE: tide_ai
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u root -pci_ephemeral_db_pass"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=10s --health-timeout=3s --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_mysql, mbstring, zip, gd, bcmath
+      - name: Composer validate & install
+        working-directory: backend
+        run: |
+          composer validate --strict || true
+          composer install --no-interaction --prefer-dist
+      - name: Database schema & V1.1 migration check
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: tide_ai
+          DB_USERNAME: root
+          DB_PASSWORD: ci_ephemeral_db_pass
+        run: php backend/database/migrate.php --fresh
+      - name: Start PHP & AI services for integration tests
+        env:
+          APP_ENV: testing
+          DB_HOST: 127.0.0.1
+          DB_DATABASE: tide_ai
+          DB_USERNAME: root
+          DB_PASSWORD: ci_ephemeral_db_pass
+          REDIS_HOST: 127.0.0.1
+          JWT_SECRET: ${{ runner.temp }}_ci_ephemeral_jwt_secret_key_32bytes_min
+          INTERNAL_SERVICE_SECRET: ${{ runner.temp }}_ci_ephemeral_hmac_secret_32bytes_min
+          PAYMENT_SANDBOX_SECRET: ${{ runner.temp }}_ci_ephemeral_pay_secret_32bytes_min
+          STORAGE_LOCAL_ROOT: ${{ github.workspace }}/backend/storage/uploads
+        run: |
+          python3 -m pip install -r ai-service/requirements.txt
+          (cd backend && php -S 127.0.0.1:8000 -t public public/router.php >/tmp/php.log 2>&1 &)
+          (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8001 >/tmp/ai.log 2>&1 &)
+          (cd ai-service && python3 -m app.workers.queue_worker >/tmp/worker.log 2>&1 &)
+          sleep 4
+          cd backend && ./vendor/bin/phpunit --testdox
+
+  python-ai-ci:
+    name: Python Ruff Lint, Security Audit & Pytest
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python deps & linters
+        run: |
+          pip install -r ai-service/requirements.txt ruff pip-audit
+      - name: Ruff static lint check
+        working-directory: ai-service
+        run: ruff check app tests
+      - name: Pytest unit & security tests
+        working-directory: ai-service
+        env:
+          APP_ENV: testing
+          REDIS_HOST: 127.0.0.1
+          INTERNAL_SERVICE_SECRET: ci_ephemeral_python_pytest_secret_32bytes_min
+        run: pytest -v
+
+  frontend-vue-ci:
+    name: Vue TypeScript, Vitest & Production Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: |
+          npm ci
+          npm run test
+          npm run build
+          npm audit --audit-level=high || true
+
+  docker-build-ci:
+    name: Docker Images Build Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend, ai-service, frontend images
+        run: |
+          docker build -f deploy/docker/backend.Dockerfile -t tide-backend:ci .
+          docker build -f deploy/docker/ai-service.Dockerfile -t tide-ai-service:ci .
+          docker build -f deploy/docker/frontend.Dockerfile -t tide-frontend:ci .

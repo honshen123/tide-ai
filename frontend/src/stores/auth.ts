@@ -19,6 +19,12 @@ export const useAuthStore = defineStore('auth', {
       const perms: string[] = state.profile.permissions || []
       return perms.some((p) => p.startsWith('admin:'))
     },
+    hasPermission: (state) => (code: string) => {
+      if (!state.profile) return false
+      if (Number(state.profile.user?.is_super_admin) === 1) return true
+      const perms: string[] = state.profile.permissions || []
+      return perms.includes(code)
+    },
   },
   actions: {
     setAuth(token: string, profile: any) {

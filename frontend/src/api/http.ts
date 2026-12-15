@@ -44,8 +44,19 @@ export function makeIdempotencyKey(prefix = 'req'): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
 }
 
-export function getAuthDownloadUrl(path: string): string {
-  const token = localStorage.getItem('tide_access_token') || ''
-  const sep = path.includes('?') ? '&' : '?'
-  return `${API_BASE}${path}${sep}token=${encodeURIComponent(token)}`
+/**
+ * P1-012: 通过后端签发短时一次性下载凭证执行安全下载（彻底杜绝 URL 泄露长期 JWT）
+ */
+export async function openSignedTaskZip(taskNo: string): Promise<void> {
+  const res: any = await http.post(`/tasks/${taskNo}/download-token`)
+  if (res?.download_url) {
+    window.open(res.download_url, '_blank')
+  }
+}
+
+export async function openSignedAssetDownload(assetId: number): Promise<void> {
+  const res: any = await http.post(`/assets/${assetId}/download-token`)
+  if (res?.download_url) {
+    window.open(res.download_url, '_blank')
+  }
 }

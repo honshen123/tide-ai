@@ -5,55 +5,76 @@ services:
     image: mysql:8.0
     container_name: tide-mysql
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-root}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
       MYSQL_DATABASE: ${DB_DATABASE:-tide_ai}
       TZ: Asia/Shanghai
-    ports:
-      - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./backend/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./backend/database/seeds.sql:/docker-entrypoint-initdb.d/02-seeds.sql:ro
+      - ./backend/database/migrations/20261215_v11_hardening.sql:/docker-entrypoint-initdb.d/03-v11-hardening.sql:ro
     command:
       - --default-authentication-plugin=mysql_native_password
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --default-storage-engine=InnoDB
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_PASSWORD:-root}"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD"]
       interval: 10s
       timeout: 5s
       retries: 10
+    networks:
+      - tide_internal
 
   redis:
     image: redis:7-alpine
     container_name: tide-redis
     restart: unless-stopped
-    ports:
-      - "6379:6379"
     volumes:
       - redis_data:/data
-    command: redis-server --appendonly yes
+    command: redis-server --appendonly yes --appendfsync everysec
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
+    networks:
+      - tide_internal
 
   minio:
     image: minio/minio:latest
     container_name: tide-minio
     restart: unless-stopped
+    env_file:
+      - .env
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin123}
-    ports:
-      - "9000:9000"
-      - "9001:9001"
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
     volumes:
       - minio_data:/data
     command: server /data --console-address ":9001"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tide_internal
 
   backend:
     build:
@@ -62,21 +83,32 @@ services:
     container_name: tide-backend
     restart: unless-stopped
     env_file:
-      - .env.example
+      - .env
     environment:
       DB_HOST: mysql
       REDIS_HOST: redis
       AI_SERVICE_URL: http://ai-service:8001
-      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       S3_ENDPOINT: http://minio:9000
     volumes:
       - shared_uploads:/var/www/html/storage/uploads
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 9000) ? 0 : 1);'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
       mysql:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - tide_internal
 
+  # P0-002: AI 服务严禁映射公网端口，仅在 tide_internal 内网通信
   ai-service:
     build:
       context: .
@@ -84,18 +116,29 @@ services:
     container_name: tide-ai-service
     restart: unless-stopped
     env_file:
-      - .env.example
+      - .env
     environment:
       REDIS_HOST: redis
       BACKEND_CALLBACK_URL: http://nginx/api/v1/internal/worker/callback
       STORAGE_LOCAL_ROOT: /app/shared_uploads
+    expose:
+      - "8001"
     volumes:
       - shared_uploads:/app/shared_uploads
-    ports:
-      - "8001:8001"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8001/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
       redis:
         condition: service_healthy
+    networks:
+      - tide_internal
 
   ai-worker:
     build:
@@ -105,18 +148,24 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.workers.queue_worker"]
     env_file:
-      - .env.example
+      - .env
     environment:
       REDIS_HOST: redis
       BACKEND_CALLBACK_URL: http://nginx/api/v1/internal/worker/callback
       STORAGE_LOCAL_ROOT: /app/shared_uploads
     volumes:
       - shared_uploads:/app/shared_uploads
+    deploy:
+      resources:
+        limits:
+          memory: 1G
     depends_on:
       redis:
         condition: service_healthy
       ai-service:
-        condition: service_started
+        condition: service_healthy
+    networks:
+      - tide_internal
 
   frontend:
     build:
@@ -124,7 +173,19 @@ services:
       dockerfile: deploy/docker/frontend.Dockerfile
     container_name: tide-frontend
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tide_internal
 
+  # 仅对外暴露 Nginx 网关端口
   nginx:
     image: nginx:1.25-alpine
     container_name: tide-nginx
@@ -133,11 +194,25 @@ services:
       - "8080:80"
     volumes:
       - ./deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-      - shared_uploads:/var/www/html/storage/uploads:ro
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
       - frontend
       - backend
       - ai-service
+    networks:
+      - tide_internal
+
+networks:
+  tide_internal:
+    driver: bridge
 
 volumes:
   mysql_data:

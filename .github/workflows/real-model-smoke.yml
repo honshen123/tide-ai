@@ -1,0 +1,41 @@
+name: Real AI Model Smoke Test (Manual Only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model_code:
+        description: "Model code to smoke test"
+        required: true
+        default: "seedream-5.0-pro"
+
+jobs:
+  real-model-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r ai-service/requirements.txt
+      - name: Validate configured real provider via GitHub Secrets
+        working-directory: ai-service
+        env:
+          SEEDREAM_API_BASE: ${{ secrets.SEEDREAM_API_BASE }}
+          SEEDREAM_API_KEY: ${{ secrets.SEEDREAM_API_KEY }}
+        run: |
+          python -c "
+          import os, sys
+          from app.providers.registry import build_provider
+          if not os.getenv('SEEDREAM_API_KEY'):
+              print('SEEDREAM_API_KEY secret not configured; skipping.'); sys.exit(1)
+          p = build_provider({
+              'provider_code': 'seedream',
+              'adapter_class': 'seedream',
+              'api_base_url': os.getenv('SEEDREAM_API_BASE', 'https://ark.cn-beijing.volces.com/api/v3'),
+              'api_key': os.getenv('SEEDREAM_API_KEY'),
+              'provider_model_name': 'doubao-seedream-5-0-pro',
+          })
+          res = p.validate_config()
+          print(res)
+          sys.exit(0 if res.get('ok') else 1)
+          "

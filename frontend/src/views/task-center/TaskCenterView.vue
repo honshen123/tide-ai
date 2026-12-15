@@ -136,7 +136,7 @@ import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi } from '@/api'
-import { getAuthDownloadUrl } from '@/api/http'
+import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
@@ -171,34 +171,39 @@ async function loadTasks() {
   }
 }
 
-function connectSSE() {
+async function connectSSE() {
   if (typeof EventSource === 'undefined') return
-  const url = getAuthDownloadUrl('/tasks/stream')
-  es = new EventSource(url)
-  es.onopen = () => (sseConnected.value = true)
-  es.addEventListener('progress', (ev: MessageEvent) => {
-    try {
-      const payload = JSON.parse(ev.data)
-      if (Array.isArray(payload.tasks)) {
-        const map = new Map<string, any>(payload.tasks.map((t: any) => [t.task_no, t]))
-        let changed = false
-        for (const row of items.value) {
-          const live = map.get(row.task_no)
-          if (live && (live.status !== row.status || live.progress !== row.progress)) {
-            Object.assign(row, live)
-            changed = true
+  try {
+    const res = await taskApi.createStreamToken()
+    if (!res?.stream_url) return
+    es = new EventSource(res.stream_url)
+    es.onopen = () => (sseConnected.value = true)
+    es.addEventListener('progress', (ev: MessageEvent) => {
+      try {
+        const payload = JSON.parse(ev.data)
+        if (Array.isArray(payload.tasks)) {
+          const map = new Map<string, any>(payload.tasks.map((t: any) => [t.task_no, t]))
+          let changed = false
+          for (const row of items.value) {
+            const live = map.get(row.task_no)
+            if (live && (live.status !== row.status || live.progress !== row.progress)) {
+              Object.assign(row, live)
+              changed = true
+            }
           }
+          if (changed) authStore.fetchProfile()
         }
-        if (changed) authStore.fetchProfile()
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
+    })
+    es.onerror = () => {
+      sseConnected.value = false
+      es?.close()
+      setTimeout(connectSSE, 8000)
     }
-  })
-  es.onerror = () => {
+  } catch {
     sseConnected.value = false
-    es?.close()
-    setTimeout(connectSSE, 5000)
   }
 }
 
@@ -237,7 +242,7 @@ async function batchDelete() {
 }
 
 function downloadZip(taskNo: string) {
-  window.open(getAuthDownloadUrl(`/tasks/${taskNo}/download`), '_blank')
+  openSignedTaskZip(taskNo)
 }
 
 function typeLabel(t: string) {

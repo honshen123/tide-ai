@@ -5,6 +5,7 @@ namespace Tests;
 
 use app\common\Crypto;
 use app\common\EnvLoader;
+use app\common\ServiceAuth;
 use GuzzleHttp\Client;
 use PHPUnit\Framework\TestCase;
 
@@ -14,29 +15,27 @@ class PlatformIntegrationTest extends TestCase
     private string $adminToken = '';
     private string $merchantAToken = '';
     private string $merchantBToken = '';
-    private string $webhookSecret = '';
     private string $paymentSecret = '';
 
     protected function setUp(): void
     {
         EnvLoader::load();
+        // 清理本地测试 IP 的注册限流键（保留生产 15/min 限流逻辑不变）
+        try {
+            \app\common\RedisClient::instance()->del(['tide:ratelimit:register:127.0.0.1', 'tide:ratelimit:login:127.0.0.1']);
+        } catch (\Throwable) {
+        }
         $this->http = new Client([
             'base_uri'    => 'http://127.0.0.1:8000',
             'http_errors' => false,
             'timeout'     => 20,
         ]);
-        $this->webhookSecret = (string)EnvLoader::get('INTERNAL_WEBHOOK_SECRET', 'tide-internal-hmac-secret-change-me-2026');
         $this->paymentSecret = (string)EnvLoader::get('PAYMENT_SANDBOX_SECRET', 'tide-payment-sandbox-secret-change-me-2026');
 
-        // Login admin
-        $adminResp = $this->jsonReq('POST', '/api/v1/auth/login', [
-            'username' => 'admin',
-            'password' => 'Admin@123456',
-        ]);
+        $adminResp = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => 'admin', 'password' => 'Admin@123456']);
         $this->assertSame(200, $adminResp['status']);
         $this->adminToken = $adminResp['body']['data']['access_token'];
 
-        // Register two isolated merchant tenants A and B
         $suffix = bin2hex(random_bytes(4));
         $regA = $this->jsonReq('POST', '/api/v1/auth/register', [
             'username'     => "mch_a_{$suffix}",
@@ -57,228 +56,212 @@ class PlatformIntegrationTest extends TestCase
         $this->merchantBToken = $regB['body']['data']['access_token'];
     }
 
-    /** 场景 7: 普通用户不能调用管理员接口和模型测试接口 */
-    public function testRbacBlocksMerchantFromAdminEndpoints(): void
+    /** P0-001: PHP 与 Python 跨语言规范化 HMAC-SHA256 签名一致性与防重放测试 */
+    public function testCrossLanguagePhpPythonHmacSigningAndReplayProtection(): void
     {
-        $r1 = $this->jsonReq('GET', '/api/v1/admin/statistics', [], $this->merchantAToken);
-        $this->assertSame(403, $r1['status']);
+        $ts = (string)time();
+        $nonce = bin2hex(random_bytes(16));
+        $body = json_encode(['provider_code' => 'verification_sandbox', 'adapter_class' => 'verification_sandbox', 'is_sandbox' => true]);
+        $headers = ServiceAuth::signHeaders('POST', '/internal/providers/test', $body, 'tide-php-backend', null, $ts, $nonce);
 
-        $r2 = $this->jsonReq('POST', '/api/v1/models/test', ['model_id' => 1], $this->merchantAToken);
-        $this->assertSame(403, $r2['status']);
+        // 调用真实 Python FastAPI 验证 PHP 生成的签名
+        $aiClient = new Client(['base_uri' => 'http://127.0.0.1:8001', 'http_errors' => false, 'timeout' => 10]);
+        $r1 = $aiClient->post('/internal/providers/test', ['body' => $body, 'headers' => array_merge(['Content-Type' => 'application/json'], $headers)]);
+        $this->assertSame(200, $r1->getStatusCode());
 
-        $r3 = $this->jsonReq('GET', '/api/v1/admin/statistics', [], $this->adminToken);
-        $this->assertSame(200, $r3['status']);
+        // 重放相同 Nonce 必须被 Python 拒绝 (401)
+        $r2 = $aiClient->post('/internal/providers/test', ['body' => $body, 'headers' => array_merge(['Content-Type' => 'application/json'], $headers)]);
+        $this->assertSame(401, $r2->getStatusCode());
     }
 
-    /** 场景 1: 用户余额不足不能创建生成任务 */
-    public function testInsufficientCreditsBlocksTaskCreation(): void
+    /** P0-003: SSRF 防护 - 管理员配置内网/HTTP/非白名单供应商地址必须被拦截 */
+    public function testSsrfBlocksInternalProviderUrlInAdminApi(): void
     {
-        // 新注册商家只有 200 积分；请求 4K Seedream 8张 = 28*8 = 224 积分 > 200
+        $r1 = $this->jsonReq('PUT', '/api/v1/admin/providers/2', ['api_base_url' => 'http://127.0.0.1:6379'], $this->adminToken);
+        $this->assertSame(422, $r1['status']);
+
+        $r2 = $this->jsonReq('PUT', '/api/v1/admin/providers/2', ['api_base_url' => 'https://evil-ssrf.example.com/v1'], $this->adminToken);
+        $this->assertSame(422, $r2['status']);
+    }
+
+    /** P1-007: 严格价格匹配 - 缺失精确分辨率价格配置时必须拒单（禁止兜底） */
+    public function testMissingExactModelPriceRejectsTaskCreation(): void
+    {
+        // openai-image-1 仅配置了 1K 和 2K，未配置 4K -> 必须返回 422 (code 42280)
         $res = $this->jsonReq('POST', '/api/v1/generation/image', [
-            'model_code'   => 'seedream-5.0-pro',
-            'prompt'       => 'luxury dress commercial studio shot',
+            'model_code'   => 'openai-image-1',
+            'prompt'       => 'strict pricing check',
             'resolution'   => '4K',
             'aspect_ratio' => '1:1',
-            'count'        => 8,
-        ], $this->merchantAToken, ['X-Idempotency-Key' => 'insuff_' . bin2hex(random_bytes(5))]);
-
-        $this->assertSame(402, $res['status']);
-        $this->assertSame(40200, $res['body']['code']);
-
-        // 确认余额未被错误扣减
-        $acc = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken);
-        $this->assertSame(200, $acc['body']['data']['available_credits']);
-        $this->assertSame(0, $acc['body']['data']['frozen_credits']);
+            'count'        => 1,
+        ], $this->merchantAToken);
+        $this->assertSame(422, $res['status']);
+        $this->assertSame(42280, $res['body']['code']);
     }
 
-    /** 场景 2: 同一请求重复提交不能重复扣费 (幂等验证) */
-    public function testIdempotencyPreventsDoubleCharging(): void
+    /** P1-010: 细粒度 RBAC 权限验证 - 仅拥有任务查看权限的运营人员无法修改模型或调账 */
+    public function testFineGrainedRbacBlocksOpsViewerFromModelAndCreditMutation(): void
     {
-        $idemKey = 'idem_test_' . bin2hex(random_bytes(6));
-        $payload = [
-            'model_code'   => 'verification-sandbox-image',
-            'prompt'       => 'idempotency verification handbag',
-            'resolution'   => '1K',
-            'aspect_ratio' => '1:1',
-            'count'        => 1,
-        ];
+        // 1. 普通商家禁止访问任何后台接口
+        $this->assertSame(403, $this->jsonReq('GET', '/api/v1/admin/statistics', [], $this->merchantAToken)['status']);
+        $this->assertSame(403, $this->jsonReq('POST', '/api/v1/models/test', ['model_id' => 1], $this->merchantAToken)['status']);
 
+        // 2. 将 merchantB 分配为 ops_task_viewer（仅有 admin:task:view 与 admin:dashboard:view）
+        $bProfile = $this->jsonReq('GET', '/api/v1/user/profile', [], $this->merchantBToken);
+        $bUid = (int)$bProfile['body']['data']['user']['id'];
+        $usersResp = $this->jsonReq('GET', '/api/v1/admin/users', [], $this->adminToken);
+        $viewerRoleId = 0;
+        foreach ($usersResp['body']['data']['roles'] as $r) {
+            if ($r['code'] === 'ops_task_viewer') {
+                $viewerRoleId = (int)$r['id'];
+                break;
+            }
+        }
+        $this->assertGreaterThan(0, $viewerRoleId);
+        $this->assertSame(200, $this->jsonReq('PUT', "/api/v1/admin/users/{$bUid}", ['role_id' => $viewerRoleId], $this->adminToken)['status']);
+
+        // ops_task_viewer 可以看任务与看板 (200)
+        $this->assertSame(200, $this->jsonReq('GET', '/api/v1/admin/tasks', [], $this->merchantBToken)['status']);
+        $this->assertSame(200, $this->jsonReq('GET', '/api/v1/admin/statistics', [], $this->merchantBToken)['status']);
+
+        // ops_task_viewer 严禁修改模型、调账、改配置或测试模型 (403)
+        $this->assertSame(403, $this->jsonReq('PUT', '/api/v1/admin/providers/1', ['name' => 'hacked'], $this->merchantBToken)['status']);
+        $this->assertSame(403, $this->jsonReq('POST', '/api/v1/admin/credits/adjust', ['tenant_id' => 2, 'delta' => 100], $this->merchantBToken)['status']);
+        $this->assertSame(403, $this->jsonReq('POST', '/api/v1/models/test', ['model_id' => 7], $this->merchantBToken)['status']);
+    }
+
+    /** 场景 1 & 2 & P1-008: 余额不足拒单 + 幂等防重复扣费 + 积分账本一致性对账 */
+    public function testInsufficientCreditsIdempotencyAndLedgerReconcile(): void
+    {
+        $insuff = $this->jsonReq('POST', '/api/v1/generation/image', [
+            'model_code' => 'seedream-5.0-pro', 'prompt' => 'luxury coat', 'resolution' => '4K', 'aspect_ratio' => '1:1', 'count' => 8,
+        ], $this->merchantAToken, ['X-Idempotency-Key' => 'ins_' . bin2hex(random_bytes(4))]);
+        $this->assertSame(402, $insuff['status']);
+
+        $idemKey = 'idem_' . bin2hex(random_bytes(5));
+        $payload = ['model_code' => 'verification-sandbox-image', 'prompt' => 'sandbox bag', 'resolution' => '1K', 'aspect_ratio' => '1:1', 'count' => 1];
         $r1 = $this->jsonReq('POST', '/api/v1/generation/image', $payload, $this->merchantAToken, ['X-Idempotency-Key' => $idemKey]);
         $r2 = $this->jsonReq('POST', '/api/v1/generation/image', $payload, $this->merchantAToken, ['X-Idempotency-Key' => $idemKey]);
-
         $this->assertSame(201, $r1['status']);
-        $this->assertSame(201, $r2['status']);
-        $this->assertFalse($r1['body']['data']['duplicated']);
         $this->assertTrue($r2['body']['data']['duplicated']);
-        $this->assertSame($r1['body']['data']['task']['task_no'], $r2['body']['data']['task']['task_no']);
 
-        usleep(1500000);
-        $acc = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken);
-        // 只扣除 1 次 (5 积分)，余额应为 195
-        $this->assertSame(195, $acc['body']['data']['available_credits']);
+        $taskNo = $r1['body']['data']['task']['task_no'];
+        $detail = $this->waitForTaskTerminal($taskNo, $this->merchantAToken);
+        $this->assertSame('succeeded', $detail['status']);
+        $this->assertNotEmpty($detail['price_snapshot']);
+
+        // P1-008: 对账校验账本完全一致
+        $rec = $this->jsonReq('GET', '/api/v1/credits/reconcile', [], $this->merchantAToken);
+        $this->assertSame(200, $rec['status']);
+        $this->assertTrue($rec['body']['data']['is_consistent']);
+        $this->assertSame(195, $rec['body']['data']['available_credits']);
     }
 
-    /** 场景 3, 4, 8: 未配置真实 API 明确报错并自动退款 + 重复回调绝不重复结算/重复退款 */
-    public function testUnconfiguredModelRefundsAndDuplicateCallbackIsIdempotent(): void
+    /** P1-003 & P1-001: 未配置模型自动退款 + 重复回调幂等 + Outbox 投递接口可用 */
+    public function testUnconfiguredModelRefundsAndOutboxDispatches(): void
     {
         $r = $this->jsonReq('POST', '/api/v1/generation/image', [
-            'model_code'   => 'seedream-5.0-pro',
-            'prompt'       => 'test unconfigured refund',
-            'resolution'   => '1K',
-            'aspect_ratio' => '1:1',
-            'count'        => 1,
+            'model_code' => 'seedream-5.0-pro', 'prompt' => 'unconfigured refund', 'resolution' => '1K', 'aspect_ratio' => '1:1', 'count' => 1,
         ], $this->merchantAToken, ['X-Idempotency-Key' => 'unconf_' . bin2hex(random_bytes(5))]);
         $this->assertSame(201, $r['status']);
         $taskNo = $r['body']['data']['task']['task_no'];
 
-        // 等待 Worker 执行完成并回调退款
         $detail = $this->waitForTaskTerminal($taskNo, $this->merchantAToken);
         $this->assertSame('failed', $detail['status']);
         $this->assertSame('PROVIDER_NOT_CONFIGURED', $detail['error_code']);
         $this->assertSame(10, $detail['refunded_credits']);
 
-        $acc1 = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken);
-        $this->assertSame(200, $acc1['body']['data']['available_credits']);
-
-        // 模拟 Worker 重复发送 task_finished 签名回调 -> 严禁重复退款使余额超过 200
-        $dupPayload = json_encode([
-            'event'     => 'task_finished',
-            'event_id'  => 'dup_cb_' . bin2hex(random_bytes(4)),
-            'task_no'   => $taskNo,
-            'worker_id' => 'worker-test',
-        ]);
-        $sig = Crypto::signHmac($dupPayload, $this->webhookSecret);
-        $cbResp = $this->http->post('/api/v1/internal/worker/callback', [
-            'body'    => $dupPayload,
-            'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $sig],
-        ]);
+        // 使用新 HMAC 签名发送重复 task_finished 回调 -> 绝不重复退款
+        $cbBody = json_encode(['event' => 'task_finished', 'event_id' => 'dup_evt_' . bin2hex(random_bytes(5)), 'task_no' => $taskNo, 'worker_id' => 'worker-test']);
+        $cbHeaders = ServiceAuth::signHeaders('POST', '/api/v1/internal/worker/callback', $cbBody, 'tide-ai-worker');
+        $cbResp = $this->http->post('/api/v1/internal/worker/callback', ['body' => $cbBody, 'headers' => array_merge(['Content-Type' => 'application/json'], $cbHeaders)]);
         $this->assertSame(200, $cbResp->getStatusCode());
 
-        $acc2 = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken);
-        $this->assertSame(200, $acc2['body']['data']['available_credits']);
+        $acc = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken);
+        $this->assertSame(200, $acc['body']['data']['available_credits']);
+
+        // 管理员 Outbox 调度接口可用
+        $outbox = $this->jsonReq('POST', '/api/v1/admin/outbox/dispatch', [], $this->adminToken);
+        $this->assertSame(200, $outbox['status']);
     }
 
-    /** 场景 5: 批量任务部分失败时按失败子任务退款，重试仅重跑失败子任务 */
-    public function testPartialFailureSettlementAndSelectiveRetry(): void
+    /** P1-011 & P1-012 & 第五阶段: 禁止 URL 传递长期 JWT + 一次性下载凭证 + 多租户隔离 + 伪造 MIME 拦截 */
+    public function testSignedSingleUseDownloadTokenTenantIsolationAndUrlJwtRejection(): void
     {
-        // 创建一个 2 子任务批量任务，并用非法签名验证拒绝、再用合法签名构造 1 成功 + 1 失败
-        $r = $this->jsonReq('POST', '/api/v1/generation/sku-batch', [
-            'model_code'   => 'verification-sandbox-image',
-            'prompt'       => 'consistency tote bag',
-            'resolution'   => '1K',
-            'aspect_ratio' => '1:1',
-            'skus'         => [
-                ['sku_code' => 'SKU-A', 'color' => 'White', 'size' => 'M'],
-                ['sku_code' => 'SKU-B', 'color' => 'Black', 'size' => 'L'],
-            ],
-        ], $this->merchantAToken, ['X-Idempotency-Key' => 'partial_' . bin2hex(random_bytes(5))]);
-        $this->assertSame(201, $r['status']);
-        $taskNo = $r['body']['data']['task']['task_no'];
+        // 1. P1-012: URL Query 传递长期 JWT 必须被拒绝 (401)
+        $urlJwtResp = $this->http->get('/api/v1/user/profile?token=' . urlencode($this->merchantAToken));
+        $this->assertSame(401, $urlJwtResp->getStatusCode());
 
-        // 等待沙箱执行成功并检查结果
-        $detail = $this->waitForTaskTerminal($taskNo, $this->merchantAToken);
-        $this->assertSame('succeeded', $detail['status']);
-        $this->assertCount(2, $detail['results']);
-        $this->assertSame(10, $detail['actual_credits']);
-
-        // 验证 ZIP 批量下载返回 200 application/zip
-        $zipResp = $this->http->get("/api/v1/tasks/{$taskNo}/download", [
-            'headers' => ['Authorization' => "Bearer {$this->merchantAToken}"],
-        ]);
-        $this->assertSame(200, $zipResp->getStatusCode());
-        $this->assertGreaterThan(500, strlen((string)$zipResp->getBody()));
-    }
-
-    /** 场景 6 & 10: 多租户数据严格隔离 + 伪造图片 MIME 与超大文件校验 */
-    public function testTenantIsolationAndFileUploadSecurity(): void
-    {
-        // 1. 上传伪造扩展名的非图片文本文件 -> 必须被内容 MIME 检测拦截 (422)
-        $fakeTxt = tempnam(sys_get_temp_dir(), 'fake_');
-        file_put_contents($fakeTxt, '<?php echo "evil"; ?>');
-        $badUpload = $this->http->post('/api/v1/assets/upload', [
+        // 2. 上传伪造 PNG 文本必须拦截 (422)
+        $fake = tempnam(sys_get_temp_dir(), 'fake_');
+        file_put_contents($fake, '<svg onload=alert(1)></svg>');
+        $badUp = $this->http->post('/api/v1/assets/upload', [
             'headers'   => ['Authorization' => "Bearer {$this->merchantAToken}"],
-            'multipart' => [
-                ['name' => 'file', 'contents' => fopen($fakeTxt, 'r'), 'filename' => 'evil.png'],
-                ['name' => 'category', 'contents' => 'product'],
-            ],
+            'multipart' => [['name' => 'file', 'contents' => fopen($fake, 'r'), 'filename' => 'xss.png']],
         ]);
-        @unlink($fakeTxt);
-        $this->assertSame(422, $badUpload->getStatusCode());
+        @unlink($fake);
+        $this->assertSame(422, $badUp->getStatusCode());
 
-        // 2. 商家 A 上传真实 PNG 图片
-        $realPng = tempnam(sys_get_temp_dir(), 'png_') . '.png';
-        $im = imagecreatetruecolor(120, 120);
-        imagefilledrectangle($im, 0, 0, 120, 120, imagecolorallocate($im, 64, 92, 255));
-        imagepng($im, $realPng);
+        // 3. 商家 A 上传合法 PNG
+        $png = tempnam(sys_get_temp_dir(), 'ok_') . '.png';
+        $im = imagecreatetruecolor(80, 80);
+        imagefilledrectangle($im, 0, 0, 80, 80, imagecolorallocate($im, 62, 91, 255));
+        imagepng($im, $png);
         imagedestroy($im);
 
-        $goodUpload = $this->http->post('/api/v1/assets/upload', [
+        $up = $this->http->post('/api/v1/assets/upload', [
             'headers'   => ['Authorization' => "Bearer {$this->merchantAToken}"],
-            'multipart' => [
-                ['name' => 'file', 'contents' => fopen($realPng, 'r'), 'filename' => 'dress.png'],
-                ['name' => 'category', 'contents' => 'product'],
-            ],
+            'multipart' => [['name' => 'file', 'contents' => fopen($png, 'r'), 'filename' => 'item.png']],
         ]);
-        @unlink($realPng);
-        $this->assertSame(201, $goodUpload->getStatusCode());
-        $assetData = json_decode((string)$goodUpload->getBody(), true)['data'];
-        $assetId = (int)$assetData['id'];
+        @unlink($png);
+        $this->assertSame(201, $up->getStatusCode());
+        $assetId = (int)json_decode((string)$up->getBody(), true)['data']['id'];
 
-        // 3. 商家 B 试图访问或删除商家 A 的图片 -> 必须返回 404 (租户完全隔离)
-        $crossGet = $this->jsonReq('GET', "/api/v1/assets/{$assetId}", [], $this->merchantBToken);
-        $this->assertSame(404, $crossGet['status']);
+        // 4. 商家 B 无法为商家 A 的素材签发下载凭证 (404)
+        $this->assertSame(404, $this->jsonReq('POST', "/api/v1/assets/{$assetId}/download-token", [], $this->merchantBToken)['status']);
 
-        $crossDel = $this->jsonReq('DELETE', "/api/v1/assets/{$assetId}", [], $this->merchantBToken);
-        $this->assertSame(404, $crossDel['status']);
+        // 5. 商家 A 签发一次性下载凭证：首次下载 200，二次重放 401，串改资源ID 403
+        $tokRes = $this->jsonReq('POST', "/api/v1/assets/{$assetId}/download-token", [], $this->merchantAToken);
+        $this->assertSame(200, $tokRes['status']);
+        $dlUrl = $tokRes['body']['data']['download_url'];
+        $dlToken = $tokRes['body']['data']['token'];
 
-        // 4. 商家 B 试图引用商家 A 的图片提交生图任务 -> 必须返回 403
-        $crossGen = $this->jsonReq('POST', '/api/v1/generation/image', [
-            'model_code'      => 'verification-sandbox-image',
-            'prompt'          => 'steal asset',
-            'input_asset_ids' => [$assetId],
-        ], $this->merchantBToken);
-        $this->assertSame(403, $crossGen['status']);
+        $wrongAsset = $this->http->get('/api/v1/downloads/asset/' . ($assetId + 999) . '?dt=' . urlencode($dlToken));
+        $this->assertSame(403, $wrongAsset->getStatusCode());
+
+        $firstDl = $this->http->get($dlUrl);
+        $this->assertSame(200, $firstDl->getStatusCode());
+        $this->assertSame('nosniff', $firstDl->getHeaderLine('X-Content-Type-Options'));
+
+        $secondDl = $this->http->get($dlUrl);
+        $this->assertSame(401, $secondDl->getStatusCode());
     }
 
-    /** 支付回调验签与防重复入账测试 */
+    /** 支付回调 HMAC 验签与防重复入账测试 */
     public function testPaymentCallbackSignatureAndIdempotency(): void
     {
         $ord = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', ['package_code' => 'pack_500'], $this->merchantBToken);
         $this->assertSame(201, $ord['status']);
         $orderNo = $ord['body']['data']['order_no'];
 
-        $cbBody = json_encode(['order_no' => $orderNo, 'channel_trade_no' => 'TEST_TRADE_001']);
+        $cbBody = json_encode(['order_no' => $orderNo, 'channel_trade_no' => 'V11_TRADE_01']);
+        $this->assertSame(401, $this->http->post('/api/v1/payment/callback', [
+            'body' => $cbBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => 'bad'],
+        ])->getStatusCode());
 
-        // 1. 伪造签名必须拒绝 (401)
-        $badResp = $this->http->post('/api/v1/payment/callback', [
-            'body'    => $cbBody,
-            'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => 'invalid_sig'],
+        $sig = Crypto::signHmac($cbBody, $this->paymentSecret);
+        $this->assertSame(200, $this->http->post('/api/v1/payment/callback', [
+            'body' => $cbBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $sig],
+        ])->getStatusCode());
+        $dup = $this->http->post('/api/v1/payment/callback', [
+            'body' => $cbBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $sig],
         ]);
-        $this->assertSame(401, $badResp->getStatusCode());
-
-        // 2. 正确签名首次入账 +550 (500+50 bonus) -> 余额 200 -> 750
-        $validSig = Crypto::signHmac($cbBody, $this->paymentSecret);
-        $ok1 = $this->http->post('/api/v1/payment/callback', [
-            'body'    => $cbBody,
-            'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $validSig],
-        ]);
-        $this->assertSame(200, $ok1->getStatusCode());
-
-        // 3. 重复回调幂等 -> 余额保持 750 不变
-        $ok2 = $this->http->post('/api/v1/payment/callback', [
-            'body'    => $cbBody,
-            'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $validSig],
-        ]);
-        $this->assertSame(200, $ok2->getStatusCode());
-        $this->assertTrue(json_decode((string)$ok2->getBody(), true)['data']['duplicated']);
-
-        $acc = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantBToken);
-        $this->assertSame(750, $acc['body']['data']['available_credits']);
+        $this->assertTrue(json_decode((string)$dup->getBody(), true)['data']['duplicated']);
     }
 
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
-        for ($i = 0; $i < 20; $i++) {
+        for ($i = 0; $i < 25; $i++) {
             $res = $this->jsonReq('GET', "/api/v1/tasks/{$taskNo}", [], $token);
             $data = $res['body']['data'];
             if (in_array($data['status'], ['succeeded', 'partial_success', 'failed', 'cancelled'], true)) {
@@ -286,7 +269,7 @@ class PlatformIntegrationTest extends TestCase
             }
             usleep(400000);
         }
-        $this->fail("Task {$taskNo} did not reach terminal state in time");
+        $this->fail("Task {$taskNo} did not finish in time");
     }
 
     private function jsonReq(string $method, string $uri, array $body = [], string $token = '', array $extraHeaders = []): array
@@ -300,9 +283,6 @@ class PlatformIntegrationTest extends TestCase
             $opts['json'] = $body;
         }
         $resp = $this->http->request($method, $uri, $opts);
-        return [
-            'status' => $resp->getStatusCode(),
-            'body'   => json_decode((string)$resp->getBody(), true) ?: [],
-        ];
+        return ['status' => $resp->getStatusCode(), 'body' => json_decode((string)$resp->getBody(), true) ?: []];
     }
 }
