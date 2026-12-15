@@ -297,10 +297,10 @@ jobs:
           php -r '
             $pdo = new PDO("mysql:host=127.0.0.1;port=3306;dbname=tide_ai;charset=utf8mb4", "root", "ci_ephemeral_db_pass", [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             $hash = password_hash(getenv("E2E_ADMIN_PASSWORD"), PASSWORD_BCRYPT);
-            $pdo->prepare("INSERT INTO sys_user (username, email, password_hash, nickname, status, is_super_admin, must_change_password, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1, 0, NOW(), NOW())")
+            $pdo->prepare("INSERT INTO sys_user (tenant_id, username, email, password_hash, nickname, status, is_super_admin, must_change_password, created_at, updated_at) VALUES (1, ?, ?, ?, ?, 1, 1, 0, NOW(), NOW())")
                 ->execute([getenv("E2E_ADMIN_USERNAME"), "ci_e2e_admin@tide.ci", $hash, "CI E2E Admin"]);
             $uid = (int)$pdo->lastInsertId();
-            $pdo->prepare("INSERT INTO sys_tenant_user (tenant_id, user_id, member_role, is_default, status, created_at) VALUES (1, ?, \"owner\", 1, 1, NOW())")->execute([$uid]);
+            $pdo->prepare("INSERT INTO sys_tenant_user (tenant_id, user_id, is_owner, member_role, status, created_at, updated_at) VALUES (1, ?, 1, \"owner\", 1, NOW(), NOW())")->execute([$uid]);
             $pdo->prepare("INSERT INTO sys_user_role (user_id, role_id, created_at) VALUES (?, 1, NOW())")->execute([$uid]);
           '
 
