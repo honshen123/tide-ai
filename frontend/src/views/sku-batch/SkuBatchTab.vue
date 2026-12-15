@@ -1,38 +1,69 @@
 <template>
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
     <div class="lg:col-span-6 tide-card p-5 space-y-4">
-      <div class="flex items-center justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-sm font-semibold">SKU 批量规格图生产</h3>
-          <p class="text-xs text-[#9096A5] mt-0.5">严格锁定原商品核心外观版型一致，按 SKU 自动命名并关联导出</p>
+          <p class="text-xs text-[#9096A5] mt-0.5">支持 Excel (.xlsx) / CSV 导入、逐行校验、错误行定位与失败行重跑</p>
         </div>
         <div class="flex items-center gap-2">
-          <el-button size="small" plain @click="downloadCsvTemplate">下载 CSV 模板</el-button>
-          <el-upload :show-file-list="false" accept=".csv,.txt" :before-upload="importCsv">
-            <el-button size="small" type="primary" plain>导入 CSV</el-button>
+          <el-button size="small" plain @click="downloadExcelTemplate">下载 Excel 模板</el-button>
+          <el-upload :show-file-list="false" accept=".xlsx,.csv,.txt" :before-upload="importExcelOrCsv">
+            <el-button size="small" type="primary" plain :loading="parsing">导入 Excel / CSV</el-button>
           </el-upload>
         </div>
       </div>
+
+      <!-- 错误行定位提示条 -->
+      <el-alert
+        v-if="validationErrors.length > 0"
+        type="error"
+        show-icon
+        :closable="false"
+        :title="`共发现 ${validationErrors.length} 行 SKU 数据校验异常，请修正后再批量生成`"
+      >
+        <div class="flex flex-wrap gap-1.5 mt-1.5">
+          <el-tag
+            v-for="err in validationErrors"
+            :key="err.index"
+            size="small"
+            type="danger"
+            class="cursor-pointer"
+            @click="focusRow(err.index)"
+          >
+            定位第 {{ err.index + 1 }} 行: {{ err.messages.join('；') }}
+          </el-tag>
+        </div>
+      </el-alert>
 
       <div class="flex items-center gap-3">
         <el-button size="small" plain @click="pickerVisible = true">选择基准商品图 ({{ refAssets.length }})</el-button>
         <el-input v-model="basePrompt" placeholder="商品核心外观描述（锁定款式结构）" class="flex-1" />
       </div>
 
-      <el-table :data="skus" size="small" border max-height="300">
-        <el-table-column label="SKU 编号" width="130">
+      <el-table :data="skus" size="small" border max-height="320" :row-class-name="tableRowClassName">
+        <el-table-column label="#" width="44" align="center">
+          <template #default="{ $index }">{{ $index + 1 }}</template>
+        </el-table-column>
+        <el-table-column label="SKU 编号 *" width="130">
           <template #default="{ row }"><el-input v-model="row.sku_code" size="small" /></template>
         </el-table-column>
-        <el-table-column label="颜色" width="110">
+        <el-table-column label="颜色 *" width="100">
           <template #default="{ row }"><el-input v-model="row.color" size="small" /></template>
         </el-table-column>
-        <el-table-column label="尺码" width="90">
+        <el-table-column label="尺码 *" width="85">
           <template #default="{ row }"><el-input v-model="row.size" size="small" /></template>
         </el-table-column>
         <el-table-column label="规格备注">
           <template #default="{ row }"><el-input v-model="row.spec" size="small" /></template>
         </el-table-column>
-        <el-table-column label="操作" width="60" align="center">
+        <el-table-column label="校验" width="70" align="center">
+          <template #default="{ $index }">
+            <el-tag v-if="rowErrorMap[$index]" size="small" type="danger" :title="rowErrorMap[$index].join('；')">异常</el-tag>
+            <el-tag v-else size="small" type="success">正常</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="55" align="center">
           <template #default="{ $index }">
             <el-button text type="danger" size="small" :disabled="skus.length <= 1" @click="skus.splice($index, 1)">删</el-button>
           </template>
@@ -45,38 +76,68 @@
           <el-select v-model="modelId" size="small" style="width: 190px">
             <el-option v-for="m in models" :key="m.id" :label="m.display_name" :value="m.id" />
           </el-select>
-          <el-select v-model="aspectRatio" size="small" style="width: 90px">
+          <el-select v-model="aspectRatio" size="small" style="width: 85px">
             <el-option label="1:1" value="1:1" />
             <el-option label="3:4" value="3:4" />
           </el-select>
         </div>
       </div>
 
-      <el-button type="primary" size="large" class="w-full !rounded-xl font-semibold" :loading="submitting" @click="submitSkuBatch">
+      <el-button
+        type="primary"
+        size="large"
+        class="w-full !rounded-xl font-semibold"
+        :loading="submitting"
+        :disabled="validationErrors.length > 0"
+        @click="submitSkuBatch"
+      >
         批量生成 {{ skus.length }} 个 SKU 图片（自动按 SKU 编码命名）
       </el-button>
     </div>
 
-    <div class="lg:col-span-6 tide-card p-5 flex flex-col">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="text-base font-semibold">SKU 生成结果关联预览</h3>
-        <el-button v-if="activeTask?.results?.length" type="primary" size="small" @click="downloadZip(activeTask.task_no)">
-          批量打包下载 ZIP
-        </el-button>
+    <!-- 右侧结果预览与失败行重新执行 -->
+    <div class="lg:col-span-6 tide-card p-5 flex flex-col space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-semibold">SKU 生成结果与失败行重试</h3>
+        <div class="flex items-center gap-2">
+          <el-button
+            v-if="failedSubtasks.length > 0"
+            type="warning"
+            size="small"
+            plain
+            @click="retryFailedRows"
+          >
+            重跑失败行 ({{ failedSubtasks.length }})
+          </el-button>
+          <el-button v-if="activeTask?.results?.length" type="primary" size="small" @click="downloadZip(activeTask.task_no)">
+            批量打包下载 ZIP
+          </el-button>
+        </div>
       </div>
+
       <div v-if="activeTask" class="space-y-3">
         <el-progress v-if="['queued', 'processing'].includes(activeTask.status)" :percentage="activeTask.progress || 15" />
+
+        <!-- 失败 SKU 行明细 -->
+        <div v-if="failedSubtasks.length > 0" class="p-3 rounded-xl bg-red-50 border border-red-200 text-xs space-y-1.5">
+          <div class="font-semibold text-red-700">以下 SKU 行执行失败（已保留成功结果，可单独或批量重跑）：</div>
+          <div v-for="fs in failedSubtasks" :key="fs.id" class="flex items-center justify-between bg-white px-2.5 py-1.5 rounded border">
+            <span><strong>{{ fs.sku_code || fs.slot_label }}</strong>：{{ fs.error_message || '执行失败' }}</span>
+            <el-button text type="warning" size="small" @click="regenFailedSubtask(fs)">单独重跑</el-button>
+          </div>
+        </div>
+
         <div class="grid grid-cols-2 gap-3">
           <div v-for="r in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
             <el-image :src="r.preview_url || r.file_url" :preview-src-list="activeTask.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-44" />
             <div class="p-2.5 flex items-center justify-between text-xs">
               <el-tag size="small">{{ r.sku_code || r.slot_label }}</el-tag>
-              <a :href="r.file_url" target="_blank" download class="text-[#405CFF]">下载</a>
+              <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF]">下载</a>
             </div>
           </div>
         </div>
       </div>
-      <el-empty v-else description="导入 CSV 或在左侧编辑 SKU 表格后批量出图" class="my-auto" />
+      <el-empty v-else description="下载 Excel 模板并导入 SKU 表格，通过校验后一键批量出图" class="my-auto" />
     </div>
 
     <AssetPickerDialog v-model="pickerVisible" :max-select="4" @confirm="(l: any[]) => (refAssets = l)" />
@@ -84,7 +145,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
@@ -97,9 +158,11 @@ const authStore = useAuthStore()
 const pickerVisible = ref(false)
 const refAssets = ref<any[]>([])
 const basePrompt = ref('经典通勤托特女包，保留原版型走线与金属扣件细节，纯白商业棚拍')
-const modelId = ref(0)
+const modelId = ref<number | undefined>(undefined)
 const aspectRatio = ref('1:1')
 const submitting = ref(false)
+const parsing = ref(false)
+const highlightedRow = ref<number | null>(null)
 const activeTask = ref<any>(null)
 let timer: any = null
 
@@ -109,6 +172,31 @@ const skus = ref([
   { sku_code: 'SKU-BAG-03', color: '曜石黑', size: '大号', spec: '牛皮荔枝纹' },
 ])
 
+// 实时逐行 SKU 数据校验与错误行定位
+const validationErrors = computed(() => {
+  const seen = new Map<string, number>()
+  const list: Array<{ index: number; messages: string[] }> = []
+  skus.value.forEach((row, idx) => {
+    const msgs: string[] = []
+    const code = (row.sku_code || '').trim()
+    if (!code) msgs.push('SKU 编号不能为空')
+    else if (seen.has(code)) msgs.push(`与第 ${seen.get(code)! + 1} 行编号重复`)
+    else seen.set(code, idx)
+    if (!(row.color || '').trim()) msgs.push('颜色不能为空')
+    if (!(row.size || '').trim()) msgs.push('尺码不能为空')
+    if (msgs.length > 0) list.push({ index: idx, messages: msgs })
+  })
+  return list
+})
+
+const rowErrorMap = computed(() => {
+  const map: Record<number, string[]> = {}
+  for (const e of validationErrors.value) map[e.index] = e.messages
+  return map
+})
+
+const failedSubtasks = computed(() => (activeTask.value?.subtasks || []).filter((s: any) => s.status === 'failed'))
+
 watch(
   () => props.models,
   (list) => {
@@ -117,44 +205,49 @@ watch(
   { immediate: true }
 )
 
+function tableRowClassName({ rowIndex }: { rowIndex: number }) {
+  if (highlightedRow.value === rowIndex) return '!bg-amber-100'
+  if (rowErrorMap.value[rowIndex]) return '!bg-red-50'
+  return ''
+}
+
+function focusRow(index: number) {
+  highlightedRow.value = index
+  ElMessage.warning(`已定位至第 ${index + 1} 行：${rowErrorMap.value[index]?.join('；')}`)
+}
+
 function addSku() {
   skus.value.push({ sku_code: `SKU-${skus.value.length + 1}`, color: '新色号', size: '标准码', spec: '' })
 }
 
-function downloadCsvTemplate() {
-  const csv = 'sku_code,color,size,spec\nSKU-001,象牙白,M,纯棉透气\nSKU-002,雾霾蓝,L,纯棉透气\n'
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'tide_sku_template.csv'
-  a.click()
-  URL.revokeObjectURL(url)
+async function downloadExcelTemplate() {
+  await generationApi.downloadSkuTemplateXlsx()
+  ElMessage.success('Excel 模板已下载')
 }
 
-async function importCsv(file: File) {
-  const text = await file.text()
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-  const parsed: any[] = []
-  for (let i = 0; i < lines.length; i++) {
-    if (i === 0 && lines[i].toLowerCase().includes('sku')) continue
-    const cols = lines[i].split(',').map((c) => c.trim())
-    if (cols[0]) {
-      parsed.push({ sku_code: cols[0], color: cols[1] || '标准色', size: cols[2] || '均码', spec: cols[3] || '' })
+async function importExcelOrCsv(file: File) {
+  parsing.value = true
+  try {
+    const res = await generationApi.skuParseExcel(file)
+    if (Array.isArray(res.rows) && res.rows.length > 0) {
+      skus.value = res.rows.map((r: any) => ({ sku_code: r.sku_code, color: r.color, size: r.size, spec: r.spec }))
+      if (res.error_rows > 0) {
+        ElMessage.warning(`已导入 ${res.total_rows} 行，其中 ${res.error_rows} 行存在校验错误，请根据红标定位修正`)
+      } else {
+        ElMessage.success(`Excel 校验通过，共导入 ${res.valid_rows} 条 SKU`)
+      }
+    } else {
+      ElMessage.warning('未在表格中解析到有效 SKU 数据')
     }
-  }
-  if (parsed.length > 0) {
-    skus.value = parsed
-    ElMessage.success(`成功导入 ${parsed.length} 条 SKU 记录`)
-  } else {
-    ElMessage.warning('未解析到有效 SKU 数据')
+  } finally {
+    parsing.value = false
   }
   return false
 }
 
 async function submitSkuBatch() {
-  if (!basePrompt.value.trim()) {
-    ElMessage.warning('请填写基准商品描述')
+  if (validationErrors.value.length > 0) {
+    ElMessage.error('请先修正所有标红异常行')
     return
   }
   submitting.value = true
@@ -171,17 +264,36 @@ async function submitSkuBatch() {
     activeTask.value = res.task
     ElMessage.success(`SKU 批量任务 ${res.task.task_no} 已提交`)
     await authStore.fetchProfile()
-    timer = setInterval(async () => {
-      const d = await taskApi.detail(res.task.task_no)
-      activeTask.value = d
-      if (['succeeded', 'partial_success', 'failed', 'cancelled'].includes(d.status)) {
-        clearInterval(timer)
-        await authStore.fetchProfile()
-      }
-    }, 1500)
+    pollTask(res.task.task_no)
   } finally {
     submitting.value = false
   }
+}
+
+function pollTask(taskNo: string) {
+  if (timer) clearInterval(timer)
+  timer = setInterval(async () => {
+    const d = await taskApi.detail(taskNo)
+    activeTask.value = d
+    if (['succeeded', 'partial_success', 'failed', 'cancelled'].includes(d.status)) {
+      clearInterval(timer)
+      await authStore.fetchProfile()
+    }
+  }, 1500)
+}
+
+async function retryFailedRows() {
+  if (!activeTask.value) return
+  activeTask.value = await taskApi.retry(activeTask.value.task_no)
+  pollTask(activeTask.value.task_no)
+  ElMessage.success('已重新提交所有失败 SKU 行')
+}
+
+async function regenFailedSubtask(fs: any) {
+  if (!activeTask.value) return
+  const res = await taskApi.regenerateSubtask(activeTask.value.task_no, fs.id)
+  ElMessage.success(`已为 ${fs.sku_code} 提交单独重试任务 ${res.task.task_no}`)
+  await authStore.fetchProfile()
 }
 
 function downloadZip(taskNo: string) {

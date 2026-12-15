@@ -134,9 +134,21 @@
           AI 将自动结合 {{ form.platform }} · {{ form.market }} 消费习惯生成 5 张标准套图（主图、卖点图、场景图、模特图、促销图）。
         </div>
         <div v-else class="space-y-2">
-          <div v-for="(slot, idx) in customSlots" :key="idx" class="p-2.5 rounded-xl border border-[#E8EAF0] bg-[#FAFBFD] space-y-1.5">
+          <div class="text-[11px] text-[#9096A5]">提示：按住左侧 ⋮⋮ 手柄可拖拽调整套图输出顺序</div>
+          <div
+            v-for="(slot, idx) in customSlots"
+            :key="idx"
+            draggable="true"
+            class="p-2.5 rounded-xl border border-[#E8EAF0] bg-[#FAFBFD] space-y-1.5 cursor-move transition"
+            :class="dragIndex === idx ? 'opacity-50 border-[#3E5BFF]' : ''"
+            @dragstart="dragIndex = idx"
+            @dragover.prevent
+            @drop="onDropSlot(idx)"
+            @dragend="dragIndex = null"
+          >
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2">
+                <span class="text-[#9096A5] select-none cursor-grab">⋮⋮</span>
                 <span class="text-xs font-bold text-[#3E5BFF]">#{{ idx + 1 }}</span>
                 <el-select v-model="slot.slot_type" size="small" style="width: 112px">
                   <el-option label="主图" value="main" />
@@ -210,6 +222,9 @@
       <div class="flex items-center justify-between mb-4">
         <h3 class="text-[15px] font-semibold text-[#1A1D24]">商品套图生成结果</h3>
         <div v-if="activeTask" class="flex items-center gap-2">
+          <el-button v-if="(activeTask.results?.length || 0) >= 2" size="small" plain @click="compareVisible = true">
+            多图对比
+          </el-button>
           <el-button v-if="activeTask.results?.length" size="small" type="primary" @click="downloadZip(activeTask.task_no)">
             整套 ZIP 下载
           </el-button>
@@ -236,9 +251,12 @@
         <div class="grid grid-cols-2 gap-3">
           <div v-for="r in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
             <el-image :src="r.preview_url || r.file_url" :preview-src-list="activeTask.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-48" />
-            <div class="p-2.5 flex items-center justify-between text-xs">
+            <div class="p-2.5 flex items-center justify-between text-xs gap-2">
               <span class="font-medium truncate">{{ r.slot_label }}</span>
-              <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF]">单张下载</a>
+              <div class="flex items-center gap-2 shrink-0">
+                <button class="text-amber-600 hover:underline" @click="regenSingle(r)">单张重绘</button>
+                <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF]">下载</a>
+              </div>
             </div>
           </div>
         </div>
@@ -246,6 +264,15 @@
 
       <el-empty v-else description="上传商品/场景/角色图并填写卖点，一键产出高转化电商套图" class="my-auto" />
     </div>
+
+    <el-dialog v-model="compareVisible" title="套图多图并排对比" width="880px">
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-4 max-h-[65vh] overflow-y-auto">
+        <div v-for="r in activeTask?.results || []" :key="r.id" class="rounded-xl border overflow-hidden">
+          <img :src="r.preview_url || r.file_url" class="w-full h-64 object-contain bg-[#F5F6F9]" />
+          <div class="p-2 text-xs text-center font-medium">{{ r.slot_label }} ({{ r.width }}×{{ r.height }})</div>
+        </div>
+      </div>
+    </el-dialog>
 
     <AssetPickerDialog v-model="pickerVisible" :max-select="4" @confirm="onPickAssets" />
   </div>
@@ -295,6 +322,8 @@ const submitting = ref(false)
 const generatedTitle = ref('')
 const estimateCredits = ref(50)
 const activeTask = ref<any>(null)
+const dragIndex = ref<number | null>(null)
+const compareVisible = ref(false)
 let timer: any = null
 
 const form = reactive({
@@ -359,6 +388,20 @@ function onPickAssets(list: any[]) {
 
 function addCustomSlot() {
   customSlots.value.push({ slot_type: 'feature', slot_label: `扩展图_${customSlots.value.length + 1}`, prompt: '' })
+}
+
+function onDropSlot(targetIdx: number) {
+  if (dragIndex.value === null || dragIndex.value === targetIdx) return
+  const moved = customSlots.value.splice(dragIndex.value, 1)[0]
+  customSlots.value.splice(targetIdx, 0, moved)
+  dragIndex.value = null
+}
+
+async function regenSingle(resItem: any) {
+  if (!activeTask.value || !resItem.subtask_id) return
+  const res = await taskApi.regenerateSubtask(activeTask.value.task_no, resItem.subtask_id)
+  ElMessage.success(`已提交单张重新生成任务 ${res.task.task_no}`)
+  await authStore.fetchProfile()
 }
 
 async function aiWriteSellingPoints() {

@@ -1,52 +1,76 @@
 <template>
   <div class="space-y-5">
-    <!-- 1. 团队账号管理（新增/编辑/角色分配/禁用/删除/配额） -->
-    <div v-if="section === 'accounts'" class="tide-card p-5 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 class="text-base font-semibold">商家团队与账号管理</h2>
-          <p class="text-xs text-[#9096A5]">
-            当前租户：{{ authStore.tenant?.name }} · 成员配额 {{ members.length }} / {{ authStore.tenant?.max_members || 5 }}
-          </p>
+    <!-- 1. 团队账号管理（新增/编辑/邀请/角色分配/禁用/删除/配额） -->
+    <div v-if="section === 'accounts'" class="space-y-5">
+      <div class="tide-card p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-semibold">商家团队与账号管理</h2>
+            <p class="text-xs text-[#9096A5] mt-0.5">
+              当前租户：{{ authStore.tenant?.name }} · 成员数量配额 {{ members.length }} / {{ authStore.tenant?.max_members || 5 }}
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" plain @click="inviteDialog = true">✉ 邀请成员</el-button>
+            <el-button type="primary" size="small" @click="memberDialog = true">+ 新增成员</el-button>
+          </div>
         </div>
-        <el-button type="primary" size="small" @click="memberDialog = true">+ 新增团队成员</el-button>
+
+        <el-table :data="members" stripe size="small">
+          <el-table-column prop="username" label="账号" width="135" />
+          <el-table-column prop="nickname" label="昵称" width="135" />
+          <el-table-column prop="email" label="邮箱" />
+          <el-table-column label="团队角色" width="115">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.is_owner ? 'primary' : 'info'">{{ row.member_role }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="80">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="last_login_at" label="最近登录" width="155" />
+          <el-table-column label="操作" width="210">
+            <template #default="{ row }">
+              <template v-if="!row.is_owner">
+                <el-button text size="small" type="primary" @click="openEditMember(row)">编辑/角色</el-button>
+                <el-button text size="small" type="warning" @click="toggleMemberStatus(row)">
+                  {{ row.status === 1 ? '禁用' : '启用' }}
+                </el-button>
+                <el-button text size="small" type="danger" @click="removeMember(row)">删除</el-button>
+              </template>
+              <span v-else class="text-xs text-[#9096A5]">租户主账号</span>
+            </template>
+          </el-table-column>
+        </el-table>
       </div>
 
-      <el-table :data="members" stripe size="small">
-        <el-table-column prop="username" label="账号" width="140" />
-        <el-table-column prop="nickname" label="昵称" width="140" />
-        <el-table-column prop="email" label="邮箱" />
-        <el-table-column label="角色" width="120">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.is_owner ? 'primary' : 'info'">{{ row.member_role }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="85">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="last_login_at" label="最近登录" width="160" />
-        <el-table-column label="操作" width="150">
-          <template #default="{ row }">
-            <template v-if="!row.is_owner">
-              <el-button text size="small" type="warning" @click="toggleMemberStatus(row)">
-                {{ row.status === 1 ? '禁用' : '启用' }}
-              </el-button>
-              <el-button text size="small" type="danger" @click="removeMember(row)">删除</el-button>
+      <!-- 邀请记录列表 -->
+      <div class="tide-card p-5 space-y-3">
+        <h3 class="text-sm font-semibold">成员邀请记录</h3>
+        <el-table :data="invitations" size="small" stripe>
+          <el-table-column prop="email" label="被邀请邮箱" />
+          <el-table-column prop="member_role" label="预分配角色" width="110" />
+          <el-table-column prop="invite_code" label="邀请码" width="200" />
+          <el-table-column prop="status" label="状态" width="95" />
+          <el-table-column prop="expires_at" label="有效期至" width="160" />
+          <el-table-column label="操作" width="100">
+            <template #default="{ row }">
+              <el-button v-if="row.status === 'pending'" text type="danger" size="small" @click="revokeInvite(row.id)">撤销</el-button>
             </template>
-            <span v-else class="text-xs text-[#9096A5]">租户主账号</span>
-          </template>
-        </el-table-column>
-      </el-table>
+          </el-table-column>
+        </el-table>
+      </div>
 
+      <!-- 新增成员弹窗 -->
       <el-dialog v-model="memberDialog" title="新增团队成员" width="440px">
         <el-form :model="memberForm" label-position="top">
           <el-form-item label="登录用户名"><el-input v-model="memberForm.username" placeholder="至少3位字母/数字" /></el-form-item>
           <el-form-item label="邮箱"><el-input v-model="memberForm.email" placeholder="member@company.com" /></el-form-item>
           <el-form-item label="昵称"><el-input v-model="memberForm.nickname" placeholder="成员显示名称" /></el-form-item>
           <el-form-item label="初始密码（首次登录强制修改）"><el-input v-model="memberForm.password" type="password" show-password /></el-form-item>
-          <el-form-item label="团队角色">
+          <el-form-item label="角色分配">
             <el-select v-model="memberForm.member_role" class="w-full">
               <el-option label="管理员 (admin)" value="admin" />
               <el-option label="运营人员 (operator)" value="operator" />
@@ -59,33 +83,103 @@
           <el-button type="primary" :loading="savingMember" @click="submitCreateMember">确认新增</el-button>
         </template>
       </el-dialog>
+
+      <!-- 编辑成员与角色分配弹窗 -->
+      <el-dialog v-model="editDialog" title="编辑成员信息与角色分配" width="420px">
+        <el-form :model="editForm" label-position="top">
+          <el-form-item label="成员昵称"><el-input v-model="editForm.nickname" /></el-form-item>
+          <el-form-item label="团队角色">
+            <el-select v-model="editForm.member_role" class="w-full">
+              <el-option label="管理员 (admin)" value="admin" />
+              <el-option label="运营人员 (operator)" value="operator" />
+              <el-option label="普通成员 (member)" value="member" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="editDialog = false">取消</el-button>
+          <el-button type="primary" @click="submitEditMember">保存修改</el-button>
+        </template>
+      </el-dialog>
+
+      <!-- 邀请成员弹窗 -->
+      <el-dialog v-model="inviteDialog" title="邀请团队成员加入空间" width="440px">
+        <el-form :model="inviteForm" label-position="top">
+          <el-form-item label="被邀请人邮箱"><el-input v-model="inviteForm.email" placeholder="colleague@company.com" /></el-form-item>
+          <el-form-item label="预分配角色">
+            <el-select v-model="inviteForm.member_role" class="w-full">
+              <el-option label="管理员 (admin)" value="admin" />
+              <el-option label="运营人员 (operator)" value="operator" />
+              <el-option label="普通成员 (member)" value="member" />
+            </el-select>
+          </el-form-item>
+        </el-form>
+        <div v-if="latestInviteLink" class="p-3 rounded-xl bg-[#F4F6FF] border border-[#DCE3FF] text-xs space-y-1">
+          <div class="font-semibold text-[#3E5BFF]">邀请链接已生成（7天有效）：</div>
+          <div class="break-all font-mono">{{ latestInviteLink }}</div>
+        </div>
+        <template #footer>
+          <el-button @click="inviteDialog = false">关闭</el-button>
+          <el-button type="primary" @click="submitInvite">生成邀请链接</el-button>
+        </template>
+      </el-dialog>
     </div>
 
-    <!-- 2. 设备与在线会话管理（支持强制下线） -->
+    <!-- 2. 设备与登录管理（在线设备/强制下线/登录异常/会话管理/登录历史） -->
     <div v-else-if="section === 'devices'" class="space-y-5">
       <div class="tide-card p-5 space-y-3">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 class="text-base font-semibold">在线设备会话</h2>
-            <p class="text-xs text-[#9096A5]">可随时强制下线异常终端，撤销其访问令牌</p>
+            <h2 class="text-base font-semibold">在线设备与会话管理</h2>
+            <p class="text-xs text-[#9096A5]">实时查看活跃登录会话，支持单设备强制下线或一键注销全部其他设备</p>
           </div>
-          <el-button size="small" @click="loadData">刷新</el-button>
+          <div class="flex gap-2">
+            <el-button size="small" type="danger" plain @click="kickOtherSessions">一键下线其他设备</el-button>
+            <el-button size="small" @click="loadData">刷新</el-button>
+          </div>
         </div>
         <el-table :data="sessions" stripe size="small">
-          <el-table-column prop="device_info" label="设备终端" width="140" />
+          <el-table-column label="设备终端" width="180">
+            <template #default="{ row }">
+              <span>{{ row.device_info }}</span>
+              <el-tag v-if="row.is_current" size="small" type="success" class="ml-1.5">当前设备</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="ip" label="登录 IP" width="130" />
           <el-table-column prop="created_at" label="登录时间" width="165" />
           <el-table-column prop="expires_at" label="会话过期" width="165" />
           <el-table-column label="操作" width="110">
             <template #default="{ row }">
-              <el-button text type="danger" size="small" @click="kickSession(row.jti)">强制下线</el-button>
+              <el-button v-if="!row.is_current" text type="danger" size="small" @click="kickSession(row.jti)">强制下线</el-button>
+              <span v-else class="text-xs text-[#9096A5]">当前会话</span>
             </template>
           </el-table-column>
         </el-table>
       </div>
 
+      <!-- 登录异常告警面板 -->
       <div class="tide-card p-5 space-y-3">
-        <h3 class="text-sm font-semibold">历史登录与安全审计日志</h3>
+        <div class="flex items-center gap-2">
+          <h3 class="text-sm font-semibold">登录异常监测</h3>
+          <el-tag size="small" :type="abnormalEvents.length > 0 ? 'danger' : 'success'">
+            {{ abnormalEvents.length > 0 ? `发现 ${abnormalEvents.length} 条异常记录` : '当前无异常登录' }}
+          </el-tag>
+        </div>
+        <el-table v-if="abnormalEvents.length > 0" :data="abnormalEvents" size="small" border>
+          <el-table-column label="级别" width="80">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.severity === 'high' ? 'danger' : 'warning'">{{ row.severity }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="username" label="账号" width="120" />
+          <el-table-column prop="ip" label="IP" width="125" />
+          <el-table-column prop="reason" label="异常原因" />
+          <el-table-column prop="created_at" label="时间" width="160" />
+        </el-table>
+      </div>
+
+      <div class="tide-card p-5 space-y-3">
+        <h3 class="text-sm font-semibold">登录历史记录</h3>
         <el-table :data="devices" stripe size="small">
           <el-table-column prop="username" label="账号" width="130" />
           <el-table-column prop="device_info" label="设备终端" width="140" />
@@ -101,61 +195,89 @@
       </div>
     </div>
 
-    <!-- 3. 爆款趋势（严格区分真实平台模板引用数据与 AI 趋势预测建议） -->
-    <div v-else class="space-y-4">
+    <!-- 3. 爆款趋势（平台/国家市场/商品分类筛选 + 热度趋势ECharts + 关键词分析 + 视觉分析 + 真实与AI预测分离） -->
+    <div v-else class="space-y-5">
       <div class="tide-card p-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-base font-semibold">跨平台爆款视觉趋势分析</h2>
-          <p class="text-xs text-[#9096A5] mt-0.5">真实平台模板引用数据与 AI 趋势预测分开展示，绝不混淆</p>
+          <h2 class="text-base font-semibold">跨平台爆款视觉趋势中心</h2>
+          <p class="text-xs text-[#9096A5] mt-0.5">严格分离【真实平台数据】与【AI 趋势预测洞察】</p>
         </div>
-        <div class="flex items-center gap-2">
-          <el-select v-model="trendFilter.platform" placeholder="全部平台" clearable size="small" style="width: 135px">
-            <el-option v-for="p in ['TikTok Shop', '天猫', '淘宝', '京东', '抖音', 'Shopee']" :key="p" :label="p" :value="p" />
+        <div class="flex flex-wrap items-center gap-2">
+          <el-select v-model="trendFilter.platform" placeholder="全部平台" clearable size="small" style="width: 130px" @change="loadTrends">
+            <el-option v-for="p in ['TikTok Shop', '天猫', '淘宝', '京东', '抖音', 'Shopee', 'Lazada']" :key="p" :label="p" :value="p" />
           </el-select>
-          <el-select v-model="trendFilter.style" placeholder="全部风格" clearable size="small" style="width: 130px">
-            <el-option v-for="s in ['高级轻奢', '极简商务', 'ins风', '科技未来', '日系清新']" :key="s" :label="s" :value="s" />
+          <el-select v-model="trendFilter.market" placeholder="国家市场" clearable size="small" style="width: 120px" @change="loadTrends">
+            <el-option v-for="m in ['印尼', '中国', '泰国', '越南', '马来西亚', '新加坡', '美国']" :key="m" :label="m" :value="m" />
+          </el-select>
+          <el-select v-model="trendFilter.category" placeholder="商品/创作分类" clearable size="small" style="width: 130px" @change="loadTrends">
+            <el-option label="商品主图" value="image_gen" />
+            <el-option label="商品套图" value="product_set" />
+            <el-option label="详情长图" value="detail_page" />
+            <el-option label="爆款复刻" value="replicate" />
           </el-select>
         </div>
       </div>
 
-      <!-- 真实平台统计数据 -->
-      <div class="space-y-2">
+      <!-- 区块 A：真实平台数据（热度趋势图 + 模板真实引用排行） -->
+      <div class="tide-card p-5 space-y-4">
         <div class="flex items-center gap-2">
           <el-tag size="small" type="success">真实平台统计数据</el-tag>
-          <span class="text-xs text-[#9096A5]">基于本平台真实模板库与商家调用计数</span>
+          <span class="text-xs text-[#9096A5]">来源于本平台真实任务日志与模板引用统计</span>
         </div>
+        <div ref="heatChartRef" class="h-56 w-full" />
+
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div v-for="tpl in filteredTrends" :key="tpl.id" class="tide-card p-4 flex flex-col justify-between">
+          <div v-for="tpl in realTemplates" :key="tpl.id" class="p-4 rounded-xl border border-[#E8EAF0] flex flex-col justify-between bg-[#FAFBFD]">
             <div>
-              <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center justify-between mb-1.5">
                 <span class="font-semibold text-sm">{{ tpl.title }}</span>
                 <el-tag size="small">{{ tpl.platform_tag || '全平台' }}</el-tag>
               </div>
-              <p class="text-xs text-[#666E80] leading-relaxed">{{ tpl.description }}</p>
-              <div class="text-xs text-[#9096A5] mt-2 bg-[#F8F9FC] p-2.5 rounded-lg line-clamp-3">{{ tpl.prompt_content }}</div>
+              <p class="text-xs text-[#666E80] line-clamp-2">{{ tpl.description }}</p>
             </div>
-            <div class="flex items-center justify-between mt-3 pt-2 border-t border-[#F0F2F7] text-xs">
+            <div class="flex items-center justify-between mt-3 pt-2 border-t border-[#ECEEF4] text-xs">
               <span class="text-[#9096A5]">真实引用 {{ tpl.usage_count }} 次</span>
-              <el-button text type="primary" size="small" @click="router.push('/ai-image')">一键复刻 →</el-button>
+              <el-button text type="primary" size="small" @click="router.push('/ai-image')">立即使用 →</el-button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- AI 趋势预测建议（明确标识为 AI 预测） -->
-      <div class="tide-card p-5 space-y-2 border-dashed">
-        <div class="flex items-center gap-2">
-          <el-tag size="small" type="warning">AI 趋势预测参考（非真实销量统计）</el-tag>
+      <!-- 区块 B：AI 趋势预测洞察（关键词分析 + 爆款视觉分析） -->
+      <div class="tide-card p-5 space-y-4 border-dashed">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <el-tag size="small" type="warning">AI 趋势预测洞察（非真实第三方销量）</el-tag>
+            <span class="text-xs text-[#9096A5]">{{ aiPredictions.disclaimer }}</span>
+          </div>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-[#4B5263] pt-1">
-          <div class="p-3 rounded-xl bg-[#FAFBFD] border">
-            <strong>东南亚 TikTok Shop 女装：</strong>3:4 竖屏自然阳光外景 + 轻奢极简留白构图点击率预期更高。
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- 关键词分析 -->
+          <div class="space-y-2">
+            <div class="text-xs font-semibold text-[#20232B]">AI 预测高潜力视觉关键词分析</div>
+            <el-table :data="aiPredictions.keywords || []" size="small" border>
+              <el-table-column prop="keyword" label="关键词" />
+              <el-table-column prop="heat_index" label="预测热度" width="85" />
+              <el-table-column prop="growth" label="趋势增幅" width="85" />
+              <el-table-column prop="scene" label="适用场景" />
+            </el-table>
           </div>
-          <div class="p-3 rounded-xl bg-[#FAFBFD] border">
-            <strong>国内天猫/京东 3C 数码：</strong>暗调微距轮廓光 + 参数卖点卡片组合更利于首屏停留。
-          </div>
-          <div class="p-3 rounded-xl bg-[#FAFBFD] border">
-            <strong>家居/母婴详情长图：</strong>6 屏结构化分段（痛点→卖点→材质→场景→参数→售后）转化路径更清晰。
+
+          <!-- 爆款视觉分析 -->
+          <div class="space-y-2">
+            <div class="text-xs font-semibold text-[#20232B]">AI 爆款视觉结构分析</div>
+            <div v-for="(v, idx) in aiPredictions.visual_analysis || []" :key="idx" class="p-3 rounded-xl border border-[#E8EAF0] bg-[#FAFBFD] text-xs space-y-1.5">
+              <div class="font-semibold text-[#20232B] flex justify-between">
+                <span>{{ v.title }}</span>
+                <el-tag size="small" effect="plain">{{ v.ratio }}</el-tag>
+              </div>
+              <div class="text-[#5B6275]"><strong>光影：</strong>{{ v.lighting }} · <strong>构图：</strong>{{ v.composition }}</div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-[#9096A5]">主色板：</span>
+                <span v-for="c in v.palette" :key="c" class="w-4 h-4 rounded-full border inline-block" :style="{ backgroundColor: c }" :title="c" />
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -164,10 +286,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import * as echarts from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { authApi, generationApi } from '@/api'
+import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -181,32 +304,64 @@ const section = computed(() => {
 })
 
 const members = ref<any[]>([])
+const invitations = ref<any[]>([])
 const devices = ref<any[]>([])
+const abnormalEvents = ref<any[]>([])
 const sessions = ref<any[]>([])
-const trends = ref<any[]>([])
+const realTemplates = ref<any[]>([])
+const heatTrend = ref<any[]>([])
+const aiPredictions = ref<any>({})
+const heatChartRef = ref<HTMLElement>()
 
 const memberDialog = ref(false)
+const editDialog = ref(false)
+const inviteDialog = ref(false)
 const savingMember = ref(false)
-const memberForm = reactive({ username: '', email: '', nickname: '', password: '', member_role: 'member' })
-const trendFilter = reactive({ platform: '', style: '' })
+const latestInviteLink = ref('')
 
-const filteredTrends = computed(() =>
-  trends.value.filter((t) => {
-    if (trendFilter.platform && t.platform_tag !== trendFilter.platform) return false
-    if (trendFilter.style && t.style_tag !== trendFilter.style) return false
-    return true
+const memberForm = reactive({ username: '', email: '', nickname: '', password: '', member_role: 'member' })
+const editForm = reactive({ id: 0, nickname: '', member_role: 'member' })
+const inviteForm = reactive({ email: '', member_role: 'member' })
+const trendFilter = reactive({ platform: '', market: '', category: '' })
+
+async function loadTrends() {
+  const res = await authApi.trends({
+    platform: trendFilter.platform || undefined,
+    market: trendFilter.market || undefined,
+    category: trendFilter.category || undefined,
   })
-)
+  realTemplates.value = res?.real_data?.templates || []
+  heatTrend.value = res?.real_data?.heat_trend_7d || []
+  aiPredictions.value = res?.ai_predictions || {}
+  await nextTick()
+  if (heatChartRef.value) {
+    const chart = echarts.init(heatChartRef.value)
+    chart.setOption({
+      tooltip: { trigger: 'axis' },
+      legend: { data: ['每日任务量', '生成图片数'] },
+      grid: { left: 38, right: 20, top: 32, bottom: 24 },
+      xAxis: { type: 'category', data: heatTrend.value.map((x: any) => x.stat_date) },
+      yAxis: { type: 'value' },
+      series: [
+        { name: '每日任务量', type: 'bar', data: heatTrend.value.map((x: any) => x.tasks_total), itemStyle: { color: '#3E5BFF' } },
+        { name: '生成图片数', type: 'line', smooth: true, data: heatTrend.value.map((x: any) => x.images_generated), itemStyle: { color: '#10B981' } },
+      ],
+    })
+  }
+}
 
 async function loadData() {
   if (section.value === 'accounts') {
-    members.value = await authApi.team()
+    const [m, inv] = await Promise.all([authApi.team(), authApi.invitations()])
+    members.value = m || []
+    invitations.value = inv || []
   } else if (section.value === 'devices') {
     const [d, s] = await Promise.all([authApi.devices(), authApi.sessions()])
-    devices.value = d || []
+    devices.value = d?.logs || d || []
+    abnormalEvents.value = d?.abnormal_events || []
     sessions.value = s || []
   } else {
-    trends.value = await generationApi.templates()
+    await loadTrends()
   }
 }
 
@@ -221,6 +376,33 @@ async function submitCreateMember() {
   } finally {
     savingMember.value = false
   }
+}
+
+function openEditMember(row: any) {
+  editForm.id = row.id
+  editForm.nickname = row.nickname
+  editForm.member_role = row.member_role
+  editDialog.value = true
+}
+
+async function submitEditMember() {
+  await authApi.updateTeamMember(editForm.id, { nickname: editForm.nickname, member_role: editForm.member_role })
+  ElMessage.success('成员信息与角色已更新')
+  editDialog.value = false
+  loadData()
+}
+
+async function submitInvite() {
+  const res = await authApi.createInvitation(inviteForm)
+  latestInviteLink.value = res.invite_link || res.invite_code
+  ElMessage.success('邀请链接已生成')
+  loadData()
+}
+
+async function revokeInvite(id: number) {
+  await authApi.revokeInvitation(id)
+  ElMessage.success('邀请已撤销')
+  loadData()
 }
 
 async function toggleMemberStatus(row: any) {
@@ -240,6 +422,13 @@ async function kickSession(jti: string) {
   await ElMessageBox.confirm('确认强制下线该设备会话？', '安全确认', { type: 'warning' })
   await authApi.revokeSession(jti)
   ElMessage.success('已强制下线')
+  loadData()
+}
+
+async function kickOtherSessions() {
+  await ElMessageBox.confirm('确认一键下线除当前设备外的所有其他会话？', '安全确认', { type: 'warning' })
+  await authApi.revokeOtherSessions()
+  ElMessage.success('已强制下线其他全部设备')
   loadData()
 }
 

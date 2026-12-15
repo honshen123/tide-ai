@@ -77,6 +77,13 @@ class TaskController
         return ApiResponse::success($detail, '任务已取消');
     }
 
+    public function regenerateSubtask(Request $request, string $id, int $subId): Response
+    {
+        $overridePrompt = $request->post('prompt') ? (string)$request->post('prompt') : null;
+        $res = (new TaskQueueService())->regenerateSubtask((int)$request->tenantId, (int)$request->userId, $id, $subId, $overridePrompt);
+        return ApiResponse::success($res, '已提交单张重新生成任务', 201);
+    }
+
     public function batchRetry(Request $request): Response
     {
         $taskNos = array_values(array_filter(array_map('strval', (array)$request->post('task_nos', []))));

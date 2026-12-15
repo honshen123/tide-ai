@@ -118,13 +118,44 @@ class AuthController
 
     public function loginDevices(Request $request): Response
     {
+        $tenantId = (int)$request->tenantId;
         $logs = Db::name('sys_login_log')
-            ->where('tenant_id', (int)$request->tenantId)
+            ->where('tenant_id', $tenantId)
             ->order('id', 'desc')
-            ->limit(30)
+            ->limit(50)
             ->select()
             ->toArray();
-        return ApiResponse::success($logs);
+
+        // 登录异常检测：失败尝试 + 非常用 IP 登录提醒
+        $abnormal = [];
+        $ipCounts = [];
+        foreach ($logs as $l) {
+            $ipCounts[$l['ip']] = ($ipCounts[$l['ip']] ?? 0) + 1;
+        }
+        foreach ($logs as $l) {
+            if ($l['login_status'] === 'failed') {
+                $abnormal[] = [
+                    'type'       => 'login_failed',
+                    'severity'   => 'high',
+                    'username'   => $l['username'],
+                    'ip'         => $l['ip'],
+                    'device'     => $l['device_info'],
+                    'reason'     => '密码校验失败或异常登录尝试: ' . $l['message'],
+                    'created_at' => $l['created_at'],
+                ];
+            } elseif (($ipCounts[$l['ip']] ?? 0) === 1 && count($ipCounts) > 1) {
+                $abnormal[] = [
+                    'type'       => 'new_ip',
+                    'severity'   => 'medium',
+                    'username'   => $l['username'],
+                    'ip'         => $l['ip'],
+                    'device'     => $l['device_info'],
+                    'reason'     => '检测到非常用新 IP 登录终端',
+                    'created_at' => $l['created_at'],
+                ];
+            }
+        }
+        return ApiResponse::success(['logs' => $logs, 'abnormal_events' => array_slice($abnormal, 0, 20)]);
     }
 
     public function sessions(Request $request): Response
@@ -137,7 +168,77 @@ class AuthController
             ->limit(50)
             ->select()
             ->toArray();
+        $curJti = (string)($request->jwtJti ?? '');
+        foreach ($items as &$it) {
+            $it['is_current'] = ($curJti !== '' && $it['jti'] === $curJti);
+        }
+        unset($it);
         return ApiResponse::success($items);
+    }
+
+    public function revokeOtherSessions(Request $request): Response
+    {
+        $curJti = (string)($request->jwtJti ?? '');
+        $others = Db::name('sys_user_session')
+            ->where('tenant_id', (int)$request->tenantId)
+            ->where('user_id', (int)$request->userId)
+            ->whereNull('revoked_at')
+            ->where('jti', '<>', $curJti)
+            ->select()
+            ->toArray();
+        $auth = new AuthService();
+        foreach ($others as $s) {
+            $auth->logout((string)$s['jti'], strtotime((string)$s['expires_at']));
+        }
+        $cnt = count($others);
+        return ApiResponse::success(['revoked_count' => $cnt], "已强制下线 {$cnt} 台其他设备");
+    }
+
+    public function invitations(Request $request): Response
+    {
+        $items = Db::name('sys_team_invitation')
+            ->where('tenant_id', (int)$request->tenantId)
+            ->order('id', 'desc')
+            ->limit(30)
+            ->select()
+            ->toArray();
+        return ApiResponse::success($items);
+    }
+
+    public function createInvitation(Request $request): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $email = strtolower(trim((string)$request->post('email', '')));
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new BizException('请输入有效的被邀请人邮箱', 42219, 422);
+        }
+        $role = in_array((string)$request->post('member_role', 'member'), ['admin', 'operator', 'member'], true)
+            ? (string)$request->post('member_role', 'member')
+            : 'member';
+        $code = 'INV_' . strtoupper(bin2hex(random_bytes(8)));
+        $expiresAt = date('Y-m-d H:i:s', strtotime('+7 days'));
+        $id = (int)Db::name('sys_team_invitation')->insertGetId([
+            'tenant_id'       => $tenantId,
+            'inviter_user_id' => (int)$request->userId,
+            'email'           => $email,
+            'member_role'     => $role,
+            'invite_code'     => $code,
+            'status'          => 'pending',
+            'expires_at'      => $expiresAt,
+            'created_at'      => date('Y-m-d H:i:s'),
+        ]);
+        $row = Db::name('sys_team_invitation')->where('id', $id)->find();
+        $row['invite_link'] = rtrim((string)\app\common\EnvLoader::get('FRONTEND_URL', 'http://localhost:5173'), '/') . "/login?invite={$code}";
+        return ApiResponse::success($row, '团队邀请链接已生成', 201);
+    }
+
+    public function revokeInvitation(Request $request, int $id): Response
+    {
+        Db::name('sys_team_invitation')
+            ->where('id', $id)
+            ->where('tenant_id', (int)$request->tenantId)
+            ->update(['status' => 'revoked']);
+        return ApiResponse::success(['revoked' => true], '邀请已撤销');
     }
 
     public function revokeSession(Request $request, string $jti): Response

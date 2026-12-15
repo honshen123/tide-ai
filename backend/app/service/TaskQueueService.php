@@ -814,6 +814,43 @@ class TaskQueueService
         return $this->getTaskDetail((int)$task['tenant_id'], $taskNo, $isAdmin);
     }
 
+    /**
+     * 第九阶段: 单张子任务重新生成（为单个槽位/SKU 创建独立新任务并走完整冻结与 Outbox 投递）
+     */
+    public function regenerateSubtask(int $tenantId, int $userId, string $taskNo, int $subtaskId, ?string $overridePrompt = null): array
+    {
+        $task = Db::name('ai_generation_task')
+            ->where('task_no', $taskNo)
+            ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')
+            ->find();
+        if (!$task) {
+            throw new BizException('原任务不存在或无权访问', 40410, 404);
+        }
+        $sub = Db::name('ai_generation_subtask')
+            ->where('id', $subtaskId)
+            ->where('task_id', $task['id'])
+            ->find();
+        if (!$sub) {
+            throw new BizException('目标子任务不存在', 40413, 404);
+        }
+        $subParams = json_decode((string)($sub['params_json'] ?? '{}'), true) ?: [];
+        $inputAssets = json_decode((string)($task['input_assets_json'] ?? '[]'), true) ?: [];
+        $assetIds = array_values(array_filter(array_map(fn($a) => (int)($a['id'] ?? 0), $inputAssets)));
+
+        return $this->createGenerationTask($tenantId, $userId, 'image_gen', [
+            'model_id'        => (int)$task['model_id'],
+            'title'           => "[单张重绘] {$sub['slot_label']}",
+            'prompt'          => trim((string)($overridePrompt ?: $sub['prompt'])),
+            'input_asset_ids' => $assetIds,
+            'resolution'      => (string)($subParams['resolution'] ?? '1K'),
+            'aspect_ratio'    => (string)($subParams['aspect_ratio'] ?? '1:1'),
+            'count'           => 1,
+            'source_task_no'  => $taskNo,
+            'source_subtask'  => $sub['subtask_no'],
+        ], 'regen_' . $sub['subtask_no'] . '_' . bin2hex(random_bytes(4)));
+    }
+
     public function getTaskDetail(int $tenantId, string $taskNo, bool $isAdmin = false): array
     {
         $query = Db::name('ai_generation_task')->where('task_no', $taskNo)->whereNull('deleted_at');

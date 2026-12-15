@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+from io import BytesIO
 from typing import Any, Dict, List, Optional
 
+import openpyxl
 import redis
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -57,6 +60,11 @@ class AgentPlanRequest(BaseModel):
 class ImageAnalyzeRequest(BaseModel):
     tenant_id: int = Field(..., gt=0)
     storage_key: str = Field(..., min_length=3, max_length=512)
+
+
+class SkuExcelParseRequest(BaseModel):
+    filename: str
+    content_b64: str
 
 
 @app.get("/health")
@@ -119,3 +127,88 @@ def image_analyze(
     except StorageAccessError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     return analyze_image_cv(str(resolved))
+
+
+@app.post("/internal/sku/template-xlsx")
+def sku_template_xlsx(
+    _service_id: str = Depends(verify_internal_service_auth),
+) -> Dict[str, Any]:
+    """第九阶段: 使用 openpyxl 生成标准 SKU 批量导入 Excel (.xlsx) 模板"""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "SKU_Batch_Template"
+    ws.append(["sku_code", "color", "size", "spec"])
+    ws.append(["SKU-DRESS-01", "象牙白", "S", "真丝透气收腰"])
+    ws.append(["SKU-DRESS-02", "雾霾蓝", "M", "真丝透气收腰"])
+    ws.append(["SKU-DRESS-03", "曜石黑", "L", "真丝透气收腰"])
+    buf = BytesIO()
+    wb.save(buf)
+    return {"filename": "tide_sku_template.xlsx", "content_b64": base64.b64encode(buf.getvalue()).decode("ascii")}
+
+
+@app.post("/internal/sku/parse-excel")
+def sku_parse_excel(
+    req: SkuExcelParseRequest,
+    _service_id: str = Depends(verify_internal_service_auth),
+) -> Dict[str, Any]:
+    """第九阶段: 解析 .xlsx / .csv SKU 表格并执行逐行数据校验与错误行定位"""
+    raw = base64.b64decode(req.content_b64)
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="SKU 文件大小不能超过 5MB")
+
+    rows: List[Dict[str, Any]] = []
+    if req.filename.lower().endswith(".xlsx"):
+        wb = openpyxl.load_workbook(BytesIO(raw), read_only=True, data_only=True)
+        ws = wb.active
+        for row_idx, r in enumerate(ws.iter_rows(values_only=True), start=1):
+            vals = [str(c).strip() if c is not None else "" for c in list(r)[:4]]
+            while len(vals) < 4:
+                vals.append("")
+            if row_idx == 1 and "sku" in vals[0].lower():
+                continue
+            if not any(vals):
+                continue
+            rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
+    else:
+        text = raw.decode("utf-8-sig", errors="replace")
+        for row_idx, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            cols = [c.strip() for c in line.split(",")]
+            while len(cols) < 4:
+                cols.append("")
+            if row_idx == 1 and "sku" in cols[0].lower():
+                continue
+            rows.append({"row_no": row_idx, "sku_code": cols[0], "color": cols[1], "size": cols[2], "spec": cols[3]})
+
+    seen_codes: Dict[str, int] = {}
+    errors: List[Dict[str, Any]] = []
+    for item in rows:
+        row_errs: List[str] = []
+        code = item["sku_code"]
+        if not code:
+            row_errs.append("SKU 编号不能为空")
+        elif len(code) > 64:
+            row_errs.append("SKU 编号长度不能超过 64 字符")
+        elif code in seen_codes:
+            row_errs.append(f"SKU 编号与第 {seen_codes[code]} 行重复")
+        else:
+            seen_codes[code] = item["row_no"]
+
+        if not item["color"]:
+            row_errs.append("颜色不能为空")
+        if not item["size"]:
+            row_errs.append("尺码不能为空")
+
+        item["errors"] = row_errs
+        item["valid"] = len(row_errs) == 0
+        if row_errs:
+            errors.append({"row_no": item["row_no"], "sku_code": code, "messages": row_errs})
+
+    return {
+        "total_rows": len(rows),
+        "valid_rows": sum(1 for x in rows if x["valid"]),
+        "error_rows": len(errors),
+        "rows": rows,
+        "errors": errors,
+    }

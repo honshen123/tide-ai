@@ -166,6 +166,47 @@ class GenerationController
         }
     }
 
+    /**
+     * 第九阶段: 下载标准 SKU Excel (.xlsx) 模板
+     */
+    public function skuTemplateXlsx(): Response
+    {
+        $res = ServiceAuth::postToAiService('/internal/sku/template-xlsx', [], 15.0);
+        $bin = base64_decode((string)($res['content_b64'] ?? ''), true);
+        if ($bin === false) {
+            throw new BizException('生成 Excel 模板失败', 50050, 500);
+        }
+        return Response::create($bin, 'html', 200)->header([
+            'Content-Type'        => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="tide_sku_template.xlsx"',
+        ]);
+    }
+
+    /**
+     * 第九阶段: 导入解析 Excel (.xlsx) / CSV SKU 表并返回逐行校验与错误行定位
+     */
+    public function skuParseExcel(Request $request): Response
+    {
+        $file = $request->file('file');
+        if (!$file) {
+            throw new BizException('请上传 .xlsx 或 .csv 格式的 SKU 表格', 42238, 422);
+        }
+        $name = (string)$file->getOriginalName();
+        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['xlsx', 'csv', 'txt'], true)) {
+            throw new BizException('仅支持 .xlsx 或 .csv 格式', 42239, 422);
+        }
+        $raw = file_get_contents($file->getPathname());
+        if ($raw === false || strlen($raw) > 5 * 1024 * 1024) {
+            throw new BizException('表格文件为空或超过 5MB 上限', 41301, 413);
+        }
+        $res = ServiceAuth::postToAiService('/internal/sku/parse-excel', [
+            'filename'    => $name,
+            'content_b64' => base64_encode($raw),
+        ], 25.0);
+        return ApiResponse::success($res);
+    }
+
     private function submit(Request $request, string $taskType): Response
     {
         $idem = trim((string)$request->header('x-idempotency-key', ''));

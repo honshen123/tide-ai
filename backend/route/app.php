@@ -48,17 +48,24 @@ Route::group('api/v1', function () {
         Route::post('user/notices/:id/read', 'api.AuthController/markNoticeRead');
         Route::get('user/devices', 'api.AuthController/loginDevices');
         Route::get('user/sessions', 'api.AuthController/sessions');
+        Route::post('user/sessions/revoke-others', 'api.AuthController/revokeOtherSessions');
         Route::delete('user/sessions/:jti', 'api.AuthController/revokeSession');
+        Route::get('user/team/invitations', 'api.AuthController/invitations');
+        Route::post('user/team/invitations', 'api.AuthController/createInvitation');
+        Route::delete('user/team/invitations/:id', 'api.AuthController/revokeInvitation');
         Route::get('user/team', 'api.AuthController/teamMembers');
         Route::post('user/team', 'api.AuthController/createTeamMember');
         Route::put('user/team/:id', 'api.AuthController/updateTeamMember');
         Route::delete('user/team/:id', 'api.AuthController/deleteTeamMember');
+        Route::get('operations/trends', 'api.OperationsController/trends');
 
         // AI 创作工作台
         Route::post('generation/image', 'api.GenerationController/image');
         Route::post('generation/product-set', 'api.GenerationController/productSet');
         Route::post('generation/detail-page', 'api.GenerationController/detailPage');
         Route::post('generation/sku-batch', 'api.GenerationController/skuBatch');
+        Route::get('generation/sku-template-xlsx', 'api.GenerationController/skuTemplateXlsx');
+        Route::post('generation/sku-parse-excel', 'api.GenerationController/skuParseExcel');
         Route::post('generation/replicate', 'api.GenerationController/replicate');
         Route::post('generation/video', 'api.GenerationController/video');
         Route::post('generation/assist', 'api.GenerationController/assist');
@@ -101,6 +108,7 @@ Route::group('api/v1', function () {
         Route::get('tasks/:id/results', 'api.TaskController/results');
         Route::get('tasks/:id/download', 'api.TaskController/downloadZip');
         Route::post('tasks/:id/download-token', 'api.TaskController/createDownloadToken');
+        Route::post('tasks/:id/subtasks/:subId/regenerate', 'api.TaskController/regenerateSubtask');
         Route::post('tasks/:id/retry', 'api.TaskController/retry');
         Route::post('tasks/:id/cancel', 'api.TaskController/cancel');
         Route::get('tasks/:id', 'api.TaskController/show');

@@ -220,3 +220,31 @@ def test_worker_callback_failure_persists_to_cb_pending():
     assert after == before + 1
     # Clean up our test entry
     worker.redis.rpop(cb_key)
+
+
+def test_stage9_sku_excel_template_and_row_validation():
+    # 1. Generate real .xlsx template via signed internal endpoint
+    tpl_resp = _signed_post("/internal/sku/template-xlsx", {})
+    assert tpl_resp.status_code == 200
+    b64 = tpl_resp.json()["content_b64"]
+    assert len(b64) > 200
+
+    # 2. Parse valid .xlsx
+    ok_parse = _signed_post("/internal/sku/parse-excel", {"filename": "tide_sku_template.xlsx", "content_b64": b64})
+    assert ok_parse.status_code == 200
+    assert ok_parse.json()["valid_rows"] == 3
+    assert ok_parse.json()["error_rows"] == 0
+
+    # 3. Parse CSV with duplicate SKU and missing color -> exact error row numbers reported
+    import base64 as _b64
+    bad_csv = "sku_code,color,size,spec\nSKU-1,Red,M,cotton\nSKU-1,,L,cotton\n,Blue,S,cotton\n"
+    bad_parse = _signed_post(
+        "/internal/sku/parse-excel",
+        {"filename": "bad.csv", "content_b64": _b64.b64encode(bad_csv.encode("utf-8")).decode("ascii")},
+    )
+    assert bad_parse.status_code == 200
+    data = bad_parse.json()
+    assert data["valid_rows"] == 1
+    assert data["error_rows"] == 2
+    assert data["errors"][0]["row_no"] == 3
+    assert data["errors"][1]["row_no"] == 4

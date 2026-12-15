@@ -158,9 +158,12 @@
             <span class="text-sm font-semibold text-[#1A1D24]">本次生成结果</span>
             <el-tag :type="statusTagType(activeTask.status)" size="small">{{ statusLabel(activeTask.status) }}</el-tag>
           </div>
-          <el-button v-if="activeTask.results?.length" size="small" type="primary" plain @click="downloadZip(activeTask.task_no)">
-            打包下载 ZIP
-          </el-button>
+          <div class="flex items-center gap-2">
+            <el-button v-if="(activeTask.results?.length || 0) >= 2" size="small" plain @click="compareVisible = true">多图对比</el-button>
+            <el-button v-if="activeTask.results?.length" size="small" type="primary" plain @click="downloadZip(activeTask.task_no)">
+              打包下载 ZIP
+            </el-button>
+          </div>
         </div>
 
         <div v-if="['queued', 'processing'].includes(activeTask.status)" class="p-3.5 rounded-xl bg-[#F4F6FF] border border-[#DCE3FF]">
@@ -191,9 +194,13 @@
               />
               <el-tag v-if="res.is_sandbox_output" size="small" type="warning" class="absolute top-2 left-2">沙箱输出</el-tag>
             </div>
-            <div class="p-2.5 flex items-center justify-between text-xs">
+            <div class="p-2.5 flex items-center justify-between text-xs gap-2">
               <span class="text-[#5B6275] truncate">{{ res.width }}×{{ res.height }}</span>
-              <a :href="res.file_url" target="_blank" download class="text-[#3E5BFF] font-medium">下载原图</a>
+              <div class="flex items-center gap-2 shrink-0">
+                <button class="text-[#3E5BFF] hover:underline" @click="openInpaint(res)">局部重绘</button>
+                <button class="text-amber-600 hover:underline" @click="regenSingleImage(res)">单张重绘</button>
+                <a :href="res.file_url" target="_blank" download class="text-[#3E5BFF] font-medium">下载</a>
+              </div>
             </div>
           </div>
         </div>
@@ -278,6 +285,47 @@
       </p>
     </el-dialog>
 
+    <!-- 多图并排对比弹窗 -->
+    <el-dialog v-model="compareVisible" title="多图并排对比" width="860px">
+      <div class="grid grid-cols-2 gap-4 max-h-[65vh] overflow-y-auto">
+        <div v-for="res in activeTask?.results || []" :key="res.id" class="rounded-xl border overflow-hidden">
+          <img :src="res.preview_url || res.file_url" class="w-full h-72 object-contain bg-[#F5F6F9]" />
+          <div class="p-2 text-xs text-center font-medium">{{ res.slot_label }} · {{ res.width }}×{{ res.height }}</div>
+        </div>
+      </div>
+    </el-dialog>
+
+    <!-- 交互式 Canvas 局部重绘弹窗 -->
+    <el-dialog v-model="inpaintVisible" title="局部重绘（涂抹需要重绘的区域）" width="660px" destroy-on-close>
+      <div class="space-y-3">
+        <div class="flex items-center justify-between text-xs">
+          <div class="flex items-center gap-2">
+            <span>画笔大小：</span>
+            <el-slider v-model="brushSize" :min="8" :max="50" style="width: 140px" />
+          </div>
+          <el-button size="small" plain @click="clearMask">清空蒙版</el-button>
+        </div>
+        <div class="relative border rounded-xl overflow-hidden bg-[#F5F6F9] flex justify-center">
+          <img v-if="inpaintTarget" :src="inpaintTarget.preview_url || inpaintTarget.file_url" class="max-h-[360px] block select-none pointer-events-none" />
+          <canvas
+            ref="maskCanvasRef"
+            width="480"
+            height="360"
+            class="absolute inset-0 m-auto cursor-crosshair"
+            @mousedown="startDraw"
+            @mousemove="onDraw"
+            @mouseup="drawingMask = false"
+            @mouseleave="drawingMask = false"
+          />
+        </div>
+        <el-input v-model="inpaintPrompt" placeholder="描述涂抹区域要替换为的新内容（例如：将背景替换为柔和阳光大理石展台）" />
+      </div>
+      <template #footer>
+        <el-button @click="inpaintVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submittingInpaint" @click="submitInpaint">提交局部重绘任务</el-button>
+      </template>
+    </el-dialog>
+
     <AssetPickerDialog v-model="pickerVisible" :max-select="4" @confirm="onPickAssets" />
   </div>
 </template>
@@ -307,6 +355,14 @@ const estimateInfo = ref<any>(null)
 const activeTask = ref<any>(null)
 const historyList = ref<any[]>([])
 const templates = ref<any[]>([])
+const compareVisible = ref(false)
+const inpaintVisible = ref(false)
+const inpaintTarget = ref<any>(null)
+const inpaintPrompt = ref('')
+const brushSize = ref(24)
+const drawingMask = ref(false)
+const submittingInpaint = ref(false)
+const maskCanvasRef = ref<HTMLCanvasElement>()
 let pollTimer: any = null
 
 const form = reactive({
@@ -459,6 +515,70 @@ function applyTemplate(tpl: any) {
 
 function downloadZip(taskNo: string) {
   openSignedTaskZip(taskNo)
+}
+
+async function regenSingleImage(resItem: any) {
+  if (!activeTask.value || !resItem.subtask_id) return
+  const res = await taskApi.regenerateSubtask(activeTask.value.task_no, resItem.subtask_id)
+  activeTask.value = res.task
+  startPolling(res.task.task_no)
+  ElMessage.success('已提交单张重新生成任务')
+}
+
+function openInpaint(resItem: any) {
+  inpaintTarget.value = resItem
+  inpaintPrompt.value = ''
+  inpaintVisible.value = true
+}
+
+function startDraw(e: MouseEvent) {
+  drawingMask.value = true
+  onDraw(e)
+}
+
+function onDraw(e: MouseEvent) {
+  if (!drawingMask.value || !maskCanvasRef.value) return
+  const ctx = maskCanvasRef.value.getContext('2d')
+  if (!ctx) return
+  const rect = maskCanvasRef.value.getBoundingClientRect()
+  const x = e.clientX - rect.left
+  const y = e.clientY - rect.top
+  ctx.fillStyle = 'rgba(255, 64, 92, 0.45)'
+  ctx.beginPath()
+  ctx.arc(x, y, brushSize.value / 2, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+function clearMask() {
+  const ctx = maskCanvasRef.value?.getContext('2d')
+  if (ctx && maskCanvasRef.value) ctx.clearRect(0, 0, maskCanvasRef.value.width, maskCanvasRef.value.height)
+}
+
+async function submitInpaint() {
+  if (!inpaintPrompt.value.trim()) {
+    ElMessage.warning('请描述涂抹区域的局部重绘内容')
+    return
+  }
+  submittingInpaint.value = true
+  try {
+    const res = await generationApi.image({
+      model_id: form.model_id,
+      title: `[局部重绘] ${inpaintPrompt.value.slice(0, 24)}`,
+      prompt: `基于原图进行局部重绘，仅修改指定蒙版区域：${inpaintPrompt.value}，保持未涂抹区域商品主体完全一致`,
+      input_asset_ids: inpaintTarget.value?.asset_file_id ? [inpaintTarget.value.asset_file_id] : [],
+      resolution: form.resolution,
+      aspect_ratio: form.aspect_ratio,
+      count: 1,
+      inpaint_mode: true,
+    })
+    inpaintVisible.value = false
+    activeTask.value = res.task
+    startPolling(res.task.task_no)
+    ElMessage.success('局部重绘任务已提交队列')
+    await authStore.fetchProfile()
+  } finally {
+    submittingInpaint.value = false
+  }
 }
 
 function statusLabel(s: string) {

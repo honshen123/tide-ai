@@ -10,13 +10,18 @@ export const authApi = {
   checkin: () => http.post('/user/checkin') as Promise<any>,
   notices: () => http.get('/user/notices') as Promise<any[]>,
   markNoticeRead: (id: number) => http.post(`/user/notices/${id}/read`) as Promise<any>,
-  devices: () => http.get('/user/devices') as Promise<any[]>,
+  devices: () => http.get('/user/devices') as Promise<any>,
   sessions: () => http.get('/user/sessions') as Promise<any[]>,
   revokeSession: (jti: string) => http.delete(`/user/sessions/${jti}`) as Promise<any>,
+  revokeOtherSessions: () => http.post('/user/sessions/revoke-others') as Promise<any>,
   team: () => http.get('/user/team') as Promise<any[]>,
   createTeamMember: (data: any) => http.post('/user/team', data) as Promise<any>,
   updateTeamMember: (id: number, data: any) => http.put(`/user/team/${id}`, data) as Promise<any>,
   deleteTeamMember: (id: number) => http.delete(`/user/team/${id}`) as Promise<any>,
+  invitations: () => http.get('/user/team/invitations') as Promise<any[]>,
+  createInvitation: (data: { email: string; member_role: string }) => http.post('/user/team/invitations', data) as Promise<any>,
+  revokeInvitation: (id: number) => http.delete(`/user/team/invitations/${id}`) as Promise<any>,
+  trends: (params?: any) => http.get('/operations/trends', { params }) as Promise<any>,
   dicts: () => http.get('/dicts') as Promise<any>,
 }
 
@@ -62,6 +67,23 @@ export const generationApi = {
     http.post('/generation/detail-page', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('dtl') } }) as Promise<any>,
   skuBatch: (data: any) =>
     http.post('/generation/sku-batch', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('sku') } }) as Promise<any>,
+  skuParseExcel: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return http.post('/generation/sku-parse-excel', fd, { headers: { 'Content-Type': 'multipart/form-data' } }) as Promise<any>
+  },
+  downloadSkuTemplateXlsx: async () => {
+    const token = localStorage.getItem('tide_access_token') || ''
+    const resp = await fetch('/api/v1/generation/sku-template-xlsx', { headers: { Authorization: `Bearer ${token}` } })
+    if (!resp.ok) throw new Error('下载 Excel 模板失败')
+    const blob = await resp.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'tide_sku_template.xlsx'
+    a.click()
+    URL.revokeObjectURL(url)
+  },
   replicate: (data: any) =>
     http.post('/generation/replicate', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('rep') } }) as Promise<any>,
   video: (data: any) =>
@@ -75,6 +97,8 @@ export const taskApi = {
   list: (params?: any) => http.get('/tasks', { params }) as Promise<any>,
   detail: (taskNo: string) => http.get(`/tasks/${taskNo}`) as Promise<any>,
   retry: (taskNo: string) => http.post(`/tasks/${taskNo}/retry`) as Promise<any>,
+  regenerateSubtask: (taskNo: string, subtaskId: number, prompt?: string) =>
+    http.post(`/tasks/${taskNo}/subtasks/${subtaskId}/regenerate`, prompt ? { prompt } : {}) as Promise<any>,
   cancel: (taskNo: string) => http.post(`/tasks/${taskNo}/cancel`) as Promise<any>,
   batchRetry: (taskNos: string[]) => http.post('/tasks/batch-retry', { task_nos: taskNos }) as Promise<any>,
   batchDelete: (taskNos: string[]) => http.post('/tasks/batch-delete', { task_nos: taskNos }) as Promise<any>,

@@ -259,6 +259,40 @@ class PlatformIntegrationTest extends TestCase
         $this->assertTrue(json_decode((string)$dup->getBody(), true)['data']['duplicated']);
     }
 
+    /** 第九阶段: 团队邀请/配额、在线设备会话与异常登录检测、真实/AI预测分离趋势、Excel模板下载 */
+    public function testStage9TeamInviteDevicesTrendsAndSkuExcel(): void
+    {
+        // 1. 团队邀请生成与撤销
+        $inv = $this->jsonReq('POST', '/api/v1/user/team/invitations', [
+            'email'       => 'designer@brand.com',
+            'member_role' => 'operator',
+        ], $this->merchantAToken);
+        $this->assertSame(201, $inv['status']);
+        $invId = (int)$inv['body']['data']['id'];
+        $this->assertNotEmpty($inv['body']['data']['invite_link']);
+        $this->assertSame(200, $this->jsonReq('DELETE', "/api/v1/user/team/invitations/{$invId}", [], $this->merchantAToken)['status']);
+
+        // 2. 在线设备会话 + 登录异常结构
+        $sess = $this->jsonReq('GET', '/api/v1/user/sessions', [], $this->merchantAToken);
+        $this->assertSame(200, $sess['status']);
+        $this->assertArrayHasKey('abnormal_events', $this->jsonReq('GET', '/api/v1/user/devices', [], $this->merchantAToken)['body']['data']);
+
+        // 3. 爆款趋势：真实数据与 AI 预测严格分离
+        $trends = $this->jsonReq('GET', '/api/v1/operations/trends?platform=TikTok+Shop&market=印尼', [], $this->merchantAToken);
+        $this->assertSame(200, $trends['status']);
+        $this->assertTrue($trends['body']['data']['real_data']['is_real_data']);
+        $this->assertTrue($trends['body']['data']['ai_predictions']['is_ai_prediction']);
+        $this->assertNotEmpty($trends['body']['data']['ai_predictions']['keywords']);
+        $this->assertNotEmpty($trends['body']['data']['ai_predictions']['visual_analysis']);
+
+        // 4. 下载真实 .xlsx Excel 模板
+        $xlsx = $this->http->get('/api/v1/generation/sku-template-xlsx', [
+            'headers' => ['Authorization' => "Bearer {$this->merchantAToken}"],
+        ]);
+        $this->assertSame(200, $xlsx->getStatusCode());
+        $this->assertStringContainsString('spreadsheetml', $xlsx->getHeaderLine('Content-Type'));
+    }
+
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
         for ($i = 0; $i < 25; $i++) {
