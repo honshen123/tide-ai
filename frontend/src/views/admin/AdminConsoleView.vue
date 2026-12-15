@@ -1,17 +1,10 @@
 <template>
   <div class="space-y-5">
-    <div class="bg-white rounded-2xl border border-[#E8EAF0] px-5 pt-2">
-      <el-tabs v-model="tab" @tab-change="loadTab">
-        <el-tab-pane label="控制台看板" name="dashboard" />
-        <el-tab-pane label="商家管理" name="tenants" />
-        <el-tab-pane label="用户管理" name="users" />
-        <el-tab-pane label="模型与密钥中心" name="models" />
-        <el-tab-pane label="任务与队列监控" name="tasks" />
-        <el-tab-pane label="积分与规则" name="credits" />
-        <el-tab-pane label="套餐与订单" name="orders" />
-        <el-tab-pane label="支付渠道配置" name="payments" />
-        <el-tab-pane label="系统配置" name="settings" />
-      </el-tabs>
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="text-lg font-bold text-[#20232B]">{{ sectionTitle }}</h2>
+        <p class="text-xs text-[#9096A5] mt-0.5">SaaS 平台运营中心 · 独立管理模块</p>
+      </div>
     </div>
 
     <!-- 1. 控制台看板 (ECharts) -->
@@ -409,12 +402,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import * as echarts from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, modelApi } from '@/api'
 
-const tab = ref('dashboard')
+const route = useRoute()
+const tab = computed(() => String(route.meta.adminTab || 'dashboard'))
+const sectionTitleMap: Record<string, string> = {
+  dashboard: '控制台看板',
+  tenants: '商家管理',
+  users: '用户管理',
+  models: '模型与密钥中心',
+  tasks: '任务与队列监控',
+  credits: '积分与规则',
+  orders: '套餐与订单',
+  payments: '支付渠道配置',
+  settings: '系统配置',
+}
+const sectionTitle = computed(() => sectionTitleMap[tab.value] || 'SaaS 平台运营中心')
 const trendChartRef = ref<HTMLElement>()
 const stats = ref<any>({ summary: {}, daily_trend: [], model_costs: [] })
 const tenants = ref<any[]>([])
@@ -605,5 +612,9 @@ async function saveChannel() {
   loadTab('payments')
 }
 
-onMounted(() => loadTab('dashboard'))
+watch(tab, (nextTab) => {
+  loadTab(nextTab)
+})
+
+onMounted(() => loadTab(tab.value))
 </script>
