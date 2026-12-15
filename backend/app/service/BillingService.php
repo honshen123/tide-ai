@@ -135,8 +135,9 @@ class BillingService
 
         $orderNo = (string)$payload['order_no'];
         $channelTradeNo = (string)($payload['channel_trade_no'] ?? ('SBX_' . bin2hex(random_bytes(6))));
+        $cbStatus = strtolower(trim((string)($payload['status'] ?? 'paid')));
 
-        return Db::transaction(function () use ($orderNo, $channelTradeNo, $payload) {
+        return Db::transaction(function () use ($orderNo, $channelTradeNo, $payload, $cbStatus) {
             $payment = Db::name('payment_transaction')->where('order_no', $orderNo)->lock(true)->find();
             if (!$payment) {
                 throw new BizException("支付订单 {$orderNo} 不存在", 40445, 404);
@@ -146,6 +147,25 @@ class BillingService
             }
 
             $now = date('Y-m-d H:i:s');
+            if (!in_array($cbStatus, ['paid', 'succeeded', 'success'], true)) {
+                if ($payment['status'] === 'failed') {
+                    return ['order_no' => $orderNo, 'duplicated' => true, 'status' => 'failed'];
+                }
+                Db::name('payment_transaction')->where('id', $payment['id'])->update([
+                    'channel_trade_no'  => $channelTradeNo,
+                    'status'            => 'failed',
+                    'callback_verified' => 1,
+                    'callback_payload'  => json_encode($payload, JSON_UNESCAPED_UNICODE),
+                    'updated_at'        => $now,
+                ]);
+                $orderTable = $payment['order_type'] === 'recharge' ? 'recharge_order' : 'membership_order';
+                Db::name($orderTable)->where('order_no', $orderNo)->update([
+                    'status'     => 'failed',
+                    'updated_at' => $now,
+                ]);
+                return ['order_no' => $orderNo, 'duplicated' => false, 'status' => 'failed'];
+            }
+
             $creditService = new CreditService();
 
             Db::name('payment_transaction')->where('id', $payment['id'])->update([

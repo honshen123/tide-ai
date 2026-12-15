@@ -1,0 +1,66 @@
+name: Live Commercial AI Model Smoke Test (P1-025 Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "Commercial AI Provider (seedream or openai)"
+        required: true
+        type: choice
+        options:
+          - seedream
+          - openai
+      model_code:
+        description: "Exact Model Code (e.g. seedream-5.0-pro or gpt-image-1)"
+        required: true
+        default: "seedream-5.0-pro"
+      count:
+        description: "Max images per run (hard cap 1-4)"
+        required: true
+        default: "1"
+      max_budget_usd:
+        description: "Max budget guard in USD (hard cap <= 5.0)"
+        required: true
+        default: "0.50"
+      prompt:
+        description: "Test product visual prompt"
+        required: true
+        default: "Minimalist studio ecommerce hero shot of a tailored beige linen blazer, crisp lighting, clean background"
+
+jobs:
+  live-model-smoke-test:
+    name: Real Commercial AI API Smoke Test (No Sandbox/Mock)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        working-directory: ai-service
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Execute Live Commercial Model Smoke Test
+        working-directory: ai-service
+        env:
+          SEEDREAM_API_KEY: ${{ secrets.SEEDREAM_API_KEY }}
+          SEEDREAM_API_BASE_URL: ${{ secrets.SEEDREAM_API_BASE_URL }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_API_BASE_URL: ${{ secrets.OPENAI_API_BASE_URL }}
+        run: |
+          python scripts/live_model_smoke_test.py \
+            --provider "${{ inputs.provider }}" \
+            --model "${{ inputs.model_code }}" \
+            --count "${{ inputs.count }}" \
+            --max-budget-usd "${{ inputs.max_budget_usd }}" \
+            --prompt "${{ inputs.prompt }}" \
+            --out-dir live_smoke_outputs
+      - name: Upload Live Model Outputs & Acceptance Report for Human QA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-model-smoke-acceptance-${{ inputs.provider }}
+          path: ai-service/live_smoke_outputs/
+          if-no-files-found: ignore

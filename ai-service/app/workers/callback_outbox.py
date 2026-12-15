@@ -220,7 +220,9 @@ class CallbackOutboxStore:
         return claimed
 
     def renew_lock(self, event_id: str, lock_token: str, extend_seconds: int = 30) -> bool:
-        """P1-019: 续租必须严格校验当前 lock_token 所有权"""
+        """P1-023: 续租必须严格校验 event_id + lock_token + status='processing' + 锁未过期 (locked_until > now)"""
+        if not lock_token or not isinstance(lock_token, str):
+            raise ValueError("lock_token is required")
         now = time.time()
         new_until = now + extend_seconds
         with self._connect() as conn:
@@ -229,13 +231,16 @@ class CallbackOutboxStore:
                 UPDATE ai_worker_callback_outbox
                 SET locked_until = ?, updated_at = ?
                 WHERE event_id = ? AND lock_token = ? AND status = 'processing'
+                  AND locked_until IS NOT NULL AND locked_until > ?
                 """,
-                (new_until, now, event_id, lock_token),
+                (new_until, now, event_id, lock_token, now),
             )
             return cur.rowcount > 0
 
     def mark_succeeded(self, event_id: str, lock_token: str) -> bool:
-        """P1-019: 标记成功必须校验 lock_token，防止过期旧 Worker 覆盖新 Worker 状态"""
+        """P1-023: 成功提交必须校验 event_id + lock_token + status='processing' + 锁未过期"""
+        if not lock_token or not isinstance(lock_token, str):
+            raise ValueError("lock_token is required")
         now = time.time()
         with self._connect() as conn:
             cur = conn.execute(
@@ -244,25 +249,33 @@ class CallbackOutboxStore:
                 SET status = 'succeeded', locked_by = NULL, lock_token = NULL, locked_until = NULL,
                     last_error = NULL, succeeded_at = ?, updated_at = ?
                 WHERE event_id = ? AND lock_token = ? AND status = 'processing'
+                  AND locked_until IS NOT NULL AND locked_until > ?
                 """,
-                (now, now, event_id, lock_token),
+                (now, now, event_id, lock_token, now),
             )
             return cur.rowcount > 0
 
-    def mark_failed(self, event_id: str, error_message: str, lock_token: Optional[str] = None) -> str:
-        """P1-019: 标记失败必须校验 lock_token（若提供），过期 Worker 返回 stale_token 且不得篡改记录"""
+    def mark_failed(self, event_id: str, error_message: str, lock_token: str) -> str:
+        """P1-023: 强制校验必填 lock_token + status='processing' + 锁未过期；禁止 None 绕过"""
+        if not lock_token or not isinstance(lock_token, str):
+            raise ValueError("lock_token is required and cannot be empty or None")
         now = time.time()
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT retry_count, max_retries, status, lock_token FROM ai_worker_callback_outbox WHERE event_id = ?",
+                "SELECT retry_count, max_retries, status, lock_token, locked_until FROM ai_worker_callback_outbox WHERE event_id = ?",
                 (event_id,),
             ).fetchone()
             if not row:
                 conn.execute("COMMIT")
                 return "missing"
-            if lock_token is not None and (row["lock_token"] != lock_token or row["status"] != "processing"):
+            if (
+                row["lock_token"] != lock_token
+                or row["status"] != "processing"
+                or row["locked_until"] is None
+                or float(row["locked_until"]) <= now
+            ):
                 conn.execute("COMMIT")
                 return "stale_token"
             retry = int(row["retry_count"]) + 1
@@ -274,9 +287,9 @@ class CallbackOutboxStore:
                 UPDATE ai_worker_callback_outbox
                 SET status = ?, retry_count = ?, next_retry_at = ?,
                     locked_by = NULL, lock_token = NULL, locked_until = NULL, last_error = ?, updated_at = ?
-                WHERE event_id = ?
+                WHERE event_id = ? AND lock_token = ? AND status = 'processing'
                 """,
-                (new_status, retry, now + backoff, error_message[:500], now, event_id),
+                (new_status, retry, now + backoff, error_message[:500], now, event_id, lock_token),
             )
             conn.execute("COMMIT")
             return new_status

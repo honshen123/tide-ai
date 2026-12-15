@@ -379,9 +379,9 @@ class PlatformIntegrationTest extends TestCase
             $unitPrice = intdiv($frozenRound1, 10);
             $this->assertSame($unitPrice * 10, $frozenRound1);
 
-            // 从 Redis 优先级队列摘出任务，由测试精确驱动三轮回调，彻底消除与后台 Worker 的竞态
+            // 从 Redis 优先级队列摘出任务，保持测试租户槽位占位直至 finally，彻底消除与后台 Worker 的竞态
             $redis->zrem('tide:queue:priority', $taskNo);
-            $releaseWorker();
+            $redis->hdel('tide:queue:payloads', $taskNo);
 
             $detail1 = $this->jsonReq('GET', "/api/v1/tasks/{$taskNo}", [], $this->merchantAToken)['body']['data'];
             $subs = $detail1['subtasks'];
@@ -424,11 +424,10 @@ class PlatformIntegrationTest extends TestCase
             $this->assertCount(1, $afterR1['billing_batches']);
 
             // ===== 第二轮重试：剩余 4 张中 2 张成功，2 张失败 =====
-            $holdWorker();
             $retry2 = $this->jsonReq('POST', "/api/v1/tasks/{$taskNo}/retry", [], $this->merchantAToken);
             $this->assertSame(200, $retry2['status'], json_encode($retry2['body'], JSON_UNESCAPED_UNICODE));
             $redis->zrem('tide:queue:priority', $taskNo);
-            $releaseWorker();
+            $redis->hdel('tide:queue:payloads', $taskNo);
 
             $this->assertSame(200, $sendSignedCb(['event' => 'task_started', 'event_id' => "ev_{$taskNo}_r2_start", 'task_no' => $taskNo, 'worker_id' => 'phpunit-w1'])['status']);
             for ($i = 6; $i < 8; $i++) {
@@ -464,11 +463,10 @@ class PlatformIntegrationTest extends TestCase
             $this->assertCount(2, $afterR2['billing_batches']);
 
             // ===== 第三轮重试：剩余 2 张全部成功 =====
-            $holdWorker();
             $retry3 = $this->jsonReq('POST', "/api/v1/tasks/{$taskNo}/retry", [], $this->merchantAToken);
             $this->assertSame(200, $retry3['status'], json_encode($retry3['body'], JSON_UNESCAPED_UNICODE));
             $redis->zrem('tide:queue:priority', $taskNo);
-            $releaseWorker();
+            $redis->hdel('tide:queue:payloads', $taskNo);
 
             $this->assertSame(200, $sendSignedCb(['event' => 'task_started', 'event_id' => "ev_{$taskNo}_r3_start", 'task_no' => $taskNo, 'worker_id' => 'phpunit-w1'])['status']);
             for ($i = 8; $i < 10; $i++) {
@@ -561,6 +559,135 @@ class PlatformIntegrationTest extends TestCase
         $del = $this->jsonReq('DELETE', "/api/v1/user/team/{$op2UserId}", [], $this->merchantAToken);
         $this->assertSame(200, $del['status']);
         $this->assertSame(401, $this->jsonReq('GET', '/api/v1/user/profile', [], $op2Token)['status']);
+    }
+
+    /** V1.1.3 Section 8: 全面跨租户安全隔离测试（商家 A 与 商家 B 全维度越权拦截） */
+    public function testV113ComprehensiveCrossTenantIsolation(): void
+    {
+        $profB = $this->jsonReq('GET', '/api/v1/user/profile', [], $this->merchantBToken)['body']['data'];
+        $bUserId = (int)$profB['user']['id'];
+        $bTenantId = (int)$profB['tenant']['id'];
+
+        // 1. 商家 B 上传私有素材并创建生成任务
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+        $tmp = tempnam(sys_get_temp_dir(), 'tide_b_');
+        file_put_contents($tmp, $png);
+        $upResp = $this->http->post('/api/v1/assets/upload', [
+            'headers'   => ['Authorization' => "Bearer {$this->merchantBToken}"],
+            'multipart' => [
+                ['name' => 'file', 'contents' => fopen($tmp, 'rb'), 'filename' => 'tenant_b_secret.png'],
+                ['name' => 'category', 'contents' => 'product'],
+            ],
+        ]);
+        @unlink($tmp);
+        $this->assertSame(201, $upResp->getStatusCode());
+        $bAssetId = (int)json_decode((string)$upResp->getBody(), true)['data']['id'];
+
+        $bTask = $this->jsonReq('POST', '/api/v1/generation/image', [
+            'model_code'      => 'verification-sandbox-image',
+            'prompt'          => 'Tenant B private product shoot',
+            'resolution'      => '1K',
+            'aspect_ratio'    => '1:1',
+            'count'           => 1,
+            'input_asset_ids' => [$bAssetId],
+        ], $this->merchantBToken);
+        $this->assertSame(201, $bTask['status']);
+        $bTaskNo = (string)$bTask['body']['data']['task']['task_no'];
+
+        // 2. 商家 A 不能读取/删除/签发下载凭证访问商家 B 的素材 (404/403)
+        $this->assertContains($this->jsonReq('GET', "/api/v1/assets/{$bAssetId}", [], $this->merchantAToken)['status'], [403, 404]);
+        $this->assertContains($this->jsonReq('DELETE', "/api/v1/assets/{$bAssetId}", [], $this->merchantAToken)['status'], [403, 404]);
+        $this->assertContains($this->jsonReq('POST', "/api/v1/assets/{$bAssetId}/download-token", [], $this->merchantAToken)['status'], [403, 404]);
+
+        // 3. 商家 A 不能查看/取消/重试商家 B 的任务 (404/403)
+        $this->assertContains($this->jsonReq('GET', "/api/v1/tasks/{$bTaskNo}", [], $this->merchantAToken)['status'], [403, 404]);
+        $this->assertContains($this->jsonReq('POST', "/api/v1/tasks/{$bTaskNo}/cancel", [], $this->merchantAToken)['status'], [403, 404]);
+        $this->assertContains($this->jsonReq('POST', "/api/v1/tasks/{$bTaskNo}/retry", [], $this->merchantAToken)['status'], [403, 404]);
+
+        // 4. 商家 A 的积分流水绝不包含商家 B 的租户记录
+        $aTx = $this->jsonReq('GET', '/api/v1/credits/transactions', [], $this->merchantAToken);
+        $this->assertSame(200, $aTx['status']);
+        foreach (($aTx['body']['data']['items'] ?? []) as $row) {
+            $this->assertNotSame($bTenantId, (int)($row['tenant_id'] ?? 0));
+        }
+
+        // 5. 商家 A 不能修改/删除商家 B 的团队成员 (404/403)
+        $this->assertContains($this->jsonReq('PUT', "/api/v1/user/team/{$bUserId}", ['status' => 0], $this->merchantAToken)['status'], [403, 404]);
+        $this->assertContains($this->jsonReq('DELETE', "/api/v1/user/team/{$bUserId}", [], $this->merchantAToken)['status'], [403, 404]);
+
+        // 6. 普通商家访问后台管理接口必须经过 RBAC 拒绝 (403)
+        $this->assertSame(403, $this->jsonReq('GET', '/api/v1/admin/tenants', [], $this->merchantAToken)['status']);
+        $this->assertSame(403, $this->jsonReq('GET', '/api/v1/admin/orders', [], $this->merchantAToken)['status']);
+    }
+
+    /** V1.1.3 Section 9: 商业计费全闭环（套餐购买、支付成功/失败/重复回调、账单 CSV 导出与账本对账） */
+    public function testV113CommercialBillingOrderPaymentExportAndReconcile(): void
+    {
+        $plansResp = $this->jsonReq('GET', '/api/v1/billing/plans', [], $this->merchantAToken);
+        $this->assertSame(200, $plansResp['status']);
+        $plans = $plansResp['body']['data']['plans'];
+        $paidPlan = null;
+        foreach ($plans as $p) {
+            if ((float)$p['price_monthly'] > 0) {
+                $paidPlan = $p;
+                break;
+            }
+        }
+        $this->assertNotNull($paidPlan, 'Expected at least one paid membership plan');
+
+        $acct0 = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data'];
+        $avail0 = (int)$acct0['available_credits'];
+
+        // 1. 购买套餐订单 + 合法签名支付成功回调 -> 积分正确入账
+        $mOrder = $this->jsonReq('POST', '/api/v1/billing/membership-orders', [
+            'plan_id'       => (int)$paidPlan['id'],
+            'billing_cycle' => 'monthly',
+        ], $this->merchantAToken);
+        $this->assertSame(201, $mOrder['status']);
+        $mOrderNo = (string)$mOrder['body']['data']['order_no'];
+
+        $okBody = json_encode(['order_no' => $mOrderNo, 'channel_trade_no' => 'PAY_OK_' . bin2hex(random_bytes(4)), 'status' => 'paid']);
+        $okSig = Crypto::signHmac($okBody, $this->paymentSecret);
+        $cbOk = $this->http->post('/api/v1/payment/callback', [
+            'body'    => $okBody,
+            'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $okSig],
+        ]);
+        $this->assertSame(200, $cbOk->getStatusCode());
+
+        // 重复支付回调必须幂等不重复入账
+        $cbDup = $this->http->post('/api/v1/payment/callback', [
+            'body'    => $okBody,
+            'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $okSig],
+        ]);
+        $this->assertTrue(json_decode((string)$cbDup->getBody(), true)['data']['duplicated']);
+
+        $acct1 = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data'];
+        $this->assertSame($avail0 + (int)$paidPlan['monthly_credits'], (int)$acct1['available_credits']);
+
+        // 2. 创建另一笔订单并回调支付失败 -> 不得增加任何积分
+        $fOrder = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', ['package_code' => 'pack_500'], $this->merchantAToken);
+        $this->assertSame(201, $fOrder['status']);
+        $fOrderNo = (string)$fOrder['body']['data']['order_no'];
+        $failBody = json_encode(['order_no' => $fOrderNo, 'channel_trade_no' => 'PAY_FAIL_' . bin2hex(random_bytes(4)), 'status' => 'failed']);
+        $failSig = Crypto::signHmac($failBody, $this->paymentSecret);
+        $cbFail = $this->http->post('/api/v1/payment/callback', [
+            'body'    => $failBody,
+            'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $failSig],
+        ]);
+        $this->assertSame(200, $cbFail->getStatusCode());
+        $acct2 = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data'];
+        $this->assertSame((int)$acct1['available_credits'], (int)$acct2['available_credits']);
+
+        // 3. 账单 CSV 导出 + 积分账本核对 (is_consistent === true)
+        $csvResp = $this->http->get('/api/v1/credits/export', [
+            'headers' => ['Authorization' => "Bearer {$this->merchantAToken}"],
+        ]);
+        $this->assertSame(200, $csvResp->getStatusCode());
+        $this->assertStringContainsString('text/csv', $csvResp->getHeaderLine('Content-Type'));
+
+        $rec = $this->jsonReq('GET', '/api/v1/credits/reconcile', [], $this->merchantAToken);
+        $this->assertSame(200, $rec['status']);
+        $this->assertTrue((bool)$rec['body']['data']['is_consistent']);
     }
 
     private function waitForTaskTerminal(string $taskNo, string $token): array

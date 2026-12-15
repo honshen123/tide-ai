@@ -244,8 +244,12 @@ def test_worker_callback_failure_persists_to_outbox(tmp_path):
     assert rec["retry_count"] == 1
     assert rec["last_error"] != ""
 
-    # 第二次失败达到 max_retries=2 -> 进入 dead_letter
-    store.mark_failed(ev_id, "simulated second failure")
+    # 第二次领取并失败达到 max_retries=2 -> 进入 dead_letter（必须持合法 lock_token）
+    with store._connect() as conn:
+        conn.execute("UPDATE ai_worker_callback_outbox SET next_retry_at = ? WHERE event_id = ?", (time.time() - 1, ev_id))
+    claimed_2 = store.claim_due("worker-cb-test", limit=5, lock_seconds=30)
+    assert len(claimed_2) == 1
+    assert store.mark_failed(ev_id, "simulated second failure", lock_token=claimed_2[0]["lock_token"]) == "dead_letter"
     rec2 = store.get_by_event_id(ev_id)
     assert rec2["status"] == "dead_letter"
 
@@ -532,3 +536,71 @@ def test_section7_stability_multithread_concurrency_and_provider_error_handling(
     finally:
         for k in keys:
             worker.redis.delete(k)
+
+
+def test_p1023_mandatory_lock_token_and_expiry_enforcement(tmp_path):
+    """P1-023: 禁止 None 绕过 lock_token，校验锁未过期 (locked_until > now)，过期 Worker 无权修改状态"""
+    from app.workers.callback_outbox import CallbackOutboxStore
+
+    store = CallbackOutboxStore(db_path=str(tmp_path / "p1023.db"))
+    ev_id = "ev_p1023_strict"
+    store.enqueue(ev_id, "TSK_P1023", "http://127.0.0.1:8000/api/v1/internal/worker/callback", {"event": "task_finished"})
+
+    # 1. 禁止 None 或空字符串绕过 lock_token
+    with pytest.raises(ValueError):
+        store.mark_failed(ev_id, "bypass attempt", lock_token="")
+    with pytest.raises(ValueError):
+        store.mark_failed(ev_id, "bypass attempt", lock_token=None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        store.mark_succeeded(ev_id, "")
+    with pytest.raises(ValueError):
+        store.renew_lock(ev_id, "")
+
+    # 2. A 领取 -> A 租约过期（即便 B 尚未领取，A 自身过期后也不得续租/成功/失败）
+    claim_a = store.claim_due("worker-A", limit=5, lock_seconds=5)
+    tok_a = claim_a[0]["lock_token"]
+    with store._connect() as conn:
+        conn.execute("UPDATE ai_worker_callback_outbox SET locked_until = ? WHERE event_id = ?", (time.time() - 2, ev_id))
+
+    assert store.renew_lock(ev_id, tok_a, extend_seconds=30) is False
+    assert store.mark_succeeded(ev_id, tok_a) is False
+    assert store.mark_failed(ev_id, "expired A fail", lock_token=tok_a) == "stale_token"
+
+    # 3. B 重新领取 -> A 仍全部被拒 -> B 正常完成 -> 数据库状态最终一致
+    claim_b = store.claim_due("worker-B", limit=5, lock_seconds=30)
+    assert len(claim_b) == 1
+    tok_b = claim_b[0]["lock_token"]
+    assert tok_b != tok_a
+    assert store.renew_lock(ev_id, tok_a) is False
+    assert store.mark_succeeded(ev_id, tok_a) is False
+    assert store.mark_failed(ev_id, "stale A", lock_token=tok_a) == "stale_token"
+
+    assert store.renew_lock(ev_id, tok_b, extend_seconds=30) is True
+    assert store.mark_succeeded(ev_id, tok_b) is True
+    final = store.get_by_event_id(ev_id)
+    assert final["status"] == "succeeded"
+    assert final["lock_token"] is None
+
+
+def test_p1024_outbox_multithread_claim_and_disk_fault_protection(tmp_path, monkeypatch):
+    """P1-024: 8 线程并发争抢同一 Outbox 事件仅 1 个获锁 + 磁盘不足严禁静默丢弃回调"""
+    import concurrent.futures
+    from app.workers.callback_outbox import CallbackOutboxStore
+
+    store = CallbackOutboxStore(db_path=str(tmp_path / "p1024.db"))
+    ev_id = "ev_p1024_race"
+    store.enqueue(ev_id, "TSK_RACE", "http://127.0.0.1:8000/api/v1/internal/worker/callback", {"event": "task_finished"})
+
+    def _claim(idx: int):
+        return store.claim_due(f"worker-t{idx}", limit=5, lock_seconds=30)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(_claim, range(8)))
+
+    winners = [r[0] for r in results if len(r) > 0]
+    assert len(winners) == 1
+
+    # 模拟磁盘空间不足 -> enqueue 必须显式抛出 OSError，严禁静默丢弃
+    monkeypatch.setattr(store, "check_disk_space", lambda min_free_mb=None: {"healthy": False, "free_mb": 2.0, "min_free_mb": 100})
+    with pytest.raises(OSError, match="Insufficient disk space"):
+        store.enqueue("ev_p1024_diskfull", "TSK_DISK", "http://127.0.0.1:8000/api/v1/internal/worker/callback", {"event": "task_finished"})

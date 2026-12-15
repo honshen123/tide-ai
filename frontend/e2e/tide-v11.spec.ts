@@ -232,10 +232,18 @@ test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + Fa
     await expect(page.getByText('product-main.png')).toBeVisible({ timeout: 10_000 })
 
     // 15-17. Team invitation, ordinary member privilege enforcement (403) & device force logout (401)
+    // P1-026: Strictly read dedicated CI admin credentials from environment variables (zero hardcoded prod password)
+    const ciAdminUser = process.env.E2E_ADMIN_USERNAME
+    const ciAdminPass = process.env.E2E_ADMIN_PASSWORD
+    expect(ciAdminUser, 'E2E_ADMIN_USERNAME env var must be provided').toBeTruthy()
+    expect(ciAdminPass, 'E2E_ADMIN_PASSWORD env var must be provided').toBeTruthy()
+
     const adminLogin = await request.post(`${API_BASE}/auth/login`, {
-      data: { username: 'admin', password: 'Admin@123456' },
+      data: { username: ciAdminUser, password: ciAdminPass },
     })
+    expect(adminLogin.status()).toBe(200)
     const adminTok: string = (await adminLogin.json()).data.access_token
+    expect(adminTok).toBeTruthy()
     await request.put(`${API_BASE}/admin/tenants/${tenantId}`, {
       headers: { Authorization: `Bearer ${adminTok}` },
       data: { max_members: 5 },
@@ -279,5 +287,9 @@ test.describe('TIDE V1.1.2 Real-Service Playwright E2E (PHP + MySQL + Redis + Fa
       headers: { Authorization: `Bearer ${opTok}` },
     })
     expect(afterRevoke.status()).toBe(401)
+
+    // Cleanup: logout temporary E2E merchant and CI admin sessions
+    await request.post(`${API_BASE}/auth/logout`, { headers: { Authorization: `Bearer ${token}` } })
+    await request.post(`${API_BASE}/auth/logout`, { headers: { Authorization: `Bearer ${adminTok}` } })
   })
 })
