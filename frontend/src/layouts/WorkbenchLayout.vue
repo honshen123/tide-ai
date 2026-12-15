@@ -66,16 +66,18 @@
         <div v-if="authStore.isAdmin">
           <div class="px-3 mb-2 text-[11px] font-medium text-[#A0A6B5]">管理</div>
           <router-link
-            to="/admin"
-            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition"
+            v-for="item in adminNav"
+            :key="item.path"
+            :to="item.path"
+            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition mb-1"
             :class="
-              route.path.startsWith('/admin')
+              isActive(item.path)
                 ? 'bg-[#3E5BFF] text-white shadow-[0_4px_12px_rgba(62,91,255,0.28)]'
                 : 'text-[#2C313D] hover:bg-white/70'
             "
           >
-            <el-icon :size="17"><Setting /></el-icon>
-            <span>SaaS 运营中心</span>
+            <el-icon :size="17"><component :is="item.icon" /></el-icon>
+            <span>{{ item.label }}</span>
           </router-link>
         </div>
       </nav>
@@ -191,15 +193,23 @@ import {
   ArrowDown,
   Bell,
   Calendar,
+  Coin,
+  Cpu,
   CreditCard,
+  DataAnalysis,
   FolderOpened,
   HomeFilled,
+  List,
   Monitor,
   PictureFilled,
   Setting,
+  Shop,
+  Tickets,
   TrendCharts,
   User,
+  UserFilled,
   VideoCameraFilled,
+  Wallet,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api'
@@ -226,6 +236,18 @@ const opsNav = [
 const spaceNav = [
   { path: '/assets', label: '资产库', icon: FolderOpened },
   { path: '/billing', label: '套餐与积分', icon: CreditCard },
+]
+
+const adminNav = [
+  { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis },
+  { path: '/admin/tenants', label: '商家管理', icon: Shop },
+  { path: '/admin/users', label: '用户管理', icon: UserFilled },
+  { path: '/admin/models', label: '模型管理', icon: Cpu },
+  { path: '/admin/tasks', label: '任务监控', icon: List },
+  { path: '/admin/credits', label: '积分管理', icon: Coin },
+  { path: '/admin/orders', label: '订单管理', icon: Tickets },
+  { path: '/admin/payments', label: '支付配置', icon: Wallet },
+  { path: '/admin/settings', label: '系统设置', icon: Setting },
 ]
 
 const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创作')

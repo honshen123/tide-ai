@@ -58,6 +58,9 @@ class AuthService
                 if (!$inv || $inv['status'] !== 'pending' || strtotime((string)$inv['expires_at']) < time()) {
                     throw new BizException('团队邀请码无效、已撤销或已过期', 42217, 422);
                 }
+                if (!empty($inv['email']) && strtolower((string)$inv['email']) !== $email) {
+                    throw new BizException('邀请码仅限受邀指定邮箱使用，禁止冒用或跨账号领取', 40314, 403);
+                }
                 $tenantId = (int)$inv['tenant_id'];
                 $tenant = Db::name('sys_tenant')->where('id', $tenantId)->whereNull('deleted_at')->find();
                 if (!$tenant || (int)$tenant['status'] !== 1) {

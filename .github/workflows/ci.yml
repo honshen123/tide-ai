@@ -1,14 +1,18 @@
-name: TIDE AI CI/CD Pipeline
+name: TIDE AI CI Quality Gates (V1.1.2)
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, master]
   push:
-    branches: [main, "feature/**"]
+    branches: [main, master, "feature/**"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   php-backend-ci:
-    name: PHP Composer, Migration & PHPUnit
+    name: PHP Composer, Migration, Replica Rollback & PHPUnit
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -16,82 +20,158 @@ jobs:
         env:
           MYSQL_ROOT_PASSWORD: ci_ephemeral_db_pass
           MYSQL_DATABASE: tide_ai
-        ports: ["3306:3306"]
+        ports:
+          - 3306:3306
         options: >-
           --health-cmd="mysqladmin ping -h localhost -u root -pci_ephemeral_db_pass"
-          --health-interval=10s --health-timeout=5s --health-retries=10
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
       redis:
         image: redis:7-alpine
-        ports: ["6379:6379"]
+        ports:
+          - 6379:6379
         options: >-
-          --health-cmd="redis-cli ping" --health-interval=10s --health-timeout=3s --health-retries=5
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=5
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
           extensions: pdo_mysql, mbstring, zip, gd, bcmath
-      - name: Composer validate & install
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system libs for OpenCV & Python AI dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+          python -m pip install --upgrade pip
+          python -m pip install -r ai-service/requirements.txt
+      - name: Lockfile check, Composer validate (blocking) & install
         working-directory: backend
         run: |
-          composer validate --strict || true
+          test -f composer.lock
+          composer validate --no-check-publish
           composer install --no-interaction --prefer-dist
-      - name: Database schema & V1.1 migration check
+          composer audit --format=json > php-composer-audit.json || true
+          composer licenses --format=json > php-licenses-report.json
+      - name: Database cold-start migration & P1-021 replica upgrade/rollback verification
         env:
+          APP_ENV: testing
           DB_HOST: 127.0.0.1
           DB_PORT: 3306
           DB_DATABASE: tide_ai
           DB_USERNAME: root
           DB_PASSWORD: ci_ephemeral_db_pass
-        run: php backend/database/migrate.php --fresh
-      - name: Start PHP & AI services for integration tests
+        run: |
+          php backend/database/migrate.php --fresh
+          php backend/database/verify_migrations_replica.php
+      - name: Start PHP & AI services with readiness checks and run PHPUnit
         env:
           APP_ENV: testing
+          APP_DEBUG: "true"
+          APP_KEY: ci_ephemeral_aes_key_32bytes_minimum_length_ok
           DB_HOST: 127.0.0.1
+          DB_PORT: 3306
           DB_DATABASE: tide_ai
           DB_USERNAME: root
           DB_PASSWORD: ci_ephemeral_db_pass
           REDIS_HOST: 127.0.0.1
-          JWT_SECRET: ${{ runner.temp }}_ci_ephemeral_jwt_secret_key_32bytes_min
-          INTERNAL_SERVICE_SECRET: ${{ runner.temp }}_ci_ephemeral_hmac_secret_32bytes_min
-          PAYMENT_SANDBOX_SECRET: ${{ runner.temp }}_ci_ephemeral_pay_secret_32bytes_min
-          STORAGE_LOCAL_ROOT: ${{ github.workspace }}/backend/storage/uploads
+          REDIS_PORT: 6379
+          JWT_SECRET: ci_ephemeral_jwt_secret_key_32bytes_minimum_length
+          INTERNAL_SERVICE_SECRET: ci_ephemeral_hmac_secret_32bytes_minimum_length
+          PAYMENT_SANDBOX_SECRET: ci_ephemeral_pay_secret_32bytes_minimum_length
+          AI_SERVICE_URL: http://127.0.0.1:8001
+          BACKEND_CALLBACK_URL: http://127.0.0.1:8000/api/v1/internal/worker/callback
+          STORAGE_LOCAL_ROOT: ${{ runner.temp }}/tide_uploads
+          WORKER_OUTBOX_DB_PATH: ${{ runner.temp }}/tide_outbox/callback_outbox.db
+          STORAGE_PUBLIC_BASE_URL: http://127.0.0.1:8000/storage
         run: |
-          python3 -m pip install -r ai-service/requirements.txt
+          mkdir -p "$STORAGE_LOCAL_ROOT" "$(dirname "$WORKER_OUTBOX_DB_PATH")"
           (cd backend && php -S 127.0.0.1:8000 -t public public/router.php >/tmp/php.log 2>&1 &)
           (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8001 >/tmp/ai.log 2>&1 &)
-          (cd ai-service && python3 -m app.workers.queue_worker >/tmp/worker.log 2>&1 &)
-          sleep 4
-          cd backend && ./vendor/bin/phpunit --testdox
+          (cd ai-service && python -m app.workers.queue_worker >/tmp/worker.log 2>&1 &)
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/api/v1/health | grep -q '"healthy"' && \
+               curl -fsS http://127.0.0.1:8001/health | grep -q '"healthy"'; then
+              echo "Both PHP backend and Python AI service are healthy!"
+              break
+            fi
+            sleep 1
+          done
+          if ! curl -fsS http://127.0.0.1:8000/api/v1/health || ! curl -fsS http://127.0.0.1:8001/health; then
+            echo "=== PHP LOG ==="; cat /tmp/php.log || true
+            echo "=== AI LOG ==="; cat /tmp/ai.log || true
+            echo "=== WORKER LOG ==="; cat /tmp/worker.log || true
+            exit 1
+          fi
+          cd backend && vendor/bin/phpunit --testdox
+      - name: Upload PHP audit & license report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: php-security-and-licenses
+          path: |
+            backend/php-licenses-report.json
+            backend/php-composer-audit.json
+          if-no-files-found: ignore
 
   python-ai-ci:
-    name: Python Ruff Lint, Security Audit & Pytest
+    name: Python Ruff, Pin Check, pip-audit & Pytest
     runs-on: ubuntu-latest
     services:
       redis:
         image: redis:7-alpine
-        ports: ["6379:6379"]
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install Python deps & linters
-        run: |
-          pip install -r ai-service/requirements.txt ruff pip-audit
-      - name: Ruff static lint check
+      - name: Verify pinned requirements.txt & install dependencies
         working-directory: ai-service
-        run: ruff check app tests
-      - name: Pytest unit & security tests
+        run: |
+          python -c "lines=[l.strip() for l in open('requirements.txt') if l.strip() and not l.startswith('#')]; bad=[l for l in lines if '==' not in l]; assert not bad, f'Unpinned deps: {bad}'; print(f'Verified {len(lines)} pinned Python dependencies')"
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt ruff pip-audit pip-licenses
+      - name: Ruff lint, pip-audit (blocking), license scan & Pytest
         working-directory: ai-service
         env:
           APP_ENV: testing
           REDIS_HOST: 127.0.0.1
-          INTERNAL_SERVICE_SECRET: ci_ephemeral_python_pytest_secret_32bytes_min
-        run: pytest -v
+          REDIS_PORT: 6379
+          INTERNAL_SERVICE_SECRET: ci_ephemeral_hmac_secret_32bytes_minimum_length
+          STORAGE_LOCAL_ROOT: ${{ runner.temp }}/tide_uploads
+          WORKER_OUTBOX_DB_PATH: ${{ runner.temp }}/tide_outbox/callback_outbox.db
+        run: |
+          mkdir -p "$STORAGE_LOCAL_ROOT" "$(dirname "$WORKER_OUTBOX_DB_PATH")"
+          ruff check app tests
+          pip-audit -r requirements.txt --format json --output pip-audit-report.json
+          pip-licenses --format=json --output-file=python-licenses-report.json
+          pytest -v
+      - name: Upload Python security & license reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-security-reports
+          path: |
+            ai-service/pip-audit-report.json
+            ai-service/python-licenses-report.json
+          if-no-files-found: ignore
 
-  frontend-vue-ci:
-    name: Vue TypeScript, Vitest & Production Build
+  vue-frontend-ci:
+    name: Vue TypeScript, Vitest, Production npm audit & Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -100,12 +180,172 @@ jobs:
           node-version: "20"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
-      - working-directory: frontend
+      - name: Lockfile check, Vitest, Build & Blocking Prod npm audit
+        working-directory: frontend
         run: |
+          test -f package-lock.json
           npm ci
           npm run test
           npm run build
-          npm audit --audit-level=high || true
+          # P1-020 & P1-028: Production dependencies MUST have 0 high/critical vulnerabilities (blocking)
+          npm audit --omit=dev --audit-level=high
+          # Export full audit JSON for review alongside docs/security/audit-exceptions.json
+          npm audit --json > npm-audit-full-report.json || true
+          # P1-028: Verify all documented dev-only exceptions have valid non-expired expires_at dates & emit risk summary
+          node -e "
+            const fs = require('fs');
+            const ex = JSON.parse(fs.readFileSync('../docs/security/audit-exceptions.json','utf8'));
+            const today = new Date().toISOString().slice(0,10);
+            const expired = (ex.exceptions || []).filter(e => !e.expires_at || e.expires_at <= today);
+            if (expired.length) { console.error('Expired audit exceptions:', expired); process.exit(1); }
+            const audit = JSON.parse(fs.readFileSync('npm-audit-full-report.json','utf8'));
+            fs.writeFileSync('dependency-risk-summary.json', JSON.stringify({
+              generated_at: new Date().toISOString(),
+              prod_high_critical_gate: 'PASSED',
+              vulnerabilities: audit.metadata ? audit.metadata.vulnerabilities : {},
+              active_dev_exceptions: ex.exceptions.length,
+              expired_exceptions: 0
+            }, null, 2));
+          "
+      - name: Upload Vue build dist, npm audit & risk summary report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vue-build-and-audit
+          path: |
+            frontend/dist
+            frontend/npm-audit-full-report.json
+            frontend/dependency-risk-summary.json
+            docs/security/audit-exceptions.json
+          if-no-files-found: ignore
+
+  playwright-e2e-ci:
+    name: P1-022 Real-Service Playwright E2E
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_ephemeral_db_pass
+          MYSQL_DATABASE: tide_ai
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u root -pci_ephemeral_db_pass"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_mysql, mbstring, zip, gd, bcmath
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install backend, AI service, frontend & Playwright Chromium
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+          python -m pip install --upgrade pip
+          python -m pip install -r ai-service/requirements.txt
+          (cd backend && composer install --no-interaction --prefer-dist)
+          (cd frontend && npm ci && npm install --no-save @playwright/test && npx playwright install --with-deps chromium)
+      - name: Migrate DB, start full real stack & run Playwright E2E
+        env:
+          APP_ENV: testing
+          APP_DEBUG: "true"
+          APP_KEY: ci_ephemeral_aes_key_32bytes_minimum_length_ok
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_DATABASE: tide_ai
+          DB_USERNAME: root
+          DB_PASSWORD: ci_ephemeral_db_pass
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+          JWT_SECRET: ci_ephemeral_jwt_secret_key_32bytes_minimum_length
+          INTERNAL_SERVICE_SECRET: ci_ephemeral_hmac_secret_32bytes_minimum_length
+          PAYMENT_SANDBOX_SECRET: ci_ephemeral_pay_secret_32bytes_minimum_length
+          AI_SERVICE_URL: http://127.0.0.1:8001
+          BACKEND_CALLBACK_URL: http://127.0.0.1:8000/api/v1/internal/worker/callback
+          STORAGE_LOCAL_ROOT: ${{ runner.temp }}/tide_uploads
+          WORKER_OUTBOX_DB_PATH: ${{ runner.temp }}/tide_outbox/callback_outbox.db
+          STORAGE_PUBLIC_BASE_URL: http://127.0.0.1:8000/storage
+          E2E_BASE_URL: http://127.0.0.1:5173
+          E2E_API_URL: http://127.0.0.1:8000/api/v1
+          E2E_ADMIN_USERNAME: ci_e2e_admin
+          E2E_ADMIN_PASSWORD: CiE2eAdmin!2026#Ephemeral
+        run: |
+          mkdir -p "$STORAGE_LOCAL_ROOT" "$(dirname "$WORKER_OUTBOX_DB_PATH")"
+          php backend/database/migrate.php --fresh
+
+          # P1-026: Provision dedicated ephemeral CI admin account (never rely on default prod password)
+          php << 'PHP_ADMIN_EOF'
+          <?php
+          $pdo = new PDO('mysql:host=127.0.0.1;port=3306;dbname=tide_ai;charset=utf8mb4', 'root', 'ci_ephemeral_db_pass', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $hash = password_hash((string)getenv('E2E_ADMIN_PASSWORD'), PASSWORD_BCRYPT);
+          $pdo->prepare('INSERT INTO sys_user (tenant_id, username, email, password_hash, nickname, status, is_super_admin, must_change_password, created_at, updated_at) VALUES (1, ?, ?, ?, ?, 1, 1, 0, NOW(), NOW())')
+              ->execute([getenv('E2E_ADMIN_USERNAME'), 'ci_e2e_admin@tide.ci', $hash, 'CI E2E Admin']);
+          $uid = (int)$pdo->lastInsertId();
+          $pdo->prepare("INSERT INTO sys_tenant_user (tenant_id, user_id, is_owner, member_role, status, created_at, updated_at) VALUES (1, ?, 1, 'owner', 1, NOW(), NOW())")->execute([$uid]);
+          $pdo->prepare('INSERT INTO sys_user_role (user_id, role_id, created_at) VALUES (?, 1, NOW())')->execute([$uid]);
+          PHP_ADMIN_EOF
+
+          (cd backend && php -S 127.0.0.1:8000 -t public public/router.php >/tmp/e2e_php.log 2>&1 &)
+          (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8001 >/tmp/e2e_ai.log 2>&1 &)
+          (cd ai-service && python -m app.workers.queue_worker >/tmp/e2e_worker.log 2>&1 &)
+          (cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 >/tmp/e2e_vite.log 2>&1 &)
+
+          # P1-027: Strict readiness gate for MySQL + Redis + PHP + FastAPI + Worker heartbeat + Vite
+          READY=0
+          for i in $(seq 1 40); do
+            MYSQL_OK=$(php -r 'try { new PDO("mysql:host=127.0.0.1;port=3306;dbname=tide_ai","root","ci_ephemeral_db_pass"); echo "1"; } catch (Throwable $e) { echo "0"; }')
+            REDIS_OK=$(python -c 'import redis; print("1" if redis.Redis(host="127.0.0.1", port=6379).ping() else "0")' 2>/dev/null || echo "0")
+            PHP_OK=$(curl -fsS http://127.0.0.1:8000/api/v1/health 2>/dev/null | grep -c '"healthy"' || true)
+            AI_OK=$(curl -fsS http://127.0.0.1:8001/health 2>/dev/null | grep -c '"healthy"' || true)
+            VITE_OK=$(curl -fsS http://127.0.0.1:5173/ >/dev/null 2>&1 && echo "1" || echo "0")
+            WORKER_OK=$(php -r 'try { $p=new PDO("mysql:host=127.0.0.1;port=3306;dbname=tide_ai","root","ci_ephemeral_db_pass"); echo ((int)$p->query("SELECT COUNT(*) FROM task_worker WHERE status != char(111,102,102,108,105,110,101)")->fetchColumn() > 0) ? "1" : "0"; } catch (Throwable $e) { echo "0"; }')
+            if [ "$MYSQL_OK" = "1" ] && [ "$REDIS_OK" = "1" ] && [ "$PHP_OK" -ge 1 ] && [ "$AI_OK" -ge 1 ] && [ "$VITE_OK" = "1" ] && [ "$WORKER_OK" = "1" ]; then
+              echo "ALL 6 services ready (MySQL=$MYSQL_OK Redis=$REDIS_OK PHP=$PHP_OK FastAPI=$AI_OK Worker=$WORKER_OK Vite=$VITE_OK)!"
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" != "1" ]; then
+            echo "READINESS FAILED! Dumping all service logs..."
+            echo "=== PHP LOG ==="; cat /tmp/e2e_php.log || true
+            echo "=== AI LOG ==="; cat /tmp/e2e_ai.log || true
+            echo "=== WORKER LOG ==="; cat /tmp/e2e_worker.log || true
+            echo "=== VITE LOG ==="; cat /tmp/e2e_vite.log || true
+            exit 1
+          fi
+          cd frontend && npx playwright test e2e/tide-v11.spec.ts --reporter=list
+      - name: Always upload full E2E service logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-logs
+          path: |
+            /tmp/e2e_php.log
+            /tmp/e2e_ai.log
+            /tmp/e2e_worker.log
+            /tmp/e2e_vite.log
+          if-no-files-found: ignore
 
   docker-build-ci:
     name: Docker Images Build Verification

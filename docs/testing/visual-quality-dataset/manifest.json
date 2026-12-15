@@ -1,0 +1,72 @@
+{
+  "dataset_version": "1.1.3",
+  "purpose": "Section 10 Product Visual Quality Benchmark Dataset (6 core e-commerce categories)",
+  "categories": [
+    {
+      "category": "服装",
+      "sample_id": "APPAREL-001",
+      "product_name": "亚麻修身西装外套",
+      "raw_image_ref": "docs/testing/visual-quality-dataset/samples/apparel_001_raw.png",
+      "required_outputs": ["main_image", "product_set", "detail_page", "sku_batch"],
+      "sku_variants": [
+        {"sku_code": "APR-BEIGE-M", "color": "米杏色", "size": "M"},
+        {"sku_code": "APR-NAVY-L", "color": "藏青色", "size": "L"}
+      ]
+    },
+    {
+      "category": "鞋包",
+      "sample_id": "FOOTWEAR-BAG-001",
+      "product_name": "头层牛皮通勤托特包",
+      "raw_image_ref": "docs/testing/visual-quality-dataset/samples/bag_001_raw.png",
+      "required_outputs": ["main_image", "product_set", "detail_page", "sku_batch"],
+      "sku_variants": [
+        {"sku_code": "BAG-BLK-STD", "color": "曜石黑", "size": "中号"},
+        {"sku_code": "BAG-BRN-STD", "color": "焦糖棕", "size": "中号"}
+      ]
+    },
+    {
+      "category": "美妆",
+      "sample_id": "BEAUTY-001",
+      "product_name": "玻色因修护精华液 30ml",
+      "raw_image_ref": "docs/testing/visual-quality-dataset/samples/beauty_001_raw.png",
+      "required_outputs": ["main_image", "product_set", "detail_page", "sku_batch"],
+      "sku_variants": [
+        {"sku_code": "BTY-30ML", "color": "透明琥珀瓶", "size": "30ml"},
+        {"sku_code": "BTY-50ML", "color": "透明琥珀瓶", "size": "50ml"}
+      ]
+    },
+    {
+      "category": "家居",
+      "sample_id": "HOME-001",
+      "product_name": "极简胡桃木台灯",
+      "raw_image_ref": "docs/testing/visual-quality-dataset/samples/home_001_raw.png",
+      "required_outputs": ["main_image", "product_set", "detail_page", "sku_batch"],
+      "sku_variants": [
+        {"sku_code": "HOM-WALNUT", "color": "胡桃木色", "size": "标准款"},
+        {"sku_code": "HOM-OAK", "color": "原木橡木色", "size": "标准款"}
+      ]
+    },
+    {
+      "category": "食品",
+      "sample_id": "FOOD-001",
+      "product_name": "精品冻干黑咖啡礼盒",
+      "raw_image_ref": "docs/testing/visual-quality-dataset/samples/food_001_raw.png",
+      "required_outputs": ["main_image", "product_set", "detail_page", "sku_batch"],
+      "sku_variants": [
+        {"sku_code": "FOD-DARK-12", "color": "深烘黑盒", "size": "12颗装"},
+        {"sku_code": "FOD-MED-12", "color": "中烘棕盒", "size": "12颗装"}
+      ]
+    },
+    {
+      "category": "数码产品",
+      "sample_id": "DIGITAL-001",
+      "product_name": "主动降噪头戴式蓝牙耳机",
+      "raw_image_ref": "docs/testing/visual-quality-dataset/samples/digital_001_raw.png",
+      "required_outputs": ["main_image", "product_set", "detail_page", "sku_batch"],
+      "sku_variants": [
+        {"sku_code": "DIG-SLV", "color": "星光银", "size": "标准版"},
+        {"sku_code": "DIG-MID", "color": "午夜黑", "size": "标准版"}
+      ]
+    }
+  ]
+}

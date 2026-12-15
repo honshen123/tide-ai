@@ -526,4 +526,15 @@ class AdminController
         }
         return ApiResponse::success(['saved' => true], '系统配置已保存');
     }
+
+    public function paymentChannels(): Response
+    {
+        return ApiResponse::success((new \app\service\BillingService())->listAdminChannels());
+    }
+
+    public function updatePaymentChannel(Request $request, int $id): Response
+    {
+        $res = (new \app\service\BillingService())->updateAdminChannel($id, $request->post());
+        return ApiResponse::success($res, '支付渠道配置已更新');
+    }
 }

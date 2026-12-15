@@ -2,7 +2,7 @@ fastapi==0.142.2
 uvicorn[standard]==0.54.0
 pydantic==2.13.5
 pydantic-settings==2.16.4
-pillow==12.3.0
+pillow==13.0.0
 opencv-python==5.0.0.93
 numpy==2.5.2
 httpx==0.29.0

@@ -205,8 +205,36 @@ class AuthController
         return ApiResponse::success($items);
     }
 
+    private function assertTeamManager(Request $request): array
+    {
+        $rel = Db::name('sys_tenant_user')
+            ->where('tenant_id', (int)$request->tenantId)
+            ->where('user_id', (int)$request->userId)
+            ->find();
+        $isSuper = (int)($request->authUser['is_super_admin'] ?? 0) === 1;
+        if (!$isSuper && (!$rel || ((int)$rel['is_owner'] !== 1 && $rel['member_role'] !== 'admin'))) {
+            throw new BizException('无权限：仅租户主账号或团队管理员可执行成员管理与邀请操作', 40328, 403);
+        }
+        return $rel ?: ['is_owner' => 1, 'member_role' => 'owner'];
+    }
+
+    private function revokeAllUserSessions(int $tenantId, int $userId): void
+    {
+        $sessions = Db::name('sys_user_session')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->select()
+            ->toArray();
+        $auth = new AuthService();
+        foreach ($sessions as $s) {
+            $auth->logout((string)$s['jti'], strtotime((string)$s['expires_at']));
+        }
+    }
+
     public function createInvitation(Request $request): Response
     {
+        $actor = $this->assertTeamManager($request);
         $tenantId = (int)$request->tenantId;
         $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
         $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
@@ -221,6 +249,9 @@ class AuthController
         $role = in_array((string)$request->post('member_role', 'member'), ['admin', 'operator', 'member'], true)
             ? (string)$request->post('member_role', 'member')
             : 'member';
+        if ($role === 'admin' && (int)($actor['is_owner'] ?? 0) !== 1 && (int)($request->authUser['is_super_admin'] ?? 0) !== 1) {
+            throw new BizException('仅租户主账号可邀请团队管理员角色', 40329, 403);
+        }
         $code = 'INV_' . strtoupper(bin2hex(random_bytes(8)));
         $expiresAt = date('Y-m-d H:i:s', strtotime('+7 days'));
         $id = (int)Db::name('sys_team_invitation')->insertGetId([
@@ -275,6 +306,7 @@ class AuthController
 
     public function createTeamMember(Request $request): Response
     {
+        $this->assertTeamManager($request);
         $tenantId = (int)$request->tenantId;
         $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
         $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
@@ -333,7 +365,11 @@ class AuthController
 
     public function updateTeamMember(Request $request, int $id): Response
     {
+        $this->assertTeamManager($request);
         $tenantId = (int)$request->tenantId;
+        if ($id === (int)$request->userId) {
+            throw new BizException('禁止修改自身团队角色或状态', 40331, 403);
+        }
         $rel = Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('user_id', $id)->find();
         if (!$rel || (int)$rel['is_owner'] === 1) {
             throw new BizException('成员不存在或不可修改主账号', 40326, 403);
@@ -342,7 +378,11 @@ class AuthController
             Db::name('sys_tenant_user')->where('id', $rel['id'])->update(['member_role' => (string)$request->param('member_role'), 'updated_at' => date('Y-m-d H:i:s')]);
         }
         if ($request->has('status')) {
-            Db::name('sys_user')->where('id', $id)->where('tenant_id', $tenantId)->update(['status' => (int)$request->param('status'), 'updated_at' => date('Y-m-d H:i:s')]);
+            $newStatus = (int)$request->param('status');
+            Db::name('sys_user')->where('id', $id)->where('tenant_id', $tenantId)->update(['status' => $newStatus, 'updated_at' => date('Y-m-d H:i:s')]);
+            if ($newStatus === 0) {
+                $this->revokeAllUserSessions($tenantId, $id);
+            }
         }
         if ($request->has('nickname')) {
             Db::name('sys_user')->where('id', $id)->where('tenant_id', $tenantId)->update(['nickname' => (string)$request->param('nickname'), 'updated_at' => date('Y-m-d H:i:s')]);
@@ -352,14 +392,16 @@ class AuthController
 
     public function deleteTeamMember(Request $request, int $id): Response
     {
+        $this->assertTeamManager($request);
         $tenantId = (int)$request->tenantId;
         $rel = Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('user_id', $id)->find();
         if (!$rel || (int)$rel['is_owner'] === 1) {
             throw new BizException('成员不存在或不可删除主账号', 40327, 403);
         }
+        $this->revokeAllUserSessions($tenantId, $id);
         Db::name('sys_tenant_user')->where('id', $rel['id'])->delete();
         Db::name('sys_user')->where('id', $id)->where('tenant_id', $tenantId)->update(['status' => 0, 'deleted_at' => date('Y-m-d H:i:s')]);
-        return ApiResponse::success(['deleted' => true], '成员已移除');
+        return ApiResponse::success(['deleted' => true], '成员已移除且原会话已立即失效');
     }
 
     public function dicts(): Response

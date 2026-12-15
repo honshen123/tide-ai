@@ -106,6 +106,7 @@ class TaskQueueService
         $runtimeModel = $modelCenter->resolveModelRuntimeConfig($modelId);
 
         $taskNo = IdGenerator::generate('TSK');
+        $billingBatchId = IdGenerator::generate('BAT');
         $outboxEventId = IdGenerator::generate('EVT');
         $priority = max(1, min(10, (int)($payload['priority'] ?? 5)));
         $title = mb_substr((string)($payload['title'] ?? $this->defaultTaskTitle($taskType, $prompt)), 0, 250);
@@ -115,6 +116,7 @@ class TaskQueueService
             $userId,
             $taskType,
             $taskNo,
+            $billingBatchId,
             $outboxEventId,
             $idempotencyKey,
             $title,
@@ -129,8 +131,8 @@ class TaskQueueService
             $totalCount,
             $creditService
         ) {
-            // 1. 事务内冻结积分
-            $creditService->freezeForTask($tenantId, $userId, $taskNo, (int)$estimate['total_credits'], $idempotencyKey);
+            // 1. P1-015: 按独立 billing_batch_id 事务内冻结积分
+            $creditService->freezeForBatch($tenantId, $userId, $taskNo, $billingBatchId, (int)$estimate['total_credits'], $idempotencyKey);
 
             $now = date('Y-m-d H:i:s');
             $cleanParams = $payload;
@@ -144,58 +146,60 @@ class TaskQueueService
                 'category'    => $a['category'],
             ], $inputAssets);
 
-            // 2. 创建主任务（保存价格快照与预估成本）
+            // 2. 创建主任务（保存价格快照与当前计费批次）
             $taskId = (int)Db::name('ai_generation_task')->insertGetId([
-                'task_no'              => $taskNo,
-                'idempotency_key'      => $idempotencyKey,
-                'tenant_id'            => $tenantId,
-                'user_id'              => $userId,
-                'task_type'            => $taskType,
-                'title'                => $title,
-                'model_id'             => $modelId,
-                'model_code'           => $estimate['model_code'],
-                'prompt'               => $prompt,
-                'input_assets_json'    => json_encode($assetsSnapshot, JSON_UNESCAPED_UNICODE),
-                'params_json'          => json_encode($cleanParams, JSON_UNESCAPED_UNICODE),
-                'price_snapshot_json'  => json_encode($estimate['price_snapshot'], JSON_UNESCAPED_UNICODE),
-                'price_version'        => $estimate['price_version'],
-                'priority'             => $priority,
-                'total_count'          => $totalCount,
-                'completed_count'      => 0,
-                'failed_count'         => 0,
-                'progress'             => 0,
-                'estimated_credits'    => (int)$estimate['total_credits'],
-                'actual_credits'       => 0,
-                'refunded_credits'     => 0,
-                'estimated_model_cost' => (float)$estimate['estimated_model_cost'],
-                'actual_model_cost'    => 0.0,
-                'cost_is_estimated'    => 1,
-                'status'               => 'queued',
-                'is_sandbox_output'    => $runtimeModel['is_sandbox'] ? 1 : 0,
-                'created_at'           => $now,
-                'updated_at'           => $now,
+                'task_no'                  => $taskNo,
+                'idempotency_key'          => $idempotencyKey,
+                'tenant_id'                => $tenantId,
+                'user_id'                  => $userId,
+                'task_type'                => $taskType,
+                'title'                    => $title,
+                'model_id'                 => $modelId,
+                'model_code'               => $estimate['model_code'],
+                'prompt'                   => $prompt,
+                'input_assets_json'        => json_encode($assetsSnapshot, JSON_UNESCAPED_UNICODE),
+                'params_json'              => json_encode($cleanParams, JSON_UNESCAPED_UNICODE),
+                'price_snapshot_json'      => json_encode($estimate['price_snapshot'], JSON_UNESCAPED_UNICODE),
+                'price_version'            => $estimate['price_version'],
+                'current_billing_batch_id' => $billingBatchId,
+                'priority'                 => $priority,
+                'total_count'              => $totalCount,
+                'completed_count'          => 0,
+                'failed_count'             => 0,
+                'progress'                 => 0,
+                'estimated_credits'        => (int)$estimate['total_credits'],
+                'actual_credits'           => 0,
+                'refunded_credits'         => 0,
+                'estimated_model_cost'     => (float)$estimate['estimated_model_cost'],
+                'actual_model_cost'        => 0.0,
+                'cost_is_estimated'        => 1,
+                'status'                   => 'queued',
+                'is_sandbox_output'        => $runtimeModel['is_sandbox'] ? 1 : 0,
+                'created_at'               => $now,
+                'updated_at'               => $now,
             ]);
 
-            // 3. 创建子任务
+            // 3. 创建子任务（关联首轮 billing_batch_id）
             $subRows = [];
             foreach ($subtasksSpec as $idx => $spec) {
                 $subNo = IdGenerator::generate('SUB');
                 $subId = (int)Db::name('ai_generation_subtask')->insertGetId([
-                    'task_id'      => $taskId,
-                    'task_no'      => $taskNo,
-                    'subtask_no'   => $subNo,
-                    'tenant_id'    => $tenantId,
-                    'seq_index'    => $idx,
-                    'slot_type'    => $spec['slot_type'],
-                    'slot_label'   => $spec['slot_label'],
-                    'sku_code'     => $spec['sku_code'] ?? null,
-                    'prompt'       => $spec['prompt'],
-                    'params_json'  => json_encode($spec['params'], JSON_UNESCAPED_UNICODE),
-                    'unit_credits' => (int)$estimate['unit_credits'],
-                    'retry_count'  => 0,
-                    'status'       => 'queued',
-                    'created_at'   => $now,
-                    'updated_at'   => $now,
+                    'task_id'          => $taskId,
+                    'task_no'          => $taskNo,
+                    'subtask_no'       => $subNo,
+                    'tenant_id'        => $tenantId,
+                    'seq_index'        => $idx,
+                    'slot_type'        => $spec['slot_type'],
+                    'slot_label'       => $spec['slot_label'],
+                    'sku_code'         => $spec['sku_code'] ?? null,
+                    'prompt'           => $spec['prompt'],
+                    'params_json'      => json_encode($spec['params'], JSON_UNESCAPED_UNICODE),
+                    'unit_credits'     => (int)$estimate['unit_credits'],
+                    'billing_batch_id' => $billingBatchId,
+                    'retry_count'      => 0,
+                    'status'           => 'queued',
+                    'created_at'       => $now,
+                    'updated_at'       => $now,
                 ]);
                 $subRows[] = [
                     'subtask_id'   => $subId,
@@ -589,16 +593,39 @@ class TaskQueueService
 
         if ($isTerminal) {
             $creditService = new CreditService();
+            $currentBatchId = (string)($task['current_billing_batch_id'] ?? '');
+            // P1-015: 仅统计本轮计费批次中新增成功且尚未结算过的子任务（已成功历史子任务绝不重复扣费）
+            $batchNewlySucceededCredits = 0;
+            $newlyBilledSubIds = [];
+            foreach ($subtasks as $s) {
+                if ($s['status'] === 'succeeded' && empty($s['billed_in_batch_id'])) {
+                    $batchNewlySucceededCredits += (int)$s['unit_credits'];
+                    $newlyBilledSubIds[] = (int)$s['id'];
+                }
+            }
+
             $refundReason = match ($newStatus) {
-                'failed'          => '任务执行失败，全额退还冻结积分',
-                'partial_success' => "批量任务部分失败（成功 {$succeeded}/{$total}），自动退还失败子任务积分",
-                'cancelled'       => "任务已取消（已完成 {$succeeded}/{$total}），退还未执行子任务积分",
+                'failed'          => "批次 {$currentBatchId} 执行失败，全额退还本轮冻结积分",
+                'partial_success' => "批次 {$currentBatchId} 部分失败（累计成功 {$succeeded}/{$total}），退还本轮失败子任务积分",
+                'cancelled'       => "任务已取消（累计完成 {$succeeded}/{$total}），退还本轮未执行子任务积分",
                 default           => '',
             };
-            $settlement = $creditService->settleTask($task['task_no'], $succeededCredits, $refundReason, $settlementKey);
+            $settlement = $currentBatchId !== ''
+                ? $creditService->settleBatch($currentBatchId, $batchNewlySucceededCredits, $refundReason, $settlementKey)
+                : $creditService->settleTask($task['task_no'], $batchNewlySucceededCredits, $refundReason, $settlementKey);
+
+            if (!$settlement['already_settled'] && !empty($newlyBilledSubIds)) {
+                Db::name('ai_generation_subtask')->whereIn('id', $newlyBilledSubIds)->update([
+                    'billed_in_batch_id' => $currentBatchId ?: $task['task_no'],
+                ]);
+            }
+
+            // 汇总全轮次已结算实扣与已退款总额
+            $totalSettled = (int)Db::name('credit_freeze')->where('task_no', $task['task_no'])->sum('settled_amount');
+            $totalRefunded = (int)Db::name('credit_freeze')->where('task_no', $task['task_no'])->sum('released_amount');
             $actualCost = (float)Db::name('ai_model_call_log')->where('task_no', $task['task_no'])->sum('estimated_cost');
-            $update['actual_credits'] = $settlement['actual_credits'];
-            $update['refunded_credits'] = $settlement['refunded_credits'];
+            $update['actual_credits'] = $totalSettled;
+            $update['refunded_credits'] = $totalRefunded;
             $update['actual_model_cost'] = round($actualCost, 4);
             $update['finished_at'] = $task['finished_at'] ?: $now;
 
@@ -609,7 +636,7 @@ class TaskQueueService
             ]);
 
             if (!$settlement['already_settled']) {
-                $this->recordDailyStats($task, $succeeded, $settlement['actual_credits'], $actualCost);
+                $this->recordDailyStats($task, count($newlyBilledSubIds), $settlement['actual_credits'], $actualCost);
             }
         }
 
@@ -708,55 +735,33 @@ class TaskQueueService
         }
 
         $now = date('Y-m-d H:i:s');
+        $retryBatchId = IdGenerator::generate('BAT');
         $outboxEventId = IdGenerator::generate('EVT');
         $runtimeModel = (new ModelCenterService())->resolveModelRuntimeConfig((int)$task['model_id']);
+        $creditService = new CreditService();
 
-        Db::transaction(function () use ($task, $userId, $failedSubtasks, $retryCredits, $now, $outboxEventId, $runtimeModel, $isAdmin) {
-            $retryTag = 'retry_' . bin2hex(random_bytes(6));
-            $oldFreeze = Db::name('credit_freeze')->where('task_no', $task['task_no'])->lock(true)->find();
-            if ($oldFreeze && $oldFreeze['status'] !== 'frozen' && $retryCredits > 0) {
-                $account = Db::name('credit_account')->where('tenant_id', (int)$task['tenant_id'])->lock(true)->find();
-                if ((int)$account['available_credits'] < $retryCredits) {
-                    throw new BizException("积分不足以重试失败子任务（需要 {$retryCredits} 积分）", 40200, 402);
-                }
-                Db::name('credit_account')->where('id', $account['id'])->update([
-                    'available_credits' => (int)$account['available_credits'] - $retryCredits,
-                    'frozen_credits'    => (int)$account['frozen_credits'] + $retryCredits,
-                    'version'           => (int)$account['version'] + 1,
-                    'updated_at'        => $now,
-                ]);
-                Db::name('credit_freeze')->where('id', $oldFreeze['id'])->update([
-                    'frozen_amount'   => (int)$oldFreeze['settled_amount'] + $retryCredits,
-                    'released_amount' => 0,
-                    'status'          => 'frozen',
-                    'settled_at'      => null,
-                ]);
-                Db::name('credit_transaction')->insert([
-                    'tx_no'           => IdGenerator::generate('TX'),
-                    'idempotency_key' => "retry_freeze:{$task['task_no']}:{$retryTag}",
-                    'tenant_id'       => (int)$task['tenant_id'],
-                    'user_id'         => $userId,
-                    'tx_type'         => 'freeze',
-                    'amount'          => -$retryCredits,
-                    'balance_before'  => (int)$account['available_credits'],
-                    'balance_after'   => (int)$account['available_credits'] - $retryCredits,
-                    'frozen_before'   => (int)$account['frozen_credits'],
-                    'frozen_after'    => (int)$account['frozen_credits'] + $retryCredits,
-                    'ref_type'        => 'task',
-                    'ref_no'          => $task['task_no'],
-                    'remark'          => "重试任务 {$task['task_no']} 失败子任务重新冻结 {$retryCredits} 积分",
-                    'created_at'      => $now,
-                ]);
+        Db::transaction(function () use ($task, $userId, $failedSubtasks, $retryCredits, $retryBatchId, $now, $outboxEventId, $runtimeModel, $isAdmin, $creditService) {
+            // P1-015: 为本轮重试生成全新的 billing_batch_id 与独立冻结记录，严禁覆盖首轮冻结/退款历史
+            if ($retryCredits > 0) {
+                $creditService->freezeForBatch(
+                    (int)$task['tenant_id'],
+                    $userId,
+                    (string)$task['task_no'],
+                    $retryBatchId,
+                    $retryCredits,
+                    "retry:{$retryBatchId}"
+                );
             }
 
             $retrySubPayload = [];
             foreach ($failedSubtasks as $fs) {
                 Db::name('ai_generation_subtask')->where('id', $fs['id'])->update([
-                    'status'        => 'queued',
-                    'error_code'    => null,
-                    'error_message' => null,
-                    'retry_count'   => (int)$fs['retry_count'] + 1,
-                    'updated_at'    => $now,
+                    'status'           => 'queued',
+                    'billing_batch_id' => $retryBatchId,
+                    'error_code'       => null,
+                    'error_message'    => null,
+                    'retry_count'      => (int)$fs['retry_count'] + 1,
+                    'updated_at'       => $now,
                 ]);
                 $retrySubPayload[] = [
                     'subtask_id'   => (int)$fs['id'],
@@ -771,13 +776,14 @@ class TaskQueueService
                 ];
             }
 
-            $this->transitionTaskStatus($task, 'queued', $userId, $isAdmin ? 'admin' : 'user', '重试失败子任务', $outboxEventId);
+            $this->transitionTaskStatus($task, 'queued', $userId, $isAdmin ? 'admin' : 'user', "第N轮重试失败子任务 (批次 {$retryBatchId})", $outboxEventId);
             Db::name('ai_generation_task')->where('id', $task['id'])->update([
-                'failed_count'  => 0,
-                'error_code'    => null,
-                'error_message' => null,
-                'finished_at'   => null,
-                'updated_at'    => $now,
+                'current_billing_batch_id' => $retryBatchId,
+                'failed_count'             => 0,
+                'error_code'               => null,
+                'error_message'            => null,
+                'finished_at'              => null,
+                'updated_at'               => $now,
             ]);
 
             $outboxPayload = [
@@ -868,6 +874,7 @@ class TaskQueueService
         $task['subtasks'] = Db::name('ai_generation_subtask')->where('task_id', $task['id'])->order('seq_index', 'asc')->select()->toArray();
         $task['results'] = Db::name('ai_generation_result')->where('task_id', $task['id'])->order('id', 'asc')->select()->toArray();
         $task['state_audits'] = Db::name('task_state_audit')->where('task_id', $task['id'])->order('id', 'asc')->select()->toArray();
+        $task['billing_batches'] = Db::name('credit_freeze')->where('task_no', $taskNo)->order('id', 'asc')->select()->toArray();
         $task['credit_transactions'] = Db::name('credit_transaction')
             ->where('tenant_id', (int)$task['tenant_id'])
             ->where('ref_type', 'task')

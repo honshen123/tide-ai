@@ -27,12 +27,17 @@
       <div class="flex items-center justify-between">
         <div>
           <h3 class="text-base font-semibold">商家 SaaS 订阅套餐</h3>
-          <p class="text-xs text-[#9096A5]">支持新购、续费与升级；支付采用可验证签名状态机沙箱流程</p>
+          <p class="text-xs text-[#9096A5]">支持新购、续费与升级；支付渠道由平台后台动态配置与验签</p>
         </div>
-        <el-radio-group v-model="cycle" size="small">
-          <el-radio-button value="monthly">按月订阅</el-radio-button>
-          <el-radio-button value="yearly">按年订阅（省2个月）</el-radio-button>
-        </el-radio-group>
+        <div class="flex items-center gap-3 flex-wrap">
+          <el-select v-model="selectedChannel" size="small" style="width: 190px" placeholder="选择支付渠道">
+            <el-option v-for="ch in channels" :key="ch.code" :label="ch.is_default ? `${ch.name} (默认)` : ch.name" :value="ch.code" />
+          </el-select>
+          <el-radio-group v-model="cycle" size="small">
+            <el-radio-button value="monthly">按月订阅</el-radio-button>
+            <el-radio-button value="yearly">按年订阅（省2个月）</el-radio-button>
+          </el-radio-group>
+        </div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -121,19 +126,22 @@
       </el-tabs>
     </div>
 
-    <!-- 沙箱支付确认弹窗 -->
-    <el-dialog v-model="payDialogVisible" title="订单收银台（沙箱验签流程）" width="460px">
+    <!-- 收银台确认弹窗（根据后台启用渠道自动切换沙箱/生产网关提示） -->
+    <el-dialog v-model="payDialogVisible" :title="`订单收银台 - ${pendingOrder?.channel_name || '支付确认'}`" width="460px">
       <div v-if="pendingOrder" class="space-y-3 text-sm">
         <div class="p-4 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0] space-y-2">
           <div class="flex justify-between"><span class="text-[#9096A5]">订单编号</span><span class="font-mono text-xs">{{ pendingOrder.order_no }}</span></div>
+          <div class="flex justify-between"><span class="text-[#9096A5]">支付渠道</span><span class="font-medium">{{ pendingOrder.channel_name || pendingOrder.channel }}</span></div>
           <div class="flex justify-between"><span class="text-[#9096A5]">购买项目</span><span class="font-semibold">{{ pendingOrder.title }}</span></div>
           <div class="flex justify-between"><span class="text-[#9096A5]">应付金额</span><span class="text-lg font-bold text-[#405CFF]">¥{{ pendingOrder.amount }}</span></div>
         </div>
         <el-alert type="info" show-icon :closable="false" :title="pendingOrder.sandbox_note" />
       </div>
       <template #footer>
-        <el-button @click="payDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="confirmingPay" @click="confirmSandboxPay">完成沙箱签名回调并入账</el-button>
+        <el-button @click="payDialogVisible = false">关闭</el-button>
+        <el-button v-if="pendingOrder?.confirm_supported" type="primary" :loading="confirmingPay" @click="confirmSandboxPay">
+          完成沙箱签名回调并入账
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -148,6 +156,8 @@ import { useAuthStore } from '@/stores/auth'
 const authStore = useAuthStore()
 const cycle = ref<'monthly' | 'yearly'>('monthly')
 const activeTab = ref('tx')
+const channels = ref<any[]>([])
+const selectedChannel = ref<string>('')
 const account = ref<any>({ available_credits: 0, frozen_credits: 0, total_recharged: 0, total_consumed: 0 })
 const plans = ref<any[]>([])
 const rechargePackages = ref<any[]>([])
@@ -164,26 +174,32 @@ const allOrders = computed(() => {
 })
 
 async function loadAll() {
-  const [acc, planRes, txRes, ordRes] = await Promise.all([
+  const [acc, planRes, chRes, txRes, ordRes] = await Promise.all([
     creditApi.account(),
     billingApi.plans(),
+    billingApi.channels(),
     creditApi.transactions({ page: 1, page_size: 50 }),
     billingApi.orders(),
   ])
   account.value = acc
   plans.value = planRes.plans || []
   rechargePackages.value = planRes.recharge_packages || []
+  channels.value = chRes || []
+  if (!selectedChannel.value && channels.value.length > 0) {
+    const def = channels.value.find((c: any) => c.is_default) || channels.value[0]
+    selectedChannel.value = def.code
+  }
   transactions.value = txRes.items || []
   ordersData.value = ordRes || { membership_orders: [], recharge_orders: [] }
 }
 
 async function buyPlan(plan: any) {
-  pendingOrder.value = await billingApi.createMembershipOrder(plan.id, cycle.value)
+  pendingOrder.value = await billingApi.createMembershipOrder(plan.id, cycle.value, selectedChannel.value || undefined)
   payDialogVisible.value = true
 }
 
 async function buyRecharge(code: string) {
-  pendingOrder.value = await billingApi.createRechargeOrder(code)
+  pendingOrder.value = await billingApi.createRechargeOrder(code, selectedChannel.value || undefined)
   payDialogVisible.value = true
 }
 

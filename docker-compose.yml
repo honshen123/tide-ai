@@ -16,6 +16,9 @@ services:
       - ./backend/database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./backend/database/seeds.sql:/docker-entrypoint-initdb.d/02-seeds.sql:ro
       - ./backend/database/migrations/20261215_v11_hardening.sql:/docker-entrypoint-initdb.d/03-v11-hardening.sql:ro
+      - ./backend/database/migrations/20261215_v11_stage9_features.sql:/docker-entrypoint-initdb.d/04-v11-stage9.sql:ro
+      - ./backend/database/migrations/20261216_v111_hardening.sql:/docker-entrypoint-initdb.d/05-v111-hardening.sql:ro
+      - ./backend/database/migrations/20261217_v112_release_readiness.sql:/docker-entrypoint-initdb.d/06-v112-release-readiness.sql:ro
     command:
       - --default-authentication-plugin=mysql_native_password
       - --character-set-server=utf8mb4
@@ -121,10 +124,13 @@ services:
       REDIS_HOST: redis
       BACKEND_CALLBACK_URL: http://nginx/api/v1/internal/worker/callback
       STORAGE_LOCAL_ROOT: /app/shared_uploads
+      # P1-018: 统一 SQLite WAL 回调 Outbox 共享持久卷（仅限单宿主机部署）
+      WORKER_OUTBOX_DB_PATH: /var/lib/tide/outbox/callback_outbox.db
     expose:
       - "8001"
     volumes:
       - shared_uploads:/app/shared_uploads
+      - worker_outbox_data:/var/lib/tide/outbox
     deploy:
       resources:
         limits:
@@ -153,8 +159,10 @@ services:
       REDIS_HOST: redis
       BACKEND_CALLBACK_URL: http://nginx/api/v1/internal/worker/callback
       STORAGE_LOCAL_ROOT: /app/shared_uploads
+      WORKER_OUTBOX_DB_PATH: /var/lib/tide/outbox/callback_outbox.db
     volumes:
       - shared_uploads:/app/shared_uploads
+      - worker_outbox_data:/var/lib/tide/outbox
     deploy:
       resources:
         limits:
@@ -219,3 +227,4 @@ volumes:
   redis_data:
   minio_data:
   shared_uploads:
+  worker_outbox_data:

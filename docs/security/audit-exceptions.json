@@ -1,0 +1,35 @@
+{
+  "policy": "Production dependencies MUST have 0 high/critical vulnerabilities (enforced by blocking CI gate: npm audit --omit=dev --audit-level=high). Dev-only build/test tool advisories requiring breaking SemVer major upgrades are tracked below with explicit review dates.",
+  "last_reviewed": "2026-12-15",
+  "reviewer": "TIDE Release Engineering",
+  "exceptions": [
+    {
+      "package": "vite",
+      "scope": "devDependency (build-time only, not bundled in dist/)",
+      "severity": "high",
+      "reason": "Fix requires SemVer major upgrade vite@5 -> vite@8 (breaking @vitejs/plugin-vue & vitest peer compatibility). Production bundle serves static assets via Nginx.",
+      "expires_at": "2027-03-01"
+    },
+    {
+      "package": "vitest",
+      "scope": "devDependency (unit test runner only, never shipped to production)",
+      "severity": "critical",
+      "reason": "Fix requires SemVer major upgrade vitest@2 -> vitest@4. Tracked for Q1 2027 toolchain upgrade.",
+      "expires_at": "2027-03-01"
+    },
+    {
+      "package": "tinypool",
+      "scope": "devDependency (transitive under vitest)",
+      "severity": "critical",
+      "reason": "Transitive test-runner dependency under vitest@2; never present in production runtime.",
+      "expires_at": "2027-03-01"
+    },
+    {
+      "package": "happy-dom",
+      "scope": "devDependency (unit test DOM shim only)",
+      "severity": "critical",
+      "reason": "Unit test DOM environment only; fix requires major upgrade happy-dom@15 -> happy-dom@21 alongside vitest@4.",
+      "expires_at": "2027-03-01"
+    }
+  ]
+}

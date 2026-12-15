@@ -115,18 +115,22 @@ class CreditService
         ];
     }
 
-    public function freezeForTask(
+    /**
+     * P1-015: 按独立 billing_batch_id 冻结积分（保留历史所有轮次的冻结与退款记录，绝不覆盖）
+     */
+    public function freezeForBatch(
         int $tenantId,
         int $userId,
         string $taskNo,
+        string $billingBatchId,
         int $amount,
         string $idempotencyKey
     ): array {
         if ($amount <= 0) {
-            return ['freeze_no' => '', 'frozen_amount' => 0];
+            return ['freeze_no' => '', 'billing_batch_id' => $billingBatchId, 'frozen_amount' => 0];
         }
 
-        $existingFreeze = Db::name('credit_freeze')->where('task_no', $taskNo)->find();
+        $existingFreeze = Db::name('credit_freeze')->where('billing_batch_id', $billingBatchId)->find();
         if ($existingFreeze) {
             return $existingFreeze;
         }
@@ -160,15 +164,16 @@ class CreditService
 
         $freezeNo = IdGenerator::generate('FRZ');
         Db::name('credit_freeze')->insert([
-            'freeze_no'       => $freezeNo,
-            'tenant_id'       => $tenantId,
-            'user_id'         => $userId,
-            'task_no'         => $taskNo,
-            'frozen_amount'   => $amount,
-            'settled_amount'  => 0,
-            'released_amount' => 0,
-            'status'          => 'frozen',
-            'created_at'      => date('Y-m-d H:i:s'),
+            'freeze_no'        => $freezeNo,
+            'billing_batch_id' => $billingBatchId,
+            'tenant_id'        => $tenantId,
+            'user_id'          => $userId,
+            'task_no'          => $taskNo,
+            'frozen_amount'    => $amount,
+            'settled_amount'   => 0,
+            'released_amount'  => 0,
+            'status'           => 'frozen',
+            'created_at'       => date('Y-m-d H:i:s'),
         ]);
 
         $this->recordTransaction(
@@ -182,21 +187,34 @@ class CreditService
             $frozenAfter,
             'task',
             $taskNo,
-            "任务 {$taskNo} 冻结预估积分",
-            "freeze:{$idempotencyKey}"
+            "任务 {$taskNo} 批次 {$billingBatchId} 冻结预估积分",
+            "freeze:{$billingBatchId}:{$idempotencyKey}"
         );
 
-        return ['freeze_no' => $freezeNo, 'frozen_amount' => $amount];
+        return ['freeze_no' => $freezeNo, 'billing_batch_id' => $billingBatchId, 'frozen_amount' => $amount];
     }
 
-    public function settleTask(
+    public function freezeForTask(
+        int $tenantId,
+        int $userId,
         string $taskNo,
+        int $amount,
+        string $idempotencyKey
+    ): array {
+        return $this->freezeForBatch($tenantId, $userId, $taskNo, 'BAT_' . $taskNo, $amount, $idempotencyKey);
+    }
+
+    /**
+     * P1-015: 按独立 billing_batch_id 幂等结算（每轮重试独立扣费与独立退款，历史轮次永不覆盖）
+     */
+    public function settleBatch(
+        string $billingBatchId,
         int $actualCredits,
         string $reason,
         string $idempotencyKey
     ): array {
-        return Db::transaction(function () use ($taskNo, $actualCredits, $reason, $idempotencyKey) {
-            $freeze = Db::name('credit_freeze')->where('task_no', $taskNo)->lock(true)->find();
+        return Db::transaction(function () use ($billingBatchId, $actualCredits, $reason, $idempotencyKey) {
+            $freeze = Db::name('credit_freeze')->where('billing_batch_id', $billingBatchId)->lock(true)->find();
             if (!$freeze) {
                 return ['actual_credits' => 0, 'refunded_credits' => 0, 'already_settled' => true];
             }
@@ -209,6 +227,7 @@ class CreditService
                 ];
             }
 
+            $taskNo = (string)$freeze['task_no'];
             $tenantId = (int)$freeze['tenant_id'];
             $userId = (int)$freeze['user_id'];
             $frozenAmount = (int)$freeze['frozen_amount'];
@@ -251,8 +270,8 @@ class CreditService
                     $frozenBefore - $actual,
                     'task',
                     $taskNo,
-                    "任务 {$taskNo} 结算消费 {$actual} 积分",
-                    "consume:{$taskNo}:{$idempotencyKey}"
+                    "任务 {$taskNo} 批次 {$billingBatchId} 结算消费 {$actual} 积分",
+                    "consume:{$billingBatchId}:{$idempotencyKey}"
                 );
             }
 
@@ -268,32 +287,47 @@ class CreditService
                     $newFrozen,
                     'task',
                     $taskNo,
-                    $reason ?: "任务 {$taskNo} 退还未使用/失败冻结积分 {$refund}",
-                    "refund:{$taskNo}:{$idempotencyKey}"
+                    $reason ?: "任务 {$taskNo} 批次 {$billingBatchId} 退还冻结积分 {$refund}",
+                    "refund:{$billingBatchId}:{$idempotencyKey}"
                 );
 
-                $refundIdem = "refund_rec:{$taskNo}";
+                $refundIdem = "refund_rec:{$billingBatchId}";
                 if (!Db::name('credit_refund')->where('idempotency_key', $refundIdem)->find()) {
                     Db::name('credit_refund')->insert([
-                        'refund_no'       => IdGenerator::generate('RFD'),
-                        'idempotency_key' => $refundIdem,
-                        'tenant_id'       => $tenantId,
-                        'user_id'         => $userId,
-                        'task_no'         => $taskNo,
-                        'refund_amount'   => $refund,
-                        'reason'          => $reason ?: '任务失败或取消自动退还冻结积分',
-                        'status'          => 'completed',
-                        'created_at'      => date('Y-m-d H:i:s'),
+                        'refund_no'        => IdGenerator::generate('RFD'),
+                        'idempotency_key'  => $refundIdem,
+                        'tenant_id'        => $tenantId,
+                        'user_id'          => $userId,
+                        'task_no'          => $taskNo,
+                        'billing_batch_id' => $billingBatchId,
+                        'refund_amount'    => $refund,
+                        'reason'           => $reason ?: '任务失败或取消自动退还冻结积分',
+                        'status'           => 'completed',
+                        'created_at'       => date('Y-m-d H:i:s'),
                     ]);
                 }
             }
 
             return [
+                'billing_batch_id' => $billingBatchId,
                 'actual_credits'   => $actual,
                 'refunded_credits' => $refund,
                 'already_settled'  => false,
             ];
         });
+    }
+
+    public function settleTask(
+        string $taskNo,
+        int $actualCredits,
+        string $reason,
+        string $idempotencyKey
+    ): array {
+        $latestBatch = Db::name('credit_freeze')->where('task_no', $taskNo)->order('id', 'desc')->value('billing_batch_id');
+        if (!$latestBatch) {
+            return ['actual_credits' => 0, 'refunded_credits' => 0, 'already_settled' => true];
+        }
+        return $this->settleBatch((string)$latestBatch, $actualCredits, $reason, $idempotencyKey);
     }
 
     public function grantCredits(
