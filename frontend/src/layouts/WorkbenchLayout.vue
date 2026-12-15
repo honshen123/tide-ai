@@ -239,15 +239,15 @@ const spaceNav = [
 ]
 
 const adminNav = [
-  { path: '/admin/dashboard', label: '控制台看板', icon: DataAnalysis },
+  { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis },
   { path: '/admin/tenants', label: '商家管理', icon: Shop },
   { path: '/admin/users', label: '用户管理', icon: UserFilled },
-  { path: '/admin/models', label: '模型与密钥中心', icon: Cpu },
-  { path: '/admin/tasks', label: '任务与队列监控', icon: List },
-  { path: '/admin/credits', label: '积分与规则', icon: Coin },
-  { path: '/admin/orders', label: '套餐与订单', icon: Tickets },
-  { path: '/admin/payments', label: '支付渠道配置', icon: Wallet },
-  { path: '/admin/settings', label: '系统配置', icon: Setting },
+  { path: '/admin/models', label: '模型管理', icon: Cpu },
+  { path: '/admin/tasks', label: '任务监控', icon: List },
+  { path: '/admin/credits', label: '积分管理', icon: Coin },
+  { path: '/admin/orders', label: '订单管理', icon: Tickets },
+  { path: '/admin/payments', label: '支付配置', icon: Wallet },
+  { path: '/admin/settings', label: '系统设置', icon: Setting },
 ]
 
 const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创作')

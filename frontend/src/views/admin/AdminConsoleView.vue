@@ -411,17 +411,17 @@ import { adminApi, modelApi } from '@/api'
 const route = useRoute()
 const tab = computed(() => String(route.meta.adminTab || 'dashboard'))
 const sectionTitleMap: Record<string, string> = {
-  dashboard: '控制台看板',
+  dashboard: '控制台',
   tenants: '商家管理',
   users: '用户管理',
-  models: '模型与密钥中心',
-  tasks: '任务与队列监控',
-  credits: '积分与规则',
-  orders: '套餐与订单',
-  payments: '支付渠道配置',
-  settings: '系统配置',
+  models: '模型管理',
+  tasks: '任务监控',
+  credits: '积分管理',
+  orders: '订单管理',
+  payments: '支付配置',
+  settings: '系统设置',
 }
-const sectionTitle = computed(() => sectionTitleMap[tab.value] || 'SaaS 平台运营中心')
+const sectionTitle = computed(() => sectionTitleMap[tab.value] || '平台管理')
 const trendChartRef = ref<HTMLElement>()
 const stats = ref<any>({ summary: {}, daily_trend: [], model_costs: [] })
 const tenants = ref<any[]>([])
