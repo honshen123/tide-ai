@@ -9,7 +9,8 @@
         <el-tab-pane label="任务与队列监控" name="tasks" />
         <el-tab-pane label="积分与规则" name="credits" />
         <el-tab-pane label="套餐与订单" name="orders" />
-        <el-tab-pane label="资产合规与配置" name="settings" />
+        <el-tab-pane label="支付渠道配置" name="payments" />
+        <el-tab-pane label="系统配置" name="settings" />
       </el-tabs>
     </div>
 
@@ -267,35 +268,37 @@
       </el-table>
     </div>
 
-    <!-- 8. 资产合规与系统配置 -->
-    <div v-else-if="tab === 'settings'" class="space-y-5">
-      <div class="tide-card p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <div>
-            <h3 class="text-base font-semibold">支付渠道配置（多渠道动态开关与密钥加密存库）</h3>
-            <p class="text-xs text-[#9096A5] mt-0.5">支持微信支付、支付宝、Stripe 与沙箱支付；启用生产渠道后商家收银台将自动切换</p>
-          </div>
+    <!-- 8. 支付渠道配置 -->
+    <div v-else-if="tab === 'payments'" class="tide-card p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-semibold">支付渠道配置（多渠道动态开关与密钥加密存库）</h3>
+          <p class="text-xs text-[#9096A5] mt-0.5">支持微信支付、支付宝、Stripe 与沙箱支付；启用生产渠道后商家收银台将自动切换</p>
         </div>
-        <el-table :data="paymentChannels" size="small" border>
-          <el-table-column prop="code" label="渠道编码" width="110" />
-          <el-table-column prop="name" label="渠道名称" width="190" />
-          <el-table-column prop="driver" label="驱动" width="130" />
-          <el-table-column prop="app_id" label="AppID / PubKey" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="secret_masked" label="商户密钥" width="140" />
-          <el-table-column label="状态" width="150">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.is_enabled ? 'success' : 'info'">{{ row.is_enabled ? '已启用' : '未启用' }}</el-tag>
-              <el-tag v-if="row.is_default" size="small" type="primary" class="ml-1">默认</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="110">
-            <template #default="{ row }">
-              <el-button size="small" type="primary" plain @click="openChannelEdit(row)">配置</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+        <el-button size="small" @click="loadTab('payments')">刷新</el-button>
       </div>
+      <el-table :data="paymentChannels" size="small" border>
+        <el-table-column prop="code" label="渠道编码" width="110" />
+        <el-table-column prop="name" label="渠道名称" width="190" />
+        <el-table-column prop="driver" label="驱动" width="130" />
+        <el-table-column prop="app_id" label="AppID / PubKey" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="secret_masked" label="商户密钥" width="140" />
+        <el-table-column label="状态" width="150">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.is_enabled ? 'success' : 'info'">{{ row.is_enabled ? '已启用' : '未启用' }}</el-tag>
+            <el-tag v-if="row.is_default" size="small" type="primary" class="ml-1">默认</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="110">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" plain @click="openChannelEdit(row)">配置</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
 
+    <!-- 9. 系统配置 -->
+    <div v-else-if="tab === 'settings'" class="space-y-5">
       <div class="tide-card p-5 space-y-3">
         <div class="flex items-center justify-between">
           <h3 class="text-base font-semibold">系统全局参数配置</h3>
@@ -493,10 +496,10 @@ async function loadTab(name: string | number) {
     creditsData.value = await adminApi.credits()
   } else if (t === 'orders') {
     ordersData.value = await adminApi.orders()
+  } else if (t === 'payments') {
+    paymentChannels.value = await adminApi.paymentChannels()
   } else if (t === 'settings') {
-    const [sRes, chRes] = await Promise.all([adminApi.settings(), adminApi.paymentChannels()])
-    settingsData.value = sRes
-    paymentChannels.value = chRes || []
+    settingsData.value = await adminApi.settings()
   }
 }
 
@@ -599,7 +602,7 @@ async function saveChannel() {
   await adminApi.updatePaymentChannel(channelForm.id, { ...channelForm })
   ElMessage.success('支付渠道配置已安全保存')
   channelDialog.value = false
-  loadTab('settings')
+  loadTab('payments')
 }
 
 onMounted(() => loadTab('dashboard'))
