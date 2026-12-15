@@ -10,14 +10,14 @@ use think\facade\Route;
 Route::get('/', function () {
     return json([
         'name'    => 'TIDE 潮汐 AI 电商内容工作台 API',
-        'version' => '1.0.0',
+        'version' => '1.1.0',
         'docs'    => '/api/v1/openapi.json',
         'health'  => '/api/v1/health',
     ]);
 });
 
 Route::group('api/v1', function () {
-    // 公共/系统探针与回调（无须登录）
+    // 公共探针、支付回调与内部 HMAC 验签回调
     Route::get('health', 'api.InternalController/health');
     Route::get('openapi.json', 'api.InternalController/openapi');
     Route::get('dicts', 'api.AuthController/dicts');
@@ -26,15 +26,20 @@ Route::group('api/v1', function () {
     Route::post('internal/worker/callback', 'api.InternalController/workerCallback');
     Route::post('internal/worker/heartbeat', 'api.InternalController/workerHeartbeat');
 
-    // 认证接口（含登录防暴力限流）
+    // P1-012: 短时一次性签名凭证下载与 SSE 流（不接受长期 JWT Query）
+    Route::get('downloads/asset/:id', 'api.AssetController/serveSignedAsset');
+    Route::get('downloads/task/:id', 'api.TaskController/serveSignedZip');
+    Route::get('tasks/stream', 'api.TaskController/stream');
+
+    // 认证接口（防暴力限流）
     Route::post('auth/register', 'api.AuthController/register')
         ->middleware(RateLimitMiddleware::class, ['register', 15, 60]);
     Route::post('auth/login', 'api.AuthController/login')
         ->middleware(RateLimitMiddleware::class, ['login', 20, 60]);
 
-    // 需登录接口组（强制 JWT + 租户隔离 + 操作审计）
+    // 需 Bearer JWT 登录接口组
     Route::group('', function () {
-        // 用户与账号
+        // 用户、设备会话与团队管理
         Route::post('auth/logout', 'api.AuthController/logout');
         Route::get('user/profile', 'api.AuthController/profile');
         Route::put('user/profile', 'api.AuthController/updateProfile');
@@ -42,9 +47,14 @@ Route::group('api/v1', function () {
         Route::get('user/notices', 'api.AuthController/notices');
         Route::post('user/notices/:id/read', 'api.AuthController/markNoticeRead');
         Route::get('user/devices', 'api.AuthController/loginDevices');
+        Route::get('user/sessions', 'api.AuthController/sessions');
+        Route::delete('user/sessions/:jti', 'api.AuthController/revokeSession');
         Route::get('user/team', 'api.AuthController/teamMembers');
+        Route::post('user/team', 'api.AuthController/createTeamMember');
+        Route::put('user/team/:id', 'api.AuthController/updateTeamMember');
+        Route::delete('user/team/:id', 'api.AuthController/deleteTeamMember');
 
-        // 创作工作台
+        // AI 创作工作台
         Route::post('generation/image', 'api.GenerationController/image');
         Route::post('generation/product-set', 'api.GenerationController/productSet');
         Route::post('generation/detail-page', 'api.GenerationController/detailPage');
@@ -65,11 +75,10 @@ Route::group('api/v1', function () {
         Route::delete('agent/conversations/:no', 'api.AgentController/deleteConversation');
         Route::post('agent/chat', 'api.AgentController/chat');
 
-        // 资产库
+        // 素材资产库（私有默认 + 签发一次性下载凭证 + 回收站恢复）
         Route::post('assets/upload', 'api.AssetController/upload');
         Route::post('assets/batch-delete', 'api.AssetController/batchDelete');
         Route::post('assets/batch-download', 'api.AssetController/batchDownload');
-        Route::get('assets/batch-download', 'api.AssetController/batchDownload');
         Route::get('assets/folders', 'api.AssetController/folders');
         Route::post('assets/folders', 'api.AssetController/createFolder');
         Route::delete('assets/folders/:id', 'api.AssetController/deleteFolder');
@@ -80,24 +89,30 @@ Route::group('api/v1', function () {
         Route::put('assets/:id', 'api.AssetController/update');
         Route::delete('assets/:id', 'api.AssetController/delete');
         Route::post('assets/:id/favorite', 'api.AssetController/toggleFavorite');
+        Route::post('assets/:id/download-token', 'api.AssetController/createDownloadToken');
+        Route::post('assets/:id/restore', 'api.AssetController/restore');
+        Route::put('assets/:id/visibility', 'api.AssetController/setVisibility');
 
-        // 任务中心
-        Route::get('tasks/stream', 'api.TaskController/stream');
+        // 任务中心（签发短时 ZIP 下载与 SSE 流凭证）
+        Route::post('tasks/stream-token', 'api.TaskController/createStreamToken');
         Route::post('tasks/batch-retry', 'api.TaskController/batchRetry');
         Route::post('tasks/batch-delete', 'api.TaskController/batchDelete');
         Route::get('tasks', 'api.TaskController/index');
         Route::get('tasks/:id/results', 'api.TaskController/results');
         Route::get('tasks/:id/download', 'api.TaskController/downloadZip');
+        Route::post('tasks/:id/download-token', 'api.TaskController/createDownloadToken');
         Route::post('tasks/:id/retry', 'api.TaskController/retry');
         Route::post('tasks/:id/cancel', 'api.TaskController/cancel');
         Route::get('tasks/:id', 'api.TaskController/show');
 
-        // 积分系统
+        // 积分与对账账本
         Route::get('credits/account', 'api.CreditController/account');
         Route::get('credits/transactions', 'api.CreditController/transactions');
         Route::get('credits/estimate', 'api.CreditController/estimate');
         Route::post('credits/estimate', 'api.CreditController/estimate');
         Route::get('credits/rules', 'api.CreditController/rules');
+        Route::get('credits/reconcile', 'api.CreditController/reconcile');
+        Route::get('credits/export', 'api.CreditController/exportCsv');
 
         // 套餐与充值订单
         Route::post('billing/membership-orders', 'api.BillingController/createMembershipOrder');
@@ -105,38 +120,72 @@ Route::group('api/v1', function () {
         Route::get('billing/orders', 'api.BillingController/orders');
         Route::post('billing/sandbox-confirm', 'api.BillingController/confirmSandbox');
 
-        // AI 模型列表（只读，不含密钥）
+        // AI 模型只读列表与管理员测试（精确权限 admin:model:manage）
         Route::get('models', 'api.ModelController/index');
         Route::get('models/available', 'api.ModelController/available');
-
-        // 仅管理员可调用的模型连通性测试
         Route::post('models/test', 'api.ModelController/test')
-            ->middleware(RbacMiddleware::class, 'admin:models');
+            ->middleware(RbacMiddleware::class, 'admin:model:manage');
 
-        // SaaS 运营管理后台（强制 RBAC admin 权限校验）
+        // P1-010: SaaS 运营管理后台（每条路由精确绑定独立 RBAC 权限码）
         Route::group('admin', function () {
-            Route::get('statistics', 'admin.AdminController/statistics');
-            Route::get('tenants', 'admin.AdminController/tenants');
-            Route::put('tenants/:id', 'admin.AdminController/updateTenant');
-            Route::get('users', 'admin.AdminController/users');
-            Route::put('users/:id', 'admin.AdminController/updateUser');
-            Route::get('models', 'admin.AdminController/models');
-            Route::put('providers/:id', 'admin.AdminController/updateProvider');
-            Route::post('models', 'admin.AdminController/saveModel');
-            Route::get('tasks', 'admin.AdminController/tasks');
-            Route::post('tasks/:taskNo/retry', 'admin.AdminController/retryTask');
-            Route::post('tasks/:taskNo/cancel', 'admin.AdminController/cancelTask');
-            Route::get('credits', 'admin.AdminController/credits');
-            Route::post('credits/adjust', 'admin.AdminController/adjustCredits');
-            Route::put('credits/rules/:id', 'admin.AdminController/updateCreditRule');
-            Route::get('plans', 'admin.AdminController/plans');
-            Route::post('plans', 'admin.AdminController/savePlan');
-            Route::get('orders', 'admin.AdminController/orders');
-            Route::post('orders/:orderNo/refund', 'admin.AdminController/refundOrder');
-            Route::get('assets', 'admin.AdminController/assets');
-            Route::post('assets/:id/violation', 'admin.AdminController/markAssetViolation');
-            Route::get('settings', 'admin.AdminController/settings');
-            Route::put('settings', 'admin.AdminController/saveSettings');
-        })->middleware(RbacMiddleware::class, 'admin');
+            Route::get('statistics', 'admin.AdminController/statistics')
+                ->middleware(RbacMiddleware::class, 'admin:dashboard:view');
+
+            Route::get('tenants', 'admin.AdminController/tenants')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::put('tenants/:id', 'admin.AdminController/updateTenant')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
+
+            Route::get('users', 'admin.AdminController/users')
+                ->middleware(RbacMiddleware::class, 'admin:user:view');
+            Route::put('users/:id', 'admin.AdminController/updateUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+
+            Route::get('models', 'admin.AdminController/models')
+                ->middleware(RbacMiddleware::class, 'admin:model:view');
+            Route::put('providers/:id', 'admin.AdminController/updateProvider')
+                ->middleware(RbacMiddleware::class, 'admin:model:manage');
+            Route::post('models', 'admin.AdminController/saveModel')
+                ->middleware(RbacMiddleware::class, 'admin:model:manage');
+
+            Route::get('tasks', 'admin.AdminController/tasks')
+                ->middleware(RbacMiddleware::class, 'admin:task:view');
+            Route::post('tasks/:taskNo/retry', 'admin.AdminController/retryTask')
+                ->middleware(RbacMiddleware::class, 'admin:task:retry');
+            Route::post('tasks/:taskNo/cancel', 'admin.AdminController/cancelTask')
+                ->middleware(RbacMiddleware::class, 'admin:task:cancel');
+            Route::get('outbox', 'admin.AdminController/outboxList')
+                ->middleware(RbacMiddleware::class, 'admin:task:view');
+            Route::post('outbox/dispatch', 'admin.AdminController/dispatchOutbox')
+                ->middleware(RbacMiddleware::class, 'admin:task:retry');
+            Route::post('outbox/:id/recover', 'admin.AdminController/recoverOutbox')
+                ->middleware(RbacMiddleware::class, 'admin:task:retry');
+
+            Route::get('credits', 'admin.AdminController/credits')
+                ->middleware(RbacMiddleware::class, 'admin:credit:view');
+            Route::post('credits/adjust', 'admin.AdminController/adjustCredits')
+                ->middleware(RbacMiddleware::class, 'admin:credit:adjust');
+            Route::put('credits/rules/:id', 'admin.AdminController/updateCreditRule')
+                ->middleware(RbacMiddleware::class, 'admin:credit:adjust');
+
+            Route::get('plans', 'admin.AdminController/plans')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::post('plans', 'admin.AdminController/savePlan')
+                ->middleware(RbacMiddleware::class, 'admin:order:refund');
+            Route::get('orders', 'admin.AdminController/orders')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::post('orders/:orderNo/refund', 'admin.AdminController/refundOrder')
+                ->middleware(RbacMiddleware::class, 'admin:order:refund');
+
+            Route::get('assets', 'admin.AdminController/assets')
+                ->middleware(RbacMiddleware::class, 'admin:system:view');
+            Route::post('assets/:id/violation', 'admin.AdminController/markAssetViolation')
+                ->middleware(RbacMiddleware::class, 'admin:system:edit');
+
+            Route::get('settings', 'admin.AdminController/settings')
+                ->middleware(RbacMiddleware::class, 'admin:system:view');
+            Route::put('settings', 'admin.AdminController/saveSettings')
+                ->middleware(RbacMiddleware::class, 'admin:system:edit');
+        });
     })->middleware([JwtAuthMiddleware::class, OperationLogMiddleware::class]);
 });

@@ -5,6 +5,7 @@ namespace app\controller\api;
 
 use app\common\ApiResponse;
 use app\common\BizException;
+use app\service\DownloadTokenService;
 use app\service\StorageService;
 use think\facade\Db;
 use think\Request;
@@ -314,11 +315,90 @@ class AssetController
         return ApiResponse::success(Db::name('asset_tag')->where('id', $id)->find(), '标签已创建', 201);
     }
 
+    /**
+     * P1-012 & 第五阶段: 为私有素材签发短时一次性下载凭证
+     */
+    public function createDownloadToken(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)->whereNull('deleted_at')->find();
+        if (!$asset) {
+            throw new BizException('素材不存在或无权访问', 40421, 404);
+        }
+        $issued = (new DownloadTokenService())->issue($tenantId, (int)$request->userId, 'asset', (string)$id, 60, 1);
+        return ApiResponse::success([
+            'token_id'     => $issued['token_id'],
+            'token'        => $issued['token'],
+            'expires_at'   => $issued['expires_at'],
+            'download_url' => "/api/v1/downloads/asset/{$id}?dt={$issued['token']}",
+        ]);
+    }
+
+    /**
+     * P1-012 & 第五阶段: 消费一次性凭证流式返回私有素材（禁止暴露路径与免鉴权访问，附加 nosniff 防 SVG XSS）
+     */
+    public function serveSignedAsset(Request $request, int $id): Response
+    {
+        $dt = (string)$request->get('dt', '');
+        $claim = (new DownloadTokenService())->consume($dt, 'asset', (string)$id);
+        $asset = Db::name('asset_file')
+            ->where('id', $id)
+            ->where('tenant_id', $claim['tenant_id'])
+            ->whereNull('deleted_at')
+            ->find();
+        if (!$asset) {
+            throw new BizException('素材不存在或已删除', 40421, 404);
+        }
+        $abs = (new StorageService())->getAbsolutePath((string)$asset['storage_key']);
+        if (!is_file($abs)) {
+            throw new BizException('存储文件不存在', 40423, 404);
+        }
+        return download($abs, (string)$asset['original_name'])
+            ->header(['X-Content-Type-Options' => 'nosniff']);
+    }
+
+    public function restore(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)->whereNotNull('deleted_at')->find();
+        if (!$asset) {
+            throw new BizException('回收站中未找到该素材', 40424, 404);
+        }
+        Db::name('asset_file')->where('id', $id)->update(['deleted_at' => null, 'updated_at' => date('Y-m-d H:i:s')]);
+        Db::name('sys_tenant')->where('id', $tenantId)->inc('storage_used_bytes', (int)$asset['file_size'])->update();
+        return ApiResponse::success(['restored' => true], '素材已从回收站恢复');
+    }
+
+    public function setVisibility(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)->whereNull('deleted_at')->find();
+        if (!$asset) {
+            throw new BizException('素材不存在或无权操作', 40421, 404);
+        }
+        $isPublic = (int)$request->post('is_public', 0) === 1 ? 1 : 0;
+        Db::name('asset_file')->where('id', $id)->update(['is_public' => $isPublic, 'updated_at' => date('Y-m-d H:i:s')]);
+        return ApiResponse::success(['id' => $id, 'is_public' => $isPublic], $isPublic ? '已设为公开素材' : '已设为私有素材');
+    }
+
     private function doDelete(int $tenantId, array $ids): Response
     {
         $assets = Db::name('asset_file')->where('tenant_id', $tenantId)->whereIn('id', $ids)->whereNull('deleted_at')->select()->toArray();
         if (empty($assets)) {
             throw new BizException('未找到可删除的素材', 40421, 404);
+        }
+        // 第五阶段: 删除前检查是否存在正在运行中的任务引用
+        $activeTasks = Db::name('ai_generation_task')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('status', ['queued', 'processing', 'cancel_requested'])
+            ->column('input_assets_json');
+        foreach ($activeTasks as $jsonStr) {
+            $list = json_decode((string)$jsonStr, true) ?: [];
+            foreach ($list as $ref) {
+                if (in_array((int)($ref['id'] ?? 0), $ids, true)) {
+                    throw new BizException('素材正被执行中的生成任务引用，请待任务完成后再删除', 40925, 409);
+                }
+            }
         }
         $freedBytes = 0;
         $foundIds = [];

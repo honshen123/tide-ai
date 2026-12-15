@@ -167,6 +167,15 @@ class AdminController
 
         if ($request->has('role_id')) {
             $roleId = (int)$request->param('role_id');
+            // P1-010: 禁止普通管理员修改自身权限或授予 super_admin 角色提权
+            $isSuper = (int)($request->authUser['is_super_admin'] ?? 0) === 1;
+            $targetRole = Db::name('sys_role')->where('id', $roleId)->find();
+            if (!$targetRole) {
+                throw new BizException('目标角色不存在', 40462, 404);
+            }
+            if (!$isSuper && ($id === (int)$request->userId || $targetRole['code'] === 'super_admin')) {
+                throw new BizException('禁止越权提权或修改自身角色权限', 40360, 403);
+            }
             Db::name('sys_user_role')->where('user_id', $id)->delete();
             Db::name('sys_user_role')->insert(['user_id' => $id, 'role_id' => $roleId, 'created_at' => date('Y-m-d H:i:s')]);
         }
@@ -320,8 +329,24 @@ class AdminController
 
     public function cancelTask(Request $request, string $taskNo): Response
     {
-        $detail = (new TaskQueueService())->cancelTask((int)$request->tenantId, $taskNo, true);
+        $detail = (new TaskQueueService())->cancelTask((int)$request->tenantId, $taskNo, true, (int)$request->userId);
         return ApiResponse::success($detail, '管理员已取消任务');
+    }
+
+    public function outboxList(): Response
+    {
+        $items = Db::name('task_outbox')->order('id', 'desc')->limit(100)->select()->toArray();
+        return ApiResponse::success($items);
+    }
+
+    public function dispatchOutbox(): Response
+    {
+        return ApiResponse::success((new TaskQueueService())->processPendingOutbox(50));
+    }
+
+    public function recoverOutbox(int $id): Response
+    {
+        return ApiResponse::success((new TaskQueueService())->recoverOutboxEvent($id));
     }
 
     public function credits(Request $request): Response

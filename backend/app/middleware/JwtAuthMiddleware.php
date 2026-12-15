@@ -18,35 +18,35 @@ class JwtAuthMiddleware
 {
     public function handle(Request $request, Closure $next): Response
     {
+        // P1-012: 严禁通过 URL Query 传递长期 JWT，仅允许 Authorization: Bearer 头
         $authHeader = (string)$request->header('authorization', '');
         $token = '';
         if (preg_match('/^Bearer\s+(.+)$/i', $authHeader, $matches)) {
             $token = trim($matches[1]);
-        } elseif ($request->param('token')) {
-            $token = trim((string)$request->param('token'));
         }
 
         if ($token === '') {
-            throw new BizException('未登录或认证令牌缺失', 40100, 401);
+            throw new BizException('未登录或认证令牌缺失（禁止通过 URL 传递 JWT）', 40100, 401);
         }
 
-        $secret = EnvLoader::get('JWT_SECRET', 'tide-ai-jwt-secret-change-me-in-production-2026');
-        try {
-            $decoded = JWT::decode($token, new Key($secret, 'HS256'));
-        } catch (Throwable) {
-            throw new BizException('登录已失效，请重新登录', 40101, 401);
-        }
+        $decoded = $this->decodeWithRotation($token);
 
-        // 检查退出黑名单
+        $jti = (string)($decoded->jti ?? '');
         try {
-            $jti = $decoded->jti ?? '';
             if ($jti !== '' && RedisClient::instance()->get("tide:jwt:blacklist:{$jti}")) {
                 throw new BizException('令牌已注销，请重新登录', 40102, 401);
             }
         } catch (BizException $e) {
             throw $e;
         } catch (Throwable) {
-            // Redis不可用时不阻断已验签的JWT
+        }
+
+        // 检查在线设备会话是否已被强制下线
+        if ($jti !== '') {
+            $sess = Db::name('sys_user_session')->where('jti', $jti)->find();
+            if ($sess && $sess['revoked_at'] !== null) {
+                throw new BizException('当前设备会话已被强制下线，请重新登录', 40104, 401);
+            }
         }
 
         $userId = (int)($decoded->sub ?? 0);
@@ -61,7 +61,6 @@ class JwtAuthMiddleware
             throw new BizException('所属商家租户已被禁用', 40301, 403);
         }
 
-        // 查询用户RBAC权限
         $permissions = Db::name('sys_permission')
             ->alias('p')
             ->join('sys_role_permission rp', 'rp.permission_id = p.id')
@@ -82,9 +81,25 @@ class JwtAuthMiddleware
         $request->tenantId = $tenantId;
         $request->permissions = array_values(array_unique($permissions));
         $request->roles = array_values(array_unique($roles));
-        $request->jwtJti = $decoded->jti ?? '';
+        $request->jwtJti = $jti;
         $request->jwtExp = (int)($decoded->exp ?? time());
 
         return $next($request);
+    }
+
+    private function decodeWithRotation(string $token): object
+    {
+        $secrets = array_filter([
+            trim((string)EnvLoader::get('JWT_SECRET', '')),
+            trim((string)EnvLoader::get('JWT_SECRET_PREVIOUS', '')),
+        ]);
+        foreach ($secrets as $sec) {
+            try {
+                return JWT::decode($token, new Key($sec, 'HS256'));
+            } catch (Throwable) {
+                continue;
+            }
+        }
+        throw new BizException('登录已失效，请重新登录', 40101, 401);
     }
 }

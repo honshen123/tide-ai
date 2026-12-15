@@ -61,4 +61,24 @@ class CreditController
         unset($r);
         return ApiResponse::success($rules);
     }
+
+    /**
+     * P1-008: 积分账本一致性对账
+     */
+    public function reconcile(Request $request): Response
+    {
+        return ApiResponse::success((new CreditService())->reconcileAccount((int)$request->tenantId));
+    }
+
+    /**
+     * P1-008: 积分流水 CSV 导出
+     */
+    public function exportCsv(Request $request): Response
+    {
+        $csv = (new CreditService())->exportTransactionsCsv((int)$request->tenantId);
+        return Response::create($csv, 'html', 200)->header([
+            'Content-Type'        => 'text/csv; charset=utf-8',
+            'Content-Disposition' => 'attachment; filename="tide_credit_ledger.csv"',
+        ]);
+    }
 }

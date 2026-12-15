@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace app\service;
 
 use app\common\BizException;
-use app\common\Crypto;
 use app\common\EnvLoader;
 use app\common\IdGenerator;
 use app\common\RedisClient;
@@ -15,7 +14,22 @@ use ZipArchive;
 class TaskQueueService
 {
     /**
-     * 创建 AI 生成任务（原子事务：校验 -> 幂等 -> 服务端算价 -> 冻结积分 -> 拆分子任务 -> 写队列记录 -> 推入Redis）
+     * P1-004: 合法任务状态迁移白名单（禁止非法跃迁，如 cancelled->succeeded、refunded->processing 等）
+     */
+    private const ALLOWED_TRANSITIONS = [
+        'pending'          => ['queued', 'cancelled', 'failed'],
+        'queued'           => ['processing', 'cancelled', 'failed'],
+        'processing'       => ['cancel_requested', 'succeeded', 'partial_success', 'failed', 'cancelled'],
+        'cancel_requested' => ['cancelled', 'partial_success', 'succeeded', 'failed'],
+        'failed'           => ['queued', 'refunded'],
+        'partial_success'  => ['queued', 'refunded'],
+        'cancelled'        => ['refunded'],
+        'succeeded'        => [],
+        'refunded'         => [],
+    ];
+
+    /**
+     * P1-001: 事务级创建任务 + 冻结积分 + 写入 task_outbox，再异步投递至 Redis
      */
     public function createGenerationTask(
         int $tenantId,
@@ -36,7 +50,6 @@ class TaskQueueService
             $idempotencyKey = 'auto_' . bin2hex(random_bytes(12));
         }
 
-        // 幂等检查：相同租户 + 相同幂等键直接返回既有任务，防止重复扣费
         $existing = Db::name('ai_generation_task')
             ->where('tenant_id', $tenantId)
             ->where('idempotency_key', $idempotencyKey)
@@ -49,7 +62,6 @@ class TaskQueueService
             ];
         }
 
-        // 解析模型
         $modelId = (int)($payload['model_id'] ?? 0);
         if ($modelId <= 0 && !empty($payload['model_code'])) {
             $modelId = (int)Db::name('ai_model')->where('model_code', $payload['model_code'])->where('status', 1)->value('id');
@@ -62,7 +74,6 @@ class TaskQueueService
             throw new BizException('未找到可用的 AI 模型', 40401, 404);
         }
 
-        // 校验输入素材均属于当前租户（防跨租户引用素材）
         $inputAssetIds = array_values(array_unique(array_filter(array_map('intval', (array)($payload['input_asset_ids'] ?? [])))));
         $maxAssets = $taskType === 'product_set' ? 10 : 4;
         if (count($inputAssetIds) > $maxAssets) {
@@ -82,27 +93,29 @@ class TaskQueueService
             }
         }
 
-        // 构造子任务清单（批量任务必须拆分为独立子任务）
         $resolution = (string)($payload['resolution'] ?? ($taskType === 'video_gen' ? '720p' : '1K'));
         $aspectRatio = (string)($payload['aspect_ratio'] ?? '1:1');
+        $duration = (int)($payload['duration'] ?? 5);
         $subtasksSpec = $this->buildSubtasksSpec($taskType, $prompt, $payload, $resolution, $aspectRatio);
         $totalCount = count($subtasksSpec);
 
-        // 服务端计费（忽略任何前端传入价格）
+        // P1-007: 服务端严格精确算价（缺失价格配置直接抛出 42280 拒单）
         $creditService = new CreditService();
-        $estimate = $creditService->estimate($modelId, $taskType, $resolution, $totalCount);
+        $estimate = $creditService->estimate($modelId, $taskType, $resolution, $totalCount, $duration);
         $modelCenter = new ModelCenterService();
         $runtimeModel = $modelCenter->resolveModelRuntimeConfig($modelId);
 
         $taskNo = IdGenerator::generate('TSK');
+        $outboxEventId = IdGenerator::generate('EVT');
         $priority = max(1, min(10, (int)($payload['priority'] ?? 5)));
         $title = mb_substr((string)($payload['title'] ?? $this->defaultTaskTitle($taskType, $prompt)), 0, 250);
 
-        $createdTaskId = Db::transaction(function () use (
+        $created = Db::transaction(function () use (
             $tenantId,
             $userId,
             $taskType,
             $taskNo,
+            $outboxEventId,
             $idempotencyKey,
             $title,
             $modelId,
@@ -116,53 +129,61 @@ class TaskQueueService
             $totalCount,
             $creditService
         ) {
-            // 1. 事务内冻结积分（余额不足自动抛出402并回滚）
+            // 1. 事务内冻结积分
             $creditService->freezeForTask($tenantId, $userId, $taskNo, (int)$estimate['total_credits'], $idempotencyKey);
 
             $now = date('Y-m-d H:i:s');
             $cleanParams = $payload;
             unset($cleanParams['api_key']);
 
-            // 2. 创建主任务
+            $assetsSnapshot = array_map(fn($a) => [
+                'id'          => (int)$a['id'],
+                'file_no'     => $a['file_no'],
+                'name'        => $a['original_name'],
+                'storage_key' => $a['storage_key'],
+                'category'    => $a['category'],
+            ], $inputAssets);
+
+            // 2. 创建主任务（保存价格快照与预估成本）
             $taskId = (int)Db::name('ai_generation_task')->insertGetId([
-                'task_no'           => $taskNo,
-                'idempotency_key'   => $idempotencyKey,
-                'tenant_id'         => $tenantId,
-                'user_id'           => $userId,
-                'task_type'         => $taskType,
-                'title'             => $title,
-                'model_id'          => $modelId,
-                'model_code'        => $estimate['model_code'],
-                'prompt'            => $prompt,
-                'input_assets_json' => json_encode(array_map(fn($a) => [
-                    'id'          => (int)$a['id'],
-                    'file_no'     => $a['file_no'],
-                    'name'        => $a['original_name'],
-                    'storage_key' => $a['storage_key'],
-                    'file_url'    => $a['file_url'],
-                    'category'    => $a['category'],
-                ], $inputAssets), JSON_UNESCAPED_UNICODE),
-                'params_json'       => json_encode($cleanParams, JSON_UNESCAPED_UNICODE),
-                'priority'          => $priority,
-                'total_count'       => $totalCount,
-                'completed_count'   => 0,
-                'failed_count'      => 0,
-                'progress'          => 0,
-                'estimated_credits' => (int)$estimate['total_credits'],
-                'actual_credits'    => 0,
-                'refunded_credits'  => 0,
-                'status'            => 'queued',
-                'is_sandbox_output' => $runtimeModel['is_sandbox'] ? 1 : 0,
-                'created_at'        => $now,
-                'updated_at'        => $now,
+                'task_no'              => $taskNo,
+                'idempotency_key'      => $idempotencyKey,
+                'tenant_id'            => $tenantId,
+                'user_id'              => $userId,
+                'task_type'            => $taskType,
+                'title'                => $title,
+                'model_id'             => $modelId,
+                'model_code'           => $estimate['model_code'],
+                'prompt'               => $prompt,
+                'input_assets_json'    => json_encode($assetsSnapshot, JSON_UNESCAPED_UNICODE),
+                'params_json'          => json_encode($cleanParams, JSON_UNESCAPED_UNICODE),
+                'price_snapshot_json'  => json_encode($estimate['price_snapshot'], JSON_UNESCAPED_UNICODE),
+                'price_version'        => $estimate['price_version'],
+                'priority'             => $priority,
+                'total_count'          => $totalCount,
+                'completed_count'      => 0,
+                'failed_count'         => 0,
+                'progress'             => 0,
+                'estimated_credits'    => (int)$estimate['total_credits'],
+                'actual_credits'       => 0,
+                'refunded_credits'     => 0,
+                'estimated_model_cost' => (float)$estimate['estimated_model_cost'],
+                'actual_model_cost'    => 0.0,
+                'cost_is_estimated'    => 1,
+                'status'               => 'queued',
+                'is_sandbox_output'    => $runtimeModel['is_sandbox'] ? 1 : 0,
+                'created_at'           => $now,
+                'updated_at'           => $now,
             ]);
 
-            // 3. 创建所有子任务
+            // 3. 创建子任务
+            $subRows = [];
             foreach ($subtasksSpec as $idx => $spec) {
-                Db::name('ai_generation_subtask')->insert([
+                $subNo = IdGenerator::generate('SUB');
+                $subId = (int)Db::name('ai_generation_subtask')->insertGetId([
                     'task_id'      => $taskId,
                     'task_no'      => $taskNo,
-                    'subtask_no'   => IdGenerator::generate('SUB'),
+                    'subtask_no'   => $subNo,
                     'tenant_id'    => $tenantId,
                     'seq_index'    => $idx,
                     'slot_type'    => $spec['slot_type'],
@@ -176,9 +197,49 @@ class TaskQueueService
                     'created_at'   => $now,
                     'updated_at'   => $now,
                 ]);
+                $subRows[] = [
+                    'subtask_id'   => $subId,
+                    'subtask_no'   => $subNo,
+                    'seq_index'    => $idx,
+                    'slot_type'    => $spec['slot_type'],
+                    'slot_label'   => $spec['slot_label'],
+                    'sku_code'     => $spec['sku_code'] ?? null,
+                    'prompt'       => $spec['prompt'],
+                    'params'       => $spec['params'],
+                    'unit_credits' => (int)$estimate['unit_credits'],
+                ];
             }
 
-            // 4. 登记任务队列记录与执行日志
+            // 4. 写入 Outbox 可靠投递表（与任务创建和冻结积分在同一 ACID 事务内！）
+            $outboxPayload = [
+                'task_id'       => $taskId,
+                'task_no'       => $taskNo,
+                'tenant_id'     => $tenantId,
+                'user_id'       => $userId,
+                'task_type'     => $taskType,
+                'priority'      => $priority,
+                'params'        => $cleanParams,
+                'input_assets'  => $assetsSnapshot,
+                'model_runtime' => $runtimeModel,
+                'subtasks'      => $subRows,
+                'callback_url'  => EnvLoader::get('BACKEND_CALLBACK_URL', 'http://127.0.0.1:8000/api/v1/internal/worker/callback'),
+                'enqueued_at'   => time(),
+            ];
+            Db::name('task_outbox')->insert([
+                'event_id'      => $outboxEventId,
+                'tenant_id'     => $tenantId,
+                'task_id'       => $taskId,
+                'task_no'       => $taskNo,
+                'event_type'    => 'task.dispatch',
+                'payload'       => json_encode($outboxPayload, JSON_UNESCAPED_UNICODE),
+                'status'        => 'pending',
+                'retry_count'   => 0,
+                'max_retries'   => 5,
+                'next_retry_at' => $now,
+                'created_at'    => $now,
+                'updated_at'    => $now,
+            ]);
+
             Db::name('task_queue_record')->insert([
                 'task_id'      => $taskId,
                 'task_no'      => $taskNo,
@@ -191,20 +252,13 @@ class TaskQueueService
                 'max_attempts' => (int)EnvLoader::get('WORKER_MAX_RETRIES', '3'),
             ]);
 
-            Db::name('task_execution_log')->insert([
-                'task_id'    => $taskId,
-                'task_no'    => $taskNo,
-                'level'      => 'INFO',
-                'event'      => 'TASK_ENQUEUED',
-                'message'    => "任务创建成功并冻结 {$estimate['total_credits']} 积分，共拆分为 {$totalCount} 个子任务等待执行",
-                'created_at' => $now,
-            ]);
+            $this->recordStateAudit($tenantId, $taskId, $taskNo, null, 'pending', 'queued', $userId, 'user', "创建任务并冻结 {$estimate['total_credits']} 积分", $outboxEventId);
 
-            return $taskId;
+            return ['task_id' => $taskId, 'event_id' => $outboxEventId];
         });
 
-        // 5. 推送任务到 Redis 优先级队列
-        $this->dispatchToRedisQueue($createdTaskId, false);
+        // 5. 立即尝试投递 Outbox 事件至 Redis（若 Redis 暂时不可用，事件保留 pending，由 Dispatcher 指数退避自动重投！）
+        $this->dispatchOutboxEvent($created['event_id']);
 
         return [
             'duplicated' => false,
@@ -213,87 +267,101 @@ class TaskQueueService
     }
 
     /**
-     * 将任务载荷推入 Redis 优先级队列（ZSET 按 priority*1e12 + timestamp 排序）
+     * P1-001: 投递单条 Outbox 事件到 Redis（失败自动指数退避重试，超过上限进入 dead_letter）
      */
-    public function dispatchToRedisQueue(int $taskId, bool $failedSubtasksOnly = false): void
+    public function dispatchOutboxEvent(string $eventId): bool
     {
-        $task = Db::name('ai_generation_task')->where('id', $taskId)->find();
-        if (!$task) {
-            return;
+        $row = Db::name('task_outbox')->where('event_id', $eventId)->find();
+        if (!$row || $row['status'] === 'dispatched') {
+            return true;
         }
-        $subQuery = Db::name('ai_generation_subtask')->where('task_id', $taskId)->order('seq_index', 'asc');
-        if ($failedSubtasksOnly) {
-            $subQuery->whereIn('status', ['failed', 'queued']);
-        } else {
-            $subQuery->where('status', 'queued');
-        }
-        $subtasks = $subQuery->select()->toArray();
-        if (empty($subtasks)) {
-            return;
-        }
-
-        $runtimeModel = (new ModelCenterService())->resolveModelRuntimeConfig((int)$task['model_id']);
-        $inputAssets = json_decode((string)($task['input_assets_json'] ?? '[]'), true) ?: [];
-        $storage = new StorageService();
-        foreach ($inputAssets as &$asset) {
-            $asset['local_path'] = $storage->getAbsolutePath((string)($asset['storage_key'] ?? ''));
-        }
-        unset($asset);
-
-        $jobPayload = [
-            'task_id'        => (int)$task['id'],
-            'task_no'        => $task['task_no'],
-            'tenant_id'      => (int)$task['tenant_id'],
-            'user_id'        => (int)$task['user_id'],
-            'task_type'      => $task['task_type'],
-            'priority'       => (int)$task['priority'],
-            'params'         => json_decode((string)$task['params_json'], true) ?: [],
-            'input_assets'   => $inputAssets,
-            'model_runtime'  => $runtimeModel,
-            'subtasks'       => array_map(fn($s) => [
-                'subtask_id'   => (int)$s['id'],
-                'subtask_no'   => $s['subtask_no'],
-                'seq_index'    => (int)$s['seq_index'],
-                'slot_type'    => $s['slot_type'],
-                'slot_label'   => $s['slot_label'],
-                'sku_code'     => $s['sku_code'],
-                'prompt'       => $s['prompt'],
-                'params'       => json_decode((string)($s['params_json'] ?? '{}'), true) ?: [],
-                'unit_credits' => (int)$s['unit_credits'],
-            ], $subtasks),
-            'callback_url'   => EnvLoader::get('BACKEND_CALLBACK_URL', 'http://127.0.0.1:8000/api/v1/internal/worker/callback'),
-            'enqueued_at'    => time(),
-        ];
-
-        $prefix = RedisClient::prefix();
+        $now = date('Y-m-d H:i:s');
         try {
+            $payload = json_decode((string)$row['payload'], true);
+            if (!is_array($payload)) {
+                throw new \RuntimeException('Outbox payload JSON invalid');
+            }
+            $taskNo = (string)$row['task_no'];
+            $priority = (int)($payload['priority'] ?? 5);
+            $prefix = RedisClient::prefix();
             $redis = RedisClient::instance();
-            $score = ((int)$task['priority'] * 10000000000) + time();
-            $redis->hset("{$prefix}payloads", $task['task_no'], json_encode($jobPayload, JSON_UNESCAPED_UNICODE));
-            $redis->zadd("{$prefix}priority", [$task['task_no'] => $score]);
-            $redis->lpush("{$prefix}wakeup", [$task['task_no']]);
-        } catch (Throwable $e) {
-            Db::name('task_execution_log')->insert([
-                'task_id'    => $taskId,
-                'task_no'    => $task['task_no'],
-                'level'      => 'ERROR',
-                'event'      => 'REDIS_ENQUEUE_FAILED',
-                'message'    => '写入 Redis 队列失败: ' . $e->getMessage(),
-                'created_at' => date('Y-m-d H:i:s'),
+            $score = ($priority * 10000000000) + time();
+            $redis->hset("{$prefix}payloads", $taskNo, (string)$row['payload']);
+            $redis->zadd("{$prefix}priority", [$taskNo => $score]);
+            $redis->lpush("{$prefix}wakeup", [$taskNo]);
+
+            Db::name('task_outbox')->where('id', $row['id'])->update([
+                'status'        => 'dispatched',
+                'dispatched_at' => $now,
+                'last_error'    => null,
+                'updated_at'    => $now,
             ]);
+            return true;
+        } catch (Throwable $e) {
+            $retry = (int)$row['retry_count'] + 1;
+            $max = (int)$row['max_retries'];
+            $backoff = min(300, (int)pow(2, $retry));
+            $newStatus = $retry >= $max ? 'dead_letter' : 'pending';
+            Db::name('task_outbox')->where('id', $row['id'])->update([
+                'status'        => $newStatus,
+                'retry_count'   => $retry,
+                'next_retry_at' => date('Y-m-d H:i:s', time() + $backoff),
+                'last_error'    => mb_substr($e->getMessage(), 0, 500),
+                'updated_at'    => $now,
+            ]);
+            return false;
         }
     }
 
     /**
-     * 处理 Python Worker 的签名回调（完全幂等，支持子任务进度更新、结果入库、完成结算/失败退款）
+     * P1-001: Dispatcher 批量扫描待投递 Outbox 事件并重试
      */
-    public function handleWorkerCallback(string $rawBody, string $signature): array
+    public function processPendingOutbox(int $limit = 50): array
     {
-        $secret = (string)EnvLoader::get('INTERNAL_WEBHOOK_SECRET', 'tide-internal-hmac-secret-change-me-2026');
-        if (!Crypto::verifyHmac($rawBody, $signature, $secret)) {
-            throw new BizException('Worker 回调签名验证失败', 40190, 401);
-        }
+        $rows = Db::name('task_outbox')
+            ->where('status', 'pending')
+            ->where('next_retry_at', '<=', date('Y-m-d H:i:s'))
+            ->order('id', 'asc')
+            ->limit($limit)
+            ->select()
+            ->toArray();
 
+        $dispatched = 0;
+        $failed = 0;
+        foreach ($rows as $r) {
+            if ($this->dispatchOutboxEvent((string)$r['event_id'])) {
+                $dispatched++;
+            } else {
+                $failed++;
+            }
+        }
+        return ['scanned' => count($rows), 'dispatched' => $dispatched, 'failed' => $failed];
+    }
+
+    /**
+     * P1-001: 管理员人工恢复 dead_letter Outbox 事件
+     */
+    public function recoverOutboxEvent(int $outboxId): array
+    {
+        $row = Db::name('task_outbox')->where('id', $outboxId)->find();
+        if (!$row) {
+            throw new BizException('Outbox 事件不存在', 40491, 404);
+        }
+        Db::name('task_outbox')->where('id', $outboxId)->update([
+            'status'        => 'pending',
+            'retry_count'   => 0,
+            'next_retry_at' => date('Y-m-d H:i:s'),
+            'updated_at'    => date('Y-m-d H:i:s'),
+        ]);
+        $ok = $this->dispatchOutboxEvent((string)$row['event_id']);
+        return ['event_id' => $row['event_id'], 'dispatched' => $ok];
+    }
+
+    /**
+     * P1-003 & P1-004: 已通过内部 HMAC 验签的 Worker 回调处理器（严格按 event_id 去重 + 状态机校验）
+     */
+    public function handleVerifiedWorkerCallback(string $rawBody): array
+    {
         $data = json_decode($rawBody, true);
         if (!is_array($data) || empty($data['task_no']) || empty($data['event'])) {
             throw new BizException('回调数据格式无效', 42290, 422);
@@ -302,7 +370,13 @@ class TaskQueueService
         $taskNo = (string)$data['task_no'];
         $event = (string)$data['event'];
         $workerId = (string)($data['worker_id'] ?? 'worker');
-        $eventId = (string)($data['event_id'] ?? ($event . ':' . $taskNo . ':' . ($data['subtask_no'] ?? 'all')));
+        $subtaskNo = isset($data['subtask_no']) ? (string)$data['subtask_no'] : null;
+        $eventId = (string)($data['event_id'] ?? ($event . ':' . $taskNo . ':' . ($subtaskNo ?: 'all')));
+
+        // P1-003: 全局 event_id 幂等去重
+        if (Db::name('task_callback_event')->where('event_id', $eventId)->find()) {
+            return ['handled' => true, 'duplicated' => true, 'event_id' => $eventId];
+        }
 
         $task = Db::name('ai_generation_task')->where('task_no', $taskNo)->find();
         if (!$task) {
@@ -310,11 +384,20 @@ class TaskQueueService
         }
 
         $now = date('Y-m-d H:i:s');
+        Db::name('task_callback_event')->insert([
+            'event_id'     => $eventId,
+            'task_no'      => $taskNo,
+            'subtask_no'   => $subtaskNo,
+            'event_type'   => $event,
+            'worker_id'    => $workerId,
+            'payload_hash' => hash('sha256', $rawBody),
+            'processed_at' => $now,
+        ]);
 
         if ($event === 'task_started') {
             if ($task['status'] === 'queued') {
+                $this->transitionTaskStatus($task, 'processing', null, 'worker', "Worker {$workerId} 开始执行", $eventId);
                 Db::name('ai_generation_task')->where('id', $task['id'])->update([
-                    'status'     => 'processing',
                     'started_at' => $task['started_at'] ?: $now,
                     'updated_at' => $now,
                 ]);
@@ -322,23 +405,21 @@ class TaskQueueService
                     'status'          => 'leased',
                     'worker_id'       => $workerId,
                     'leased_at'       => $now,
-                    'lease_expire_at' => date('Y-m-d H:i:s', time() + 300),
+                    'lease_expire_at' => date('Y-m-d H:i:s', time() + 120),
                     'attempts'        => Db::raw('attempts + 1'),
                 ]);
-                $this->appendLog((int)$task['id'], null, $taskNo, $workerId, 'INFO', 'TASK_STARTED', 'Worker 开始执行任务');
                 $this->publishProgress($taskNo, (int)$task['tenant_id']);
             }
-            return ['handled' => true, 'event' => $event];
+            return ['handled' => true, 'event' => $event, 'event_id' => $eventId];
         }
 
         if ($event === 'subtask_succeeded') {
-            $subtaskNo = (string)($data['subtask_no'] ?? '');
-            $subtask = Db::name('ai_generation_subtask')->where('subtask_no', $subtaskNo)->find();
+            $subtask = Db::name('ai_generation_subtask')->where('subtask_no', (string)$subtaskNo)->find();
             if (!$subtask) {
                 return ['handled' => false, 'reason' => 'subtask_not_found'];
             }
-            // 幂等：如果子任务已成功，忽略重复回调
-            if ($subtask['status'] === 'succeeded') {
+            // P1-004: 严禁对已终态 succeeded/cancelled 的子任务重复生成结果
+            if (in_array($subtask['status'], ['succeeded'], true)) {
                 return ['handled' => true, 'duplicated' => true];
             }
 
@@ -375,6 +456,7 @@ class TaskQueueService
                 'finished_at' => $now,
                 'updated_at'  => $now,
             ]);
+            $this->recordStateAudit((int)$task['tenant_id'], (int)$task['id'], $taskNo, (int)$subtask['id'], $subtask['status'], 'succeeded', null, 'worker', '子任务执行成功', $eventId);
 
             Db::name('ai_generation_result')->insert([
                 'task_id'           => (int)$task['id'],
@@ -401,19 +483,14 @@ class TaskQueueService
             $this->logModelCall($task, $data, true);
             $this->recalculateTaskProgress((int)$task['id'], $eventId);
             $this->publishProgress($taskNo, (int)$task['tenant_id']);
-            return ['handled' => true, 'event' => $event];
+            return ['handled' => true, 'event' => $event, 'event_id' => $eventId];
         }
 
         if ($event === 'subtask_failed') {
-            $subtaskNo = (string)($data['subtask_no'] ?? '');
-            $subtask = Db::name('ai_generation_subtask')->where('subtask_no', $subtaskNo)->find();
-            if (!$subtask) {
-                return ['handled' => false, 'reason' => 'subtask_not_found'];
-            }
-            if ($subtask['status'] === 'failed') {
+            $subtask = Db::name('ai_generation_subtask')->where('subtask_no', (string)$subtaskNo)->find();
+            if (!$subtask || $subtask['status'] === 'failed') {
                 return ['handled' => true, 'duplicated' => true];
             }
-
             $errCode = (string)($data['error_code'] ?? 'GENERATION_FAILED');
             $errMsg = (string)($data['error_message'] ?? '模型执行失败');
             Db::name('ai_generation_subtask')->where('id', $subtask['id'])->update([
@@ -424,32 +501,33 @@ class TaskQueueService
                 'finished_at'   => $now,
                 'updated_at'    => $now,
             ]);
-
-            $this->appendLog((int)$task['id'], (int)$subtask['id'], $taskNo, $workerId, 'ERROR', 'SUBTASK_FAILED', "[{$errCode}] {$errMsg}");
+            $this->recordStateAudit((int)$task['tenant_id'], (int)$task['id'], $taskNo, (int)$subtask['id'], $subtask['status'], 'failed', null, 'worker', "[{$errCode}] {$errMsg}", $eventId);
             $this->logModelCall($task, $data, false);
             $this->recalculateTaskProgress((int)$task['id'], $eventId);
             $this->publishProgress($taskNo, (int)$task['tenant_id']);
-            return ['handled' => true, 'event' => $event];
+            return ['handled' => true, 'event' => $event, 'event_id' => $eventId];
         }
 
         if ($event === 'task_finished') {
             $this->recalculateTaskProgress((int)$task['id'], $eventId, true);
             $this->publishProgress($taskNo, (int)$task['tenant_id']);
-            return ['handled' => true, 'event' => $event];
+            return ['handled' => true, 'event' => $event, 'event_id' => $eventId];
         }
 
         return ['handled' => false, 'reason' => 'unknown_event'];
     }
 
-    /**
-     * 重新计算任务进度；当全部子任务到达终态时幂等结算积分并写入运营统计
-     */
     public function recalculateTaskProgress(int $taskId, string $settlementKey, bool $forceFinalize = false): void
     {
         $task = Db::name('ai_generation_task')->where('id', $taskId)->find();
         if (!$task) {
             return;
         }
+        // 已终态（succeeded/refunded）禁止再次改写
+        if (in_array($task['status'], ['succeeded', 'refunded'], true)) {
+            return;
+        }
+
         $subtasks = Db::name('ai_generation_subtask')->where('task_id', $taskId)->select()->toArray();
         $total = count($subtasks);
         $succeeded = 0;
@@ -481,7 +559,7 @@ class TaskQueueService
 
         $newStatus = $task['status'];
         if ($isTerminal) {
-            if ($task['status'] === 'cancelled') {
+            if (in_array($task['status'], ['cancelled', 'cancel_requested'], true)) {
                 $newStatus = 'cancelled';
             } elseif ($succeeded === $total && $total > 0) {
                 $newStatus = 'succeeded';
@@ -490,15 +568,18 @@ class TaskQueueService
             } else {
                 $newStatus = 'failed';
             }
-        } else {
+        } elseif ($task['status'] === 'queued') {
             $newStatus = 'processing';
+        }
+
+        if ($newStatus !== $task['status']) {
+            $this->transitionTaskStatus($task, $newStatus, null, 'system', '子任务进度汇总', $settlementKey);
         }
 
         $update = [
             'completed_count' => $succeeded,
             'failed_count'    => $failed,
             'progress'        => $isTerminal ? 100 : $progress,
-            'status'          => $newStatus,
             'updated_at'      => $now,
         ];
         if ($firstError !== null) {
@@ -515,8 +596,10 @@ class TaskQueueService
                 default           => '',
             };
             $settlement = $creditService->settleTask($task['task_no'], $succeededCredits, $refundReason, $settlementKey);
+            $actualCost = (float)Db::name('ai_model_call_log')->where('task_no', $task['task_no'])->sum('estimated_cost');
             $update['actual_credits'] = $settlement['actual_credits'];
             $update['refunded_credits'] = $settlement['refunded_credits'];
+            $update['actual_model_cost'] = round($actualCost, 4);
             $update['finished_at'] = $task['finished_at'] ?: $now;
 
             Db::name('task_queue_record')->where('task_no', $task['task_no'])->update([
@@ -526,7 +609,7 @@ class TaskQueueService
             ]);
 
             if (!$settlement['already_settled']) {
-                $this->recordDailyStats($task, $succeeded, $settlement['actual_credits']);
+                $this->recordDailyStats($task, $succeeded, $settlement['actual_credits'], $actualCost);
             }
         }
 
@@ -534,8 +617,67 @@ class TaskQueueService
     }
 
     /**
-     * 重试任务（批量任务部分失败时，仅重试失败的子任务并补充冻结对应差额积分，已成功的结果完整保留！）
+     * P1-005: 取消任务竞态处理
+     * - queued: 直接取消并立即全额退款
+     * - processing: 置为 cancel_requested + 写入 Redis 取消信号 + 仅取消未执行子任务；若无运行中子任务则立即结算
      */
+    public function cancelTask(int $tenantId, string $taskNo, bool $isAdmin = false, ?int $operatorId = null): array
+    {
+        $query = Db::name('ai_generation_task')->where('task_no', $taskNo)->whereNull('deleted_at');
+        if (!$isAdmin) {
+            $query->where('tenant_id', $tenantId);
+        }
+        $task = $query->find();
+        if (!$task) {
+            throw new BizException('任务不存在或无权操作', 40410, 404);
+        }
+        if (in_array($task['status'], ['succeeded', 'failed', 'cancelled', 'refunded'], true)) {
+            throw new BizException('当前任务已终态，无法取消', 40922, 409);
+        }
+
+        $prefix = RedisClient::prefix();
+        try {
+            $redis = RedisClient::instance();
+            $redis->setex("{$prefix}cancel:{$taskNo}", 3600, '1');
+            $redis->zrem("{$prefix}priority", $taskNo);
+        } catch (Throwable) {
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $source = $isAdmin ? 'admin' : 'user';
+        $cancelEventId = IdGenerator::generate('CNL');
+
+        if ($task['status'] === 'queued') {
+            $this->transitionTaskStatus($task, 'cancelled', $operatorId, $source, '排队中任务直接取消', $cancelEventId);
+            Db::name('ai_generation_subtask')
+                ->where('task_id', $task['id'])
+                ->where('status', 'queued')
+                ->update(['status' => 'cancelled', 'finished_at' => $now, 'updated_at' => $now]);
+            $this->recalculateTaskProgress((int)$task['id'], "cancel:{$taskNo}", true);
+        } else {
+            // processing -> cancel_requested（保留已成功子任务，取消尚未执行的 queued 子任务）
+            if ($task['status'] === 'processing') {
+                $this->transitionTaskStatus($task, 'cancel_requested', $operatorId, $source, '运行中任务请求取消，等待 Worker 确认', $cancelEventId);
+            }
+            Db::name('ai_generation_subtask')
+                ->where('task_id', $task['id'])
+                ->where('status', 'queued')
+                ->update(['status' => 'cancelled', 'finished_at' => $now, 'updated_at' => $now]);
+
+            // 若当前已无 processing 子任务，则立即完成取消结算
+            $runningSub = (int)Db::name('ai_generation_subtask')
+                ->where('task_id', $task['id'])
+                ->where('status', 'processing')
+                ->count();
+            if ($runningSub === 0) {
+                $this->recalculateTaskProgress((int)$task['id'], "cancel:{$taskNo}", true);
+            }
+        }
+
+        $this->publishProgress($taskNo, (int)$task['tenant_id']);
+        return $this->getTaskDetail((int)$task['tenant_id'], $taskNo, $isAdmin);
+    }
+
     public function retryTask(int $tenantId, int $userId, string $taskNo, bool $isAdmin = false): array
     {
         $query = Db::name('ai_generation_task')->where('task_no', $taskNo)->whereNull('deleted_at');
@@ -546,13 +688,13 @@ class TaskQueueService
         if (!$task) {
             throw new BizException('任务不存在或无权操作', 40410, 404);
         }
-        if (!in_array($task['status'], ['failed', 'partial_success', 'cancelled'], true)) {
-            throw new BizException('仅失败、部分成功或已取消的任务支持重试', 40920, 409);
+        if (!in_array($task['status'], ['failed', 'partial_success'], true)) {
+            throw new BizException('仅失败或部分成功的任务支持重试', 40920, 409);
         }
 
         $failedSubtasks = Db::name('ai_generation_subtask')
             ->where('task_id', $task['id'])
-            ->whereIn('status', ['failed', 'cancelled'])
+            ->where('status', 'failed')
             ->select()
             ->toArray();
 
@@ -566,12 +708,11 @@ class TaskQueueService
         }
 
         $now = date('Y-m-d H:i:s');
-        Db::transaction(function () use ($task, $userId, $failedSubtasks, $retryCredits, $now) {
-            // 若原冻结已结算/释放，则为本次重试重新冻结失败部分的积分
-            $creditService = new CreditService();
-            $retryTag = 'retry_' . bin2hex(random_bytes(6));
+        $outboxEventId = IdGenerator::generate('EVT');
+        $runtimeModel = (new ModelCenterService())->resolveModelRuntimeConfig((int)$task['model_id']);
 
-            // 清理原终态冻结记录索引冲突：使用新的冻结任务号或重置原冻结记录
+        Db::transaction(function () use ($task, $userId, $failedSubtasks, $retryCredits, $now, $outboxEventId, $runtimeModel, $isAdmin) {
+            $retryTag = 'retry_' . bin2hex(random_bytes(6));
             $oldFreeze = Db::name('credit_freeze')->where('task_no', $task['task_no'])->lock(true)->find();
             if ($oldFreeze && $oldFreeze['status'] !== 'frozen' && $retryCredits > 0) {
                 $account = Db::name('credit_account')->where('tenant_id', (int)$task['tenant_id'])->lock(true)->find();
@@ -608,6 +749,7 @@ class TaskQueueService
                 ]);
             }
 
+            $retrySubPayload = [];
             foreach ($failedSubtasks as $fs) {
                 Db::name('ai_generation_subtask')->where('id', $fs['id'])->update([
                     'status'        => 'queued',
@@ -616,76 +758,59 @@ class TaskQueueService
                     'retry_count'   => (int)$fs['retry_count'] + 1,
                     'updated_at'    => $now,
                 ]);
-                Db::name('task_retry_record')->insert([
-                    'task_id'         => (int)$task['id'],
-                    'subtask_id'      => (int)$fs['id'],
-                    'attempt_no'      => (int)$fs['retry_count'] + 1,
-                    'backoff_seconds' => 0,
-                    'reason'          => '用户手动触发重试失败子任务',
-                    'scheduled_at'    => $now,
-                    'executed_at'     => $now,
-                    'status'          => 'executed',
-                    'created_at'      => $now,
-                ]);
+                $retrySubPayload[] = [
+                    'subtask_id'   => (int)$fs['id'],
+                    'subtask_no'   => $fs['subtask_no'],
+                    'seq_index'    => (int)$fs['seq_index'],
+                    'slot_type'    => $fs['slot_type'],
+                    'slot_label'   => $fs['slot_label'],
+                    'sku_code'     => $fs['sku_code'],
+                    'prompt'       => $fs['prompt'],
+                    'params'       => json_decode((string)($fs['params_json'] ?? '{}'), true) ?: [],
+                    'unit_credits' => (int)$fs['unit_credits'],
+                ];
             }
 
+            $this->transitionTaskStatus($task, 'queued', $userId, $isAdmin ? 'admin' : 'user', '重试失败子任务', $outboxEventId);
             Db::name('ai_generation_task')->where('id', $task['id'])->update([
-                'status'        => 'queued',
                 'failed_count'  => 0,
                 'error_code'    => null,
                 'error_message' => null,
                 'finished_at'   => null,
                 'updated_at'    => $now,
             ]);
-            Db::name('task_queue_record')->where('task_no', $task['task_no'])->update([
-                'status'     => 'queued',
-                'last_error' => null,
+
+            $outboxPayload = [
+                'task_id'       => (int)$task['id'],
+                'task_no'       => $task['task_no'],
+                'tenant_id'     => (int)$task['tenant_id'],
+                'user_id'       => (int)$task['user_id'],
+                'task_type'     => $task['task_type'],
+                'priority'      => (int)$task['priority'],
+                'params'        => json_decode((string)$task['params_json'], true) ?: [],
+                'input_assets'  => json_decode((string)($task['input_assets_json'] ?? '[]'), true) ?: [],
+                'model_runtime' => $runtimeModel,
+                'subtasks'      => $retrySubPayload,
+                'callback_url'  => EnvLoader::get('BACKEND_CALLBACK_URL', 'http://127.0.0.1:8000/api/v1/internal/worker/callback'),
+                'enqueued_at'   => time(),
+            ];
+            Db::name('task_outbox')->insert([
+                'event_id'      => $outboxEventId,
+                'tenant_id'     => (int)$task['tenant_id'],
+                'task_id'       => (int)$task['id'],
+                'task_no'       => $task['task_no'],
+                'event_type'    => 'task.retry',
+                'payload'       => json_encode($outboxPayload, JSON_UNESCAPED_UNICODE),
+                'status'        => 'pending',
+                'retry_count'   => 0,
+                'max_retries'   => 5,
+                'next_retry_at' => $now,
+                'created_at'    => $now,
+                'updated_at'    => $now,
             ]);
         });
 
-        $this->dispatchToRedisQueue((int)$task['id'], true);
-        return $this->getTaskDetail((int)$task['tenant_id'], $taskNo, $isAdmin);
-    }
-
-    /**
-     * 取消任务：写入 Redis 取消标志，标记未完成子任务为 cancelled，并按已完成数量结算/退还剩余积分
-     */
-    public function cancelTask(int $tenantId, string $taskNo, bool $isAdmin = false): array
-    {
-        $query = Db::name('ai_generation_task')->where('task_no', $taskNo)->whereNull('deleted_at');
-        if (!$isAdmin) {
-            $query->where('tenant_id', $tenantId);
-        }
-        $task = $query->find();
-        if (!$task) {
-            throw new BizException('任务不存在或无权操作', 40410, 404);
-        }
-        if (in_array($task['status'], ['succeeded', 'failed', 'cancelled'], true)) {
-            throw new BizException('当前任务已结束，无法取消', 40922, 409);
-        }
-
-        // 通知 Redis Worker 停止执行后续子任务
-        try {
-            $prefix = RedisClient::prefix();
-            RedisClient::instance()->setex("{$prefix}cancel:{$taskNo}", 3600, '1');
-            RedisClient::instance()->zrem("{$prefix}priority", $taskNo);
-        } catch (Throwable) {
-            // ignore
-        }
-
-        $now = date('Y-m-d H:i:s');
-        Db::name('ai_generation_subtask')
-            ->where('task_id', $task['id'])
-            ->whereIn('status', ['queued', 'processing'])
-            ->update(['status' => 'cancelled', 'finished_at' => $now, 'updated_at' => $now]);
-
-        Db::name('ai_generation_task')->where('id', $task['id'])->update([
-            'status'     => 'cancelled',
-            'updated_at' => $now,
-        ]);
-
-        $this->recalculateTaskProgress((int)$task['id'], "cancel:{$taskNo}", true);
-        $this->publishProgress($taskNo, (int)$task['tenant_id']);
+        $this->dispatchOutboxEvent($outboxEventId);
         return $this->getTaskDetail((int)$task['tenant_id'], $taskNo, $isAdmin);
     }
 
@@ -702,9 +827,10 @@ class TaskQueueService
 
         $task['input_assets'] = json_decode((string)($task['input_assets_json'] ?? '[]'), true) ?: [];
         $task['params'] = json_decode((string)($task['params_json'] ?? '{}'), true) ?: [];
+        $task['price_snapshot'] = json_decode((string)($task['price_snapshot_json'] ?? 'null'), true);
         $task['subtasks'] = Db::name('ai_generation_subtask')->where('task_id', $task['id'])->order('seq_index', 'asc')->select()->toArray();
         $task['results'] = Db::name('ai_generation_result')->where('task_id', $task['id'])->order('id', 'asc')->select()->toArray();
-        $task['logs'] = Db::name('task_execution_log')->where('task_id', $task['id'])->order('id', 'desc')->limit(30)->select()->toArray();
+        $task['state_audits'] = Db::name('task_state_audit')->where('task_id', $task['id'])->order('id', 'asc')->select()->toArray();
         $task['credit_transactions'] = Db::name('credit_transaction')
             ->where('tenant_id', (int)$task['tenant_id'])
             ->where('ref_type', 'task')
@@ -716,19 +842,12 @@ class TaskQueueService
         return $task;
     }
 
-    /**
-     * 打包下载任务全部生成结果 ZIP
-     */
     public function createResultsZip(int $tenantId, string $taskNo, bool $isAdmin = false): string
     {
         $task = $this->getTaskDetail($tenantId, $taskNo, $isAdmin);
         if (empty($task['results'])) {
             throw new BizException('该任务暂无可下载的生成结果', 40411, 404);
         }
-        if (!class_exists(ZipArchive::class)) {
-            throw new BizException('服务器未启用 PHP zip 扩展', 50030, 500);
-        }
-
         $storage = new StorageService();
         $zipDir = dirname(__DIR__, 2) . '/runtime/zips';
         if (!is_dir($zipDir)) {
@@ -739,7 +858,6 @@ class TaskQueueService
         if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             throw new BizException('创建 ZIP 压缩包失败', 50031, 500);
         }
-
         $added = 0;
         foreach ($task['results'] as $idx => $res) {
             $asset = $res['asset_file_id'] ? Db::name('asset_file')->where('id', $res['asset_file_id'])->find() : null;
@@ -757,7 +875,6 @@ class TaskQueueService
             $added++;
         }
         $zip->close();
-
         if ($added === 0) {
             @unlink($zipPath);
             throw new BizException('结果文件均已丢失，无法打包下载', 40412, 404);
@@ -765,23 +882,74 @@ class TaskQueueService
         return $zipPath;
     }
 
+    /**
+     * P1-004: 校验并执行合法状态迁移，写入 task_state_audit
+     */
+    private function transitionTaskStatus(
+        array $task,
+        string $newStatus,
+        ?int $operatorId,
+        string $source,
+        string $reason,
+        ?string $eventId
+    ): void {
+        $oldStatus = (string)$task['status'];
+        if ($oldStatus === $newStatus) {
+            return;
+        }
+        $allowed = self::ALLOWED_TRANSITIONS[$oldStatus] ?? [];
+        if (!in_array($newStatus, $allowed, true)) {
+            throw new BizException("非法任务状态迁移: {$oldStatus} -> {$newStatus}", 40930, 409);
+        }
+        Db::name('ai_generation_task')->where('id', $task['id'])->update([
+            'status'     => $newStatus,
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+        $this->recordStateAudit((int)$task['tenant_id'], (int)$task['id'], (string)$task['task_no'], null, $oldStatus, $newStatus, $operatorId, $source, $reason, $eventId);
+    }
+
+    private function recordStateAudit(
+        int $tenantId,
+        int $taskId,
+        string $taskNo,
+        ?int $subtaskId,
+        string $oldStatus,
+        string $newStatus,
+        ?int $operatorId,
+        string $source,
+        string $reason,
+        ?string $eventId
+    ): void {
+        Db::name('task_state_audit')->insert([
+            'tenant_id'       => $tenantId,
+            'task_id'         => $taskId,
+            'task_no'         => $taskNo,
+            'subtask_id'      => $subtaskId,
+            'old_status'      => $oldStatus,
+            'new_status'      => $newStatus,
+            'operator_id'     => $operatorId,
+            'operator_source' => $source,
+            'reason'          => mb_substr($reason, 0, 255),
+            'event_id'        => $eventId,
+            'created_at'      => date('Y-m-d H:i:s'),
+        ]);
+    }
+
     private function buildSubtasksSpec(string $taskType, string $prompt, array $payload, string $resolution, string $aspectRatio): array
     {
         $specs = [];
-
         if ($taskType === 'product_set') {
             $slots = (array)($payload['slots'] ?? []);
             if (empty($slots)) {
-                // 智能配置默认 5 张电商套图结构
                 $platform = (string)($payload['platform'] ?? 'TikTok Shop');
                 $market = (string)($payload['market'] ?? '中国');
                 $style = (string)($payload['style'] ?? '高级轻奢');
                 $slots = [
-                    ['slot_type' => 'main', 'slot_label' => '主图', 'prompt' => "{$prompt}。高点击率电商主图，主体居中突出，{$style}风格，适配{$platform} {$market}市场"],
-                    ['slot_type' => 'selling_point', 'slot_label' => '卖点图', 'prompt' => "{$prompt}。核心卖点可视化拆解，细节工艺微距展示，{$style}风格"],
-                    ['slot_type' => 'scene', 'slot_label' => '场景图', 'prompt' => "{$prompt}。真实高品质使用场景氛围图，符合{$market}消费者审美，{$style}风格"],
-                    ['slot_type' => 'model', 'slot_label' => '模特展示图', 'prompt' => "{$prompt}。专业模特上身/手持展示图，自然光影与比例，{$style}风格"],
-                    ['slot_type' => 'promo', 'slot_label' => '促销图', 'prompt' => "{$prompt}。高转化营销促销海报构图，预留清晰文案留白区，{$style}风格"],
+                    ['slot_type' => 'main', 'slot_label' => '主图', 'prompt' => "{$prompt}。高点击率电商主图，{$style}风格，适配{$platform} {$market}市场"],
+                    ['slot_type' => 'selling_point', 'slot_label' => '卖点图', 'prompt' => "{$prompt}。核心卖点可视化拆解，{$style}风格"],
+                    ['slot_type' => 'scene', 'slot_label' => '场景图', 'prompt' => "{$prompt}。真实高品质使用场景图，{$style}风格"],
+                    ['slot_type' => 'model', 'slot_label' => '模特展示图', 'prompt' => "{$prompt}。专业模特展示图，{$style}风格"],
+                    ['slot_type' => 'promo', 'slot_label' => '促销图', 'prompt' => "{$prompt}。高转化营销促销海报构图，{$style}风格"],
                 ];
             }
             foreach ($slots as $idx => $slot) {
@@ -789,19 +957,11 @@ class TaskQueueService
                     'slot_type'  => (string)($slot['slot_type'] ?? 'main'),
                     'slot_label' => (string)($slot['slot_label'] ?? ('套图_' . ($idx + 1))),
                     'prompt'     => trim((string)($slot['prompt'] ?? $prompt)),
-                    'params'     => [
-                        'resolution'   => $resolution,
-                        'aspect_ratio' => (string)($slot['aspect_ratio'] ?? $aspectRatio),
-                        'platform'     => $payload['platform'] ?? '',
-                        'market'       => $payload['market'] ?? '',
-                        'language'     => $payload['language'] ?? '中文',
-                        'style'        => $payload['style'] ?? '',
-                    ],
+                    'params'     => ['resolution' => $resolution, 'aspect_ratio' => (string)($slot['aspect_ratio'] ?? $aspectRatio), 'style' => $payload['style'] ?? ''],
                 ];
             }
             return $specs;
         }
-
         if ($taskType === 'detail_page') {
             $sections = (array)($payload['sections'] ?? []);
             if (empty($sections)) {
@@ -814,28 +974,17 @@ class TaskQueueService
                     ['type' => 'service', 'label' => '购买理由与售后保障'],
                 ];
             }
-            $width = (int)($payload['width'] ?? 750);
-            $sectionHeight = (int)($payload['section_height'] ?? 1000);
             foreach ($sections as $idx => $sec) {
                 $label = (string)($sec['label'] ?? ('详情模块_' . ($idx + 1)));
-                $secPrompt = trim((string)($sec['prompt'] ?? "{$prompt}。详情长图第" . ($idx + 1) . "屏：{$label}，排版清晰，商业级电商视觉"));
                 $specs[] = [
                     'slot_type'  => 'detail_section',
                     'slot_label' => $label,
-                    'prompt'     => $secPrompt,
-                    'params'     => [
-                        'resolution'     => $resolution,
-                        'aspect_ratio'   => '3:4',
-                        'width'          => $width,
-                        'section_height' => $sectionHeight,
-                        'language'       => $payload['language'] ?? '中文',
-                        'section_type'   => $sec['type'] ?? 'feature',
-                    ],
+                    'prompt'     => trim((string)($sec['prompt'] ?? "{$prompt}。详情长图：{$label}")),
+                    'params'     => ['resolution' => $resolution, 'aspect_ratio' => '3:4', 'width' => (int)($payload['width'] ?? 750), 'section_height' => (int)($payload['section_height'] ?? 1000)],
                 ];
             }
             return $specs;
         }
-
         if ($taskType === 'sku_batch') {
             $skus = (array)($payload['skus'] ?? []);
             if (empty($skus)) {
@@ -849,54 +998,32 @@ class TaskQueueService
                 $color = trim((string)($sku['color'] ?? '标准色'));
                 $size = trim((string)($sku['size'] ?? '均码'));
                 $specText = trim((string)($sku['spec'] ?? ''));
-                $skuPrompt = "{$prompt}。严格保持原商品核心版型、结构与品牌细节一致，绝对不可随意改变款式；SKU编码:{$skuCode}，颜色:{$color}，尺码:{$size}" . ($specText ? "，规格:{$specText}" : '');
                 $specs[] = [
                     'slot_type'  => 'sku',
                     'slot_label' => "{$skuCode}_{$color}_{$size}",
                     'sku_code'   => $skuCode,
-                    'prompt'     => $skuPrompt,
-                    'params'     => [
-                        'resolution'      => $resolution,
-                        'aspect_ratio'    => $aspectRatio,
-                        'sku_code'        => $skuCode,
-                        'color'           => $color,
-                        'size'            => $size,
-                        'spec'            => $specText,
-                        'preserve_layout' => true,
-                    ],
+                    'prompt'     => "{$prompt}。严格保持原商品核心版型一致；SKU:{$skuCode}, 颜色:{$color}, 尺码:{$size}" . ($specText ? ", 规格:{$specText}" : ''),
+                    'params'     => ['resolution' => $resolution, 'aspect_ratio' => $aspectRatio, 'sku_code' => $skuCode, 'color' => $color, 'size' => $size],
                 ];
             }
             return $specs;
         }
-
         if ($taskType === 'video_gen') {
             $specs[] = [
                 'slot_type'  => 'video',
                 'slot_label' => 'AI商品展示视频',
                 'prompt'     => $prompt,
-                'params'     => [
-                    'resolution'   => $resolution,
-                    'aspect_ratio' => $aspectRatio,
-                    'duration'     => (int)($payload['duration'] ?? 5),
-                    'video_mode'   => (string)($payload['video_mode'] ?? 'image_to_video'),
-                ],
+                'params'     => ['resolution' => $resolution, 'aspect_ratio' => $aspectRatio, 'duration' => (int)($payload['duration'] ?? 5)],
             ];
             return $specs;
         }
-
-        // image_gen / replicate
         $count = max(1, min(8, (int)($payload['count'] ?? 1)));
         for ($i = 0; $i < $count; $i++) {
             $specs[] = [
                 'slot_type'  => $taskType === 'replicate' ? 'replicate' : 'main',
                 'slot_label' => ($taskType === 'replicate' ? '复刻创意_' : '生成图_') . ($i + 1),
                 'prompt'     => $prompt,
-                'params'     => [
-                    'resolution'   => $resolution,
-                    'aspect_ratio' => $aspectRatio,
-                    'quality'      => (string)($payload['quality'] ?? 'high'),
-                    'seed_offset'  => $i,
-                ],
+                'params'     => ['resolution' => $resolution, 'aspect_ratio' => $aspectRatio, 'quality' => (string)($payload['quality'] ?? 'high')],
             ];
         }
         return $specs;
@@ -915,34 +1042,19 @@ class TaskQueueService
         return "[{$prefix}] " . mb_substr($prompt, 0, 48);
     }
 
-    private function appendLog(int $taskId, ?int $subtaskId, string $taskNo, string $workerId, string $level, string $event, string $msg): void
-    {
-        Db::name('task_execution_log')->insert([
-            'task_id'    => $taskId,
-            'subtask_id' => $subtaskId,
-            'task_no'    => $taskNo,
-            'worker_id'  => $workerId,
-            'level'      => $level,
-            'event'      => $event,
-            'message'    => $msg,
-            'created_at' => date('Y-m-d H:i:s'),
-        ]);
-    }
-
     private function logModelCall(array $task, array $data, bool $ok): void
     {
         $cost = (float)($data['estimated_cost'] ?? 0);
         $latency = (int)($data['latency_ms'] ?? 0);
-        $providerCode = (string)($data['provider_code'] ?? 'unknown');
         Db::name('ai_model_call_log')->insert([
             'tenant_id'        => (int)$task['tenant_id'],
             'user_id'          => (int)$task['user_id'],
             'task_no'          => $task['task_no'],
-            'provider_code'    => $providerCode,
+            'provider_code'    => (string)($data['provider_code'] ?? 'unknown'),
             'model_code'       => $task['model_code'],
             'call_type'        => $task['task_type'] === 'video_gen' ? 'video_gen' : 'image_gen',
             'request_payload'  => json_encode(['subtask_no' => $data['subtask_no'] ?? null]),
-            'response_summary' => json_encode(['status' => $ok ? 'ok' : 'failed']),
+            'response_summary' => json_encode(['status' => $ok ? 'ok' : 'failed', 'cost_is_estimated' => true]),
             'http_status'      => $ok ? 200 : (int)($data['http_status'] ?? 500),
             'latency_ms'       => $latency,
             'estimated_cost'   => $cost,
@@ -951,7 +1063,6 @@ class TaskQueueService
             'error_message'    => $ok ? null : ($data['error_message'] ?? null),
             'created_at'       => date('Y-m-d H:i:s'),
         ]);
-
         $today = date('Y-m-d');
         Db::execute(
             "INSERT INTO statistics_model_cost (stat_date, model_code, call_count, success_count, total_cost, avg_latency_ms)
@@ -965,7 +1076,7 @@ class TaskQueueService
         );
     }
 
-    private function recordDailyStats(array $task, int $succeededCount, int $actualCredits): void
+    private function recordDailyStats(array $task, int $succeededCount, int $actualCredits, float $modelCost): void
     {
         $today = date('Y-m-d');
         $isVideo = $task['task_type'] === 'video_gen';
@@ -974,26 +1085,16 @@ class TaskQueueService
         $taskSuccess = $succeededCount > 0 ? 1 : 0;
 
         Db::execute(
-            "INSERT INTO statistics_daily (stat_date, tasks_total, tasks_succeeded, images_generated, videos_generated, credits_consumed)
-             VALUES (?, 1, ?, ?, ?, ?)
+            "INSERT INTO statistics_daily (stat_date, tasks_total, tasks_succeeded, images_generated, videos_generated, credits_consumed, ai_model_cost)
+             VALUES (?, 1, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                tasks_total = tasks_total + 1,
                tasks_succeeded = tasks_succeeded + VALUES(tasks_succeeded),
                images_generated = images_generated + VALUES(images_generated),
                videos_generated = videos_generated + VALUES(videos_generated),
-               credits_consumed = credits_consumed + VALUES(credits_consumed)",
-            [$today, $taskSuccess, $imgDelta, $vidDelta, $actualCredits]
-        );
-
-        Db::execute(
-            "INSERT INTO statistics_tenant_usage (stat_date, tenant_id, tasks_count, images_count, videos_count, credits_consumed)
-             VALUES (?, ?, 1, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE
-               tasks_count = tasks_count + 1,
-               images_count = images_count + VALUES(images_count),
-               videos_count = videos_count + VALUES(videos_count),
-               credits_consumed = credits_consumed + VALUES(credits_consumed)",
-            [$today, (int)$task['tenant_id'], $imgDelta, $vidDelta, $actualCredits]
+               credits_consumed = credits_consumed + VALUES(credits_consumed),
+               ai_model_cost = ai_model_cost + VALUES(ai_model_cost)",
+            [$today, $taskSuccess, $imgDelta, $vidDelta, $actualCredits, $modelCost]
         );
     }
 
@@ -1008,7 +1109,6 @@ class TaskQueueService
                 RedisClient::instance()->publish("tide:progress:tenant:{$tenantId}", json_encode($task, JSON_UNESCAPED_UNICODE));
             }
         } catch (Throwable) {
-            // ignore
         }
     }
 }

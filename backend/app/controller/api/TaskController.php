@@ -5,6 +5,7 @@ namespace app\controller\api;
 
 use app\common\ApiResponse;
 use app\common\BizException;
+use app\service\DownloadTokenService;
 use app\service\TaskQueueService;
 use think\facade\Db;
 use think\Request;
@@ -72,7 +73,7 @@ class TaskController
 
     public function cancel(Request $request, string $id): Response
     {
-        $detail = (new TaskQueueService())->cancelTask((int)$request->tenantId, $id, false);
+        $detail = (new TaskQueueService())->cancelTask((int)$request->tenantId, $id, false, (int)$request->userId);
         return ApiResponse::success($detail, '任务已取消');
     }
 
@@ -118,11 +119,50 @@ class TaskController
     }
 
     /**
-     * SSE 实时推送当前租户活跃任务进度（自动推送 20 秒后平滑重连）
+     * P1-012: 签发任务 ZIP 一次性下载凭证
+     */
+    public function createDownloadToken(Request $request, string $id): Response
+    {
+        (new TaskQueueService())->getTaskDetail((int)$request->tenantId, $id, false);
+        $issued = (new DownloadTokenService())->issue((int)$request->tenantId, (int)$request->userId, 'task_zip', $id, 60, 1);
+        return ApiResponse::success([
+            'token_id'     => $issued['token_id'],
+            'token'        => $issued['token'],
+            'expires_at'   => $issued['expires_at'],
+            'download_url' => "/api/v1/downloads/task/{$id}?dt={$issued['token']}",
+        ]);
+    }
+
+    public function serveSignedZip(Request $request, string $id): Response
+    {
+        $dt = (string)$request->get('dt', '');
+        $claim = (new DownloadTokenService())->consume($dt, 'task_zip', $id);
+        $zipPath = (new TaskQueueService())->createResultsZip($claim['tenant_id'], $id, false);
+        return download($zipPath, "{$id}_results.zip");
+    }
+
+    /**
+     * P1-012: 签发短时 SSE 流授权凭证（取代 URL 传递长期 JWT）
+     */
+    public function createStreamToken(Request $request): Response
+    {
+        $issued = (new DownloadTokenService())->issue((int)$request->tenantId, (int)$request->userId, 'task_stream', 'tenant_' . $request->tenantId, 120, 3);
+        return ApiResponse::success([
+            'token'      => $issued['token'],
+            'expires_at' => $issued['expires_at'],
+            'stream_url' => "/api/v1/tasks/stream?st={$issued['token']}&tid={$request->tenantId}",
+        ]);
+    }
+
+    /**
+     * SSE 实时推送当前租户活跃任务进度（使用短时 st 授权凭证而非长期 JWT）
      */
     public function stream(Request $request): void
     {
-        $tenantId = (int)$request->tenantId;
+        $st = (string)$request->get('st', '');
+        $tid = (int)$request->get('tid', 0);
+        $claim = (new DownloadTokenService())->consume($st, 'task_stream', 'tenant_' . $tid);
+        $tenantId = (int)$claim['tenant_id'];
         $taskNo = trim((string)$request->get('task_no', ''));
         header('Content-Type: text/event-stream');
         header('Cache-Control: no-cache');

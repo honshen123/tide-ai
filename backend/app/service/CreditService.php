@@ -10,17 +10,22 @@ use think\facade\Db;
 class CreditService
 {
     /**
-     * 服务端动态计算任务预计积分，严禁信任前端传入的积分金额
+     * P1-007: 严格精确价格匹配（模型ID + 任务类型 + 分辨率 必须全部精确命中，禁止回退其他分辨率或 10 积分兜底）
      */
-    public function estimate(int $modelId, string $taskType, string $resolution, int $quantity): array
-    {
+    public function estimate(
+        int $modelId,
+        string $taskType,
+        string $resolution,
+        int $quantity,
+        int $durationSeconds = 5
+    ): array {
         $quantity = max(1, min(100, $quantity));
         $model = Db::name('ai_model')->where('id', $modelId)->where('status', 1)->find();
         if (!$model) {
             throw new BizException('所选AI模型不存在或已停用', 40401, 404);
         }
 
-        // 优先匹配精确 (model_id, task_type, resolution) -> (model_id, 'default', resolution) -> fallback
+        // 严格精确匹配 (model_id, task_type, resolution)
         $price = Db::name('ai_model_price')
             ->where('model_id', $modelId)
             ->where('task_type', $taskType)
@@ -29,37 +34,57 @@ class CreditService
             ->find();
 
         if (!$price) {
-            $price = Db::name('ai_model_price')
-                ->where('model_id', $modelId)
-                ->where('task_type', 'default')
-                ->where('resolution', $resolution)
-                ->where('status', 1)
-                ->find();
-        }
-        if (!$price) {
-            $price = Db::name('ai_model_price')
-                ->where('model_id', $modelId)
-                ->where('status', 1)
-                ->order('credits_per_unit', 'asc')
-                ->find();
+            throw new BizException(
+                "缺少模型精确价格配置 (model={$model['model_code']}, task_type={$taskType}, resolution={$resolution})，系统已拒绝创建任务",
+                42280,
+                422
+            );
         }
 
-        $unitCredits = $price ? (int)$price['credits_per_unit'] : 10;
-        $providerUnitCost = $price ? (float)$price['provider_unit_cost'] : 0.15;
+        $unitCredits = (int)$price['credits_per_unit'];
+        if ($unitCredits <= 0) {
+            throw new BizException('模型单价配置无效（必须大于 0）', 42281, 422);
+        }
 
-        // 特殊任务系数（详情长图/套图仍按实际产出张数计费，此处保证准确透明）
-        $totalCredits = $unitCredits * $quantity;
+        $providerUnitCost = (float)$price['provider_unit_cost'];
+        $billingUnits = $quantity;
+        if ($taskType === 'video_gen') {
+            // 视频按每 5 秒为 1 计费单位向上取整
+            $durationFactor = max(1, (int)ceil(max(1, $durationSeconds) / 5));
+            $billingUnits = $quantity * $durationFactor;
+        }
+
+        $totalCredits = $unitCredits * $billingUnits;
+        $estimatedModelCost = round($providerUnitCost * $billingUnits, 4);
+        $priceVersion = 'pv_' . $price['id'] . '_' . strtotime((string)$price['updated_at']);
 
         return [
-            'model_id'           => (int)$model['id'],
-            'model_code'         => $model['model_code'],
-            'model_name'         => $model['display_name'],
-            'task_type'          => $taskType,
-            'resolution'         => $resolution,
-            'quantity'           => $quantity,
-            'unit_credits'       => $unitCredits,
-            'total_credits'      => $totalCredits,
-            'provider_unit_cost' => $providerUnitCost,
+            'model_id'             => (int)$model['id'],
+            'model_code'           => $model['model_code'],
+            'model_name'           => $model['display_name'],
+            'task_type'            => $taskType,
+            'resolution'           => $resolution,
+            'quantity'             => $quantity,
+            'billing_units'        => $billingUnits,
+            'unit_credits'         => $unitCredits,
+            'total_credits'        => $totalCredits,
+            'provider_unit_cost'   => $providerUnitCost,
+            'estimated_model_cost' => $estimatedModelCost,
+            'cost_is_estimated'    => true,
+            'price_version'        => $priceVersion,
+            'price_snapshot'       => [
+                'price_id'           => (int)$price['id'],
+                'price_version'      => $priceVersion,
+                'model_code'         => $model['model_code'],
+                'task_type'          => $taskType,
+                'resolution'         => $resolution,
+                'unit_credits'       => $unitCredits,
+                'billing_units'      => $billingUnits,
+                'total_credits'      => $totalCredits,
+                'provider_unit_cost' => $providerUnitCost,
+                'platform_fee_rate'  => (float)$price['platform_fee_rate'],
+                'captured_at'        => date('Y-m-d H:i:s'),
+            ],
         ];
     }
 
@@ -90,9 +115,6 @@ class CreditService
         ];
     }
 
-    /**
-     * 在当前事务中冻结积分（支持幂等与并发安全行锁 FOR UPDATE）
-     */
     public function freezeForTask(
         int $tenantId,
         int $userId,
@@ -104,7 +126,6 @@ class CreditService
             return ['freeze_no' => '', 'frozen_amount' => 0];
         }
 
-        // 幂等检查：相同任务若已冻结则直接返回
         $existingFreeze = Db::name('credit_freeze')->where('task_no', $taskNo)->find();
         if ($existingFreeze) {
             return $existingFreeze;
@@ -168,9 +189,6 @@ class CreditService
         return ['freeze_no' => $freezeNo, 'frozen_amount' => $amount];
     }
 
-    /**
-     * 任务结束/取消后结算实际积分并退还多余冻结积分（完全幂等，防止重复结算或重复退款）
-     */
     public function settleTask(
         string $taskNo,
         int $actualCredits,
@@ -184,7 +202,6 @@ class CreditService
             }
 
             if ($freeze['status'] !== 'frozen') {
-                // 幂等保护：已结算过的任务不允许重复扣款或重复退款
                 return [
                     'actual_credits'   => (int)$freeze['settled_amount'],
                     'refunded_credits' => (int)$freeze['released_amount'],
@@ -279,9 +296,6 @@ class CreditService
         });
     }
 
-    /**
-     * 增加积分（注册赠送、签到、充值、套餐赠送、活动赠送）
-     */
     public function grantCredits(
         int $tenantId,
         ?int $userId,
@@ -340,9 +354,6 @@ class CreditService
         });
     }
 
-    /**
-     * 管理员人工调账（支持增减，严禁负余额，不可篡改历史流水，仅追加新流水）
-     */
     public function adminAdjust(int $tenantId, int $adminUserId, int $delta, string $remark): array
     {
         if ($delta === 0) {
@@ -381,7 +392,7 @@ class CreditService
                 $frozen,
                 'admin',
                 $refNo,
-                $remark ?: '管理员积分调整',
+                "[操作员UID:{$adminUserId}] " . ($remark ?: '管理员积分调整'),
                 "admin_adj:{$refNo}"
             );
             return [
@@ -392,6 +403,67 @@ class CreditService
                 'adjustment_ref_no' => $refNo,
             ];
         });
+    }
+
+    /**
+     * P1-008: 积分账本一致性对账校验
+     */
+    public function reconcileAccount(int $tenantId): array
+    {
+        $acc = $this->getAccount($tenantId);
+        $activeFrozenSum = (int)Db::name('credit_freeze')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'frozen')
+            ->sum('frozen_amount');
+        $lastTx = Db::name('credit_transaction')
+            ->where('tenant_id', $tenantId)
+            ->order('id', 'desc')
+            ->find();
+
+        $balanceMatchesLastTx = $lastTx ? ((int)$lastTx['balance_after'] === $acc['available_credits']) : true;
+        $frozenMatchesActive = ($activeFrozenSum === $acc['frozen_credits']);
+
+        return [
+            'tenant_id'               => $tenantId,
+            'available_credits'       => $acc['available_credits'],
+            'frozen_credits'          => $acc['frozen_credits'],
+            'active_freeze_sum'       => $activeFrozenSum,
+            'last_tx_balance_after'   => $lastTx ? (int)$lastTx['balance_after'] : $acc['available_credits'],
+            'is_consistent'           => $balanceMatchesLastTx && $frozenMatchesActive,
+            'balance_matches_last_tx' => $balanceMatchesLastTx,
+            'frozen_matches_active'   => $frozenMatchesActive,
+            'checked_at'              => date('Y-m-d H:i:s'),
+        ];
+    }
+
+    /**
+     * P1-008: 账单流水 CSV 导出
+     */
+    public function exportTransactionsCsv(int $tenantId): string
+    {
+        $rows = Db::name('credit_transaction')
+            ->where('tenant_id', $tenantId)
+            ->order('id', 'desc')
+            ->limit(2000)
+            ->select()
+            ->toArray();
+        $lines = ["\xEF\xBB\xBF流水号,类型,变动积分,变动前可用,变动后可用,变动后冻结,关联单号,备注,时间"];
+        foreach ($rows as $r) {
+            $remark = str_replace(['"', "\r", "\n"], ['""', ' ', ' '], (string)$r['remark']);
+            $lines[] = sprintf(
+                '%s,%s,%d,%d,%d,%d,%s,"%s",%s',
+                $r['tx_no'],
+                $r['tx_type'],
+                (int)$r['amount'],
+                (int)$r['balance_before'],
+                (int)$r['balance_after'],
+                (int)$r['frozen_after'],
+                (string)$r['ref_no'],
+                $remark,
+                $r['created_at']
+            );
+        }
+        return implode("\n", $lines);
     }
 
     private function recordTransaction(

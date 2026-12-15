@@ -76,5 +76,14 @@ $runSqlFile = static function (PDO $pdo, string $path): void {
 $runSqlFile($pdo, __DIR__ . '/schema.sql');
 $runSqlFile($pdo, __DIR__ . '/seeds.sql');
 
+$migrationFiles = glob(__DIR__ . '/migrations/*.sql') ?: [];
+sort($migrationFiles);
+foreach ($migrationFiles as $mf) {
+    if (str_ends_with($mf, '_rollback.sql')) {
+        continue;
+    }
+    $runSqlFile($pdo, $mf);
+}
+
 $tables = $pdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN);
 echo "[Migrate] Done! Total tables in `{$dbName}`: " . count($tables) . "\n";
