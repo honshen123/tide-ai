@@ -210,16 +210,142 @@ def test_worker_atomic_claim_lease_renewal_and_crash_recovery():
         worker.redis.hdel(f"{prefix}payloads", task_no)
 
 
-def test_worker_callback_failure_persists_to_cb_pending():
+def test_worker_callback_failure_persists_to_outbox(tmp_path):
+    """P1-013: 回调失败持久化写入 SQLite Outbox，支持指数退避、死信及人工恢复"""
+    from app.workers.callback_outbox import CallbackOutboxStore
+
+    store = CallbackOutboxStore(db_path=str(tmp_path / "cb_outbox.db"))
     worker = TideQueueWorker(worker_id="worker-cb-test")
-    cb_key = f"{worker.prefix}cb_pending"
-    before = worker.redis.llen(cb_key)
-    ok = worker.send_callback_reliable("http://127.0.0.1:19999/unreachable", {"event": "task_finished", "task_no": "TSK_CB_TEST"})
-    assert ok is False
-    after = worker.redis.llen(cb_key)
-    assert after == before + 1
-    # Clean up our test entry
-    worker.redis.rpop(cb_key)
+    worker.outbox = store
+
+    ev_id = f"ev_cb_{int(time.time() * 1000)}"
+    store.enqueue(
+        event_id=ev_id,
+        task_no="TSK_CB_TEST",
+        target_url="http://127.0.0.1:19999/unreachable",
+        payload={"event": "task_finished", "event_id": ev_id, "task_no": "TSK_CB_TEST"},
+        max_retries=2,
+    )
+    # 幂等去重：相同 event_id 不会重复入表
+    assert store.enqueue(
+        event_id=ev_id,
+        task_no="TSK_CB_TEST",
+        target_url="http://127.0.0.1:19999/unreachable",
+        payload={"event": "task_finished", "event_id": ev_id, "task_no": "TSK_CB_TEST"},
+        max_retries=2,
+    ) is False
+
+    # 第一次发送失败 -> 保留 pending + retry_count=1 + 记录 last_error
+    sent, failed = worker.flush_pending_callbacks(max_items=5)
+    assert sent == 0 and failed == 1
+    rec = store.get_by_event_id(ev_id)
+    assert rec is not None
+    assert rec["status"] == "pending"
+    assert rec["retry_count"] == 1
+    assert rec["last_error"] != ""
+
+    # 第二次失败达到 max_retries=2 -> 进入 dead_letter
+    store.mark_failed(ev_id, "simulated second failure")
+    rec2 = store.get_by_event_id(ev_id)
+    assert rec2["status"] == "dead_letter"
+
+    # 人工恢复死信 -> 状态回到 pending
+    assert store.recover_dead_letter(ev_id) is True
+    rec3 = store.get_by_event_id(ev_id)
+    assert rec3["status"] == "pending"
+    assert rec3["retry_count"] == 0
+
+    # 双 Worker 并发领取同一到期回调 -> 仅允许一个 Worker 领到
+    claim_a = store.claim_due("worker-A", limit=10, lock_seconds=60)
+    claim_b = store.claim_due("worker-B", limit=10, lock_seconds=60)
+    assert len(claim_a) == 1
+    assert len(claim_b) == 0
+
+
+def test_p1014_worker_atomic_concurrency_control():
+    """P1-014: 全局/租户/模型三级并发配额 Redis Lua 原子申请、超限全回滚、幂等释放与过期恢复"""
+    worker = TideQueueWorker(worker_id="worker-conc-test")
+    tenant_id = 998877
+    other_tenant = 998878
+    model_code = "test-model-conc"
+    keys = (
+        f"{worker.prefix}slots:global",
+        f"{worker.prefix}slots:tenant:{tenant_id}",
+        f"{worker.prefix}slots:tenant:{other_tenant}",
+        f"{worker.prefix}slots:model:{model_code}",
+    )
+    for k in keys:
+        worker.redis.delete(k)
+
+    try:
+        # 1. 租户配额 = 2, 模型配额 = 2, 全局 = 5
+        tok1 = worker.acquire_concurrency(tenant_id, model_code, model_limit=2, tenant_limit=2, global_limit=5, slot_ttl=60)
+        tok2 = worker.acquire_concurrency(tenant_id, model_code, model_limit=2, tenant_limit=2, global_limit=5, slot_ttl=60)
+        assert tok1 is not None and tok2 is not None
+
+        # 2. 第三个申请触及租户上限 -> 原子拒绝，且不能残留任何槽位
+        tok3 = worker.acquire_concurrency(tenant_id, model_code, model_limit=2, tenant_limit=2, global_limit=5, slot_ttl=60)
+        assert tok3 is None
+        snap = worker.get_concurrency_snapshot(tenant_id, model_code)
+        assert snap["tenant"] == 2
+        assert snap["model"] == 2
+
+        # 3. 不同租户申请同一模型 -> 触及模型上限 (model_limit=2) -> 原子拒绝且不污染新租户计数
+        tok4 = worker.acquire_concurrency(other_tenant, model_code, model_limit=2, tenant_limit=2, global_limit=5, slot_ttl=60)
+        assert tok4 is None
+        assert worker.get_concurrency_snapshot(other_tenant, model_code)["tenant"] == 0
+
+        # 4. 重复释放配额幂等，计数最终归零
+        worker.release_concurrency(tenant_id, model_code, tok1)
+        worker.release_concurrency(tenant_id, model_code, tok1)  # 重复释放
+        worker.release_concurrency(tenant_id, model_code, tok2)
+        snap_after = worker.get_concurrency_snapshot(tenant_id, model_code)
+        assert snap_after["tenant"] == 0
+        assert snap_after["model"] == 0
+
+        # 5. 模拟 Worker 宕机后槽位过期 -> 自动回收允许新任务进入
+        expired_score = time.time() - 5
+        worker.redis.zadd(f"{worker.prefix}slots:tenant:{tenant_id}", {"dead-tok": expired_score})
+        worker.redis.zadd(f"{worker.prefix}slots:model:{model_code}", {"dead-tok": expired_score})
+        tok5 = worker.acquire_concurrency(tenant_id, model_code, model_limit=1, tenant_limit=1, global_limit=5, slot_ttl=60)
+        assert tok5 is not None
+        worker.release_concurrency(tenant_id, model_code, tok5)
+    finally:
+        for k in keys:
+            worker.redis.delete(k)
+
+
+def test_p1016_atomic_lease_recovery_prevents_duplicate_and_skips_completed():
+    """P1-016: Lua 原子租约恢复防止双 Worker 重复恢复，并跳过已完成任务"""
+    w1 = TideQueueWorker(worker_id="worker-rec-1")
+    w2 = TideQueueWorker(worker_id="worker-rec-2")
+    prefix = w1.prefix
+    t_active = f"TSK_REC_ACT_{int(time.time() * 1000)}"
+    t_done = f"TSK_REC_DONE_{int(time.time() * 1000)}"
+    try:
+        # 1. 活跃任务租约已过期 -> 两个 Worker 竞争恢复，总计仅恢复 1 次
+        w1.redis.hset(f"{prefix}payloads", t_active, json.dumps({"task_no": t_active}))
+        w1.redis.zadd(f"{prefix}leased", {t_active: time.time() - 15})
+        r1 = w1.recover_stale_leases()
+        r2 = w2.recover_stale_leases()
+        assert r1 + r2 == 1
+        assert int(w1.redis.hget(f"{prefix}recovery_counts", t_active) or 0) == 1
+        assert w1.redis.zscore(f"{prefix}priority", t_active) is not None
+
+        # 2. 已完成任务即便租约集合残留，也绝不会重新入队
+        w1.redis.sadd(f"{prefix}completed", t_done)
+        w1.redis.hset(f"{prefix}payloads", t_done, json.dumps({"task_no": t_done}))
+        w1.redis.zadd(f"{prefix}leased", {t_done: time.time() - 15})
+        assert w1.recover_stale_leases() == 0
+        assert w1.redis.zscore(f"{prefix}priority", t_done) is None
+    finally:
+        for t in (t_active, t_done):
+            w1.redis.zrem(f"{prefix}priority", t)
+            w1.redis.zrem(f"{prefix}leased", t)
+            w1.redis.delete(f"{prefix}lease:{t}")
+            w1.redis.hdel(f"{prefix}payloads", t)
+            w1.redis.hdel(f"{prefix}recovery_counts", t)
+            w1.redis.srem(f"{prefix}completed", t)
 
 
 def test_stage9_sku_excel_template_and_row_validation():
@@ -235,9 +361,14 @@ def test_stage9_sku_excel_template_and_row_validation():
     assert ok_parse.json()["valid_rows"] == 3
     assert ok_parse.json()["error_rows"] == 0
 
-    # 3. Parse CSV with duplicate SKU and missing color -> exact error row numbers reported
+    # 3. Parse CSV with quoted comma (csv stdlib), duplicate SKU, missing color & formula injection
     import base64 as _b64
-    bad_csv = "sku_code,color,size,spec\nSKU-1,Red,M,cotton\nSKU-1,,L,cotton\n,Blue,S,cotton\n"
+    bad_csv = (
+        'sku_code,color,size,spec\n'
+        'SKU-1,"Midnight, Blue",M,"100% cotton, breathable"\n'
+        'SKU-1,,L,cotton\n'
+        '=CMD|\' /C calc\'!A0,Red,S,danger\n'
+    )
     bad_parse = _signed_post(
         "/internal/sku/parse-excel",
         {"filename": "bad.csv", "content_b64": _b64.b64encode(bad_csv.encode("utf-8")).decode("ascii")},
@@ -245,6 +376,34 @@ def test_stage9_sku_excel_template_and_row_validation():
     assert bad_parse.status_code == 200
     data = bad_parse.json()
     assert data["valid_rows"] == 1
+    assert data["rows"][0]["color"] == "Midnight, Blue"
     assert data["error_rows"] == 2
     assert data["errors"][0]["row_no"] == 3
     assert data["errors"][1]["row_no"] == 4
+    assert any("公式注入" in e for e in data["errors"][1]["messages"])
+
+    # 4. P1-017: Fake .xlsx (non-ZIP header) rejected with 422
+    fake_xlsx = _signed_post(
+        "/internal/sku/parse-excel",
+        {"filename": "fake.xlsx", "content_b64": _b64.b64encode(b"NOT_A_ZIP_FILE").decode("ascii")},
+    )
+    assert fake_xlsx.status_code == 422
+
+    # 5. P1-017: ZIP bomb (uncompressed > 20MB) rejected with 413
+    import io as _io
+    import zipfile as _zf
+    zbuf = _io.BytesIO()
+    with _zf.ZipFile(zbuf, "w", compression=_zf.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("xl/bomb.xml", "A" * (22 * 1024 * 1024))
+    bomb_resp = _signed_post(
+        "/internal/sku/parse-excel",
+        {"filename": "bomb.xlsx", "content_b64": _b64.b64encode(zbuf.getvalue()).decode("ascii")},
+    )
+    assert bomb_resp.status_code == 413
+
+    # 6. P1-017: Error export neutralizes formula cells with leading single quote
+    exp_resp = _signed_post("/internal/sku/export-errors", {"errors": data["errors"]})
+    assert exp_resp.status_code == 200
+    csv_out = _b64.b64decode(exp_resp.json()["content_b64"]).decode("utf-8-sig")
+    assert "'=CMD|" in csv_out

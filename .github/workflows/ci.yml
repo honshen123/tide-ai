@@ -31,37 +31,69 @@ jobs:
         with:
           php-version: "8.3"
           extensions: pdo_mysql, mbstring, zip, gd, bcmath
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system libs for OpenCV & Python AI dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+          python -m pip install --upgrade pip
+          python -m pip install -r ai-service/requirements.txt
       - name: Composer validate & install
         working-directory: backend
         run: |
-          composer validate --strict || true
+          composer validate --no-check-publish || true
           composer install --no-interaction --prefer-dist
-      - name: Database schema & V1.1 migration check
+      - name: Database schema & V1.1.1 migration check
         env:
+          APP_ENV: testing
           DB_HOST: 127.0.0.1
           DB_PORT: 3306
           DB_DATABASE: tide_ai
           DB_USERNAME: root
           DB_PASSWORD: ci_ephemeral_db_pass
         run: php backend/database/migrate.php --fresh
-      - name: Start PHP & AI services for integration tests
+      - name: Start PHP & AI services with readiness checks and run PHPUnit
         env:
           APP_ENV: testing
+          APP_DEBUG: "true"
+          APP_KEY: ci_ephemeral_aes_key_32bytes_minimum_length_ok
           DB_HOST: 127.0.0.1
+          DB_PORT: 3306
           DB_DATABASE: tide_ai
           DB_USERNAME: root
           DB_PASSWORD: ci_ephemeral_db_pass
           REDIS_HOST: 127.0.0.1
-          JWT_SECRET: ${{ runner.temp }}_ci_ephemeral_jwt_secret_key_32bytes_min
-          INTERNAL_SERVICE_SECRET: ${{ runner.temp }}_ci_ephemeral_hmac_secret_32bytes_min
-          PAYMENT_SANDBOX_SECRET: ${{ runner.temp }}_ci_ephemeral_pay_secret_32bytes_min
-          STORAGE_LOCAL_ROOT: ${{ github.workspace }}/backend/storage/uploads
+          REDIS_PORT: 6379
+          JWT_SECRET: ci_ephemeral_jwt_secret_key_32bytes_minimum_length
+          INTERNAL_SERVICE_SECRET: ci_ephemeral_hmac_secret_32bytes_minimum_length
+          PAYMENT_SANDBOX_SECRET: ci_ephemeral_pay_secret_32bytes_minimum_length
+          AI_SERVICE_URL: http://127.0.0.1:8001
+          BACKEND_CALLBACK_URL: http://127.0.0.1:8000/api/v1/internal/worker/callback
+          STORAGE_LOCAL_ROOT: ${{ runner.temp }}/tide_uploads
+          STORAGE_PUBLIC_BASE_URL: http://127.0.0.1:8000/storage
         run: |
-          python3 -m pip install -r ai-service/requirements.txt
+          mkdir -p "$STORAGE_LOCAL_ROOT"
           (cd backend && php -S 127.0.0.1:8000 -t public public/router.php >/tmp/php.log 2>&1 &)
           (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8001 >/tmp/ai.log 2>&1 &)
-          (cd ai-service && python3 -m app.workers.queue_worker >/tmp/worker.log 2>&1 &)
-          sleep 4
+          (cd ai-service && python -m app.workers.queue_worker >/tmp/worker.log 2>&1 &)
+
+          # 真实健康探针就绪检查（禁止盲目 sleep）
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/api/v1/health | grep -q '"healthy"' && \
+               curl -fsS http://127.0.0.1:8001/health | grep -q '"healthy"'; then
+              echo "Both PHP backend and Python AI service are healthy!"
+              break
+            fi
+            sleep 1
+          done
+          if ! curl -fsS http://127.0.0.1:8000/api/v1/health || ! curl -fsS http://127.0.0.1:8001/health; then
+            echo "=== PHP LOG ==="; cat /tmp/php.log || true
+            echo "=== AI LOG ==="; cat /tmp/ai.log || true
+            echo "=== WORKER LOG ==="; cat /tmp/worker.log || true
+            exit 1
+          fi
+
           cd backend && ./vendor/bin/phpunit --testdox
 
   python-ai-ci:
@@ -71,14 +103,18 @@ jobs:
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=10s --health-timeout=3s --health-retries=5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install Python deps & linters
+      - name: Install system libs & Python deps
         run: |
-          pip install -r ai-service/requirements.txt ruff pip-audit
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+          python -m pip install --upgrade pip
+          python -m pip install -r ai-service/requirements.txt ruff
       - name: Ruff static lint check
         working-directory: ai-service
         run: ruff check app tests
@@ -87,8 +123,12 @@ jobs:
         env:
           APP_ENV: testing
           REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+          STORAGE_LOCAL_ROOT: ${{ runner.temp }}/tide_py_uploads
           INTERNAL_SERVICE_SECRET: ci_ephemeral_python_pytest_secret_32bytes_min
-        run: pytest -v
+        run: |
+          mkdir -p "$STORAGE_LOCAL_ROOT"
+          python -m pytest -v
 
   frontend-vue-ci:
     name: Vue TypeScript, Vitest & Production Build

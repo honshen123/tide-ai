@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
-from io import BytesIO
+import csv
+import zipfile
+from io import BytesIO, StringIO
 from typing import Any, Dict, List, Optional
 
 import openpyxl
@@ -65,6 +67,32 @@ class ImageAnalyzeRequest(BaseModel):
 class SkuExcelParseRequest(BaseModel):
     filename: str
     content_b64: str
+
+
+class SkuErrorExportRequest(BaseModel):
+    errors: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+SKU_MAX_FILE_BYTES = 5 * 1024 * 1024
+SKU_MAX_UNZIPPED_BYTES = 20 * 1024 * 1024
+SKU_MAX_ROWS = 500
+SKU_MAX_COLS = 20
+SKU_MAX_CELL_LEN = 200
+FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
+
+
+def _has_formula_injection(val: str) -> bool:
+    if not val:
+        return False
+    if val[0] in FORMULA_PREFIXES:
+        return True
+    if val.startswith("-") and len(val) > 1 and not val[1].isdigit():
+        return True
+    return False
+
+
+def _sanitize_for_csv_export(val: str) -> str:
+    return f"'{val}" if _has_formula_injection(val) else val
 
 
 @app.get("/health")
@@ -151,17 +179,45 @@ def sku_parse_excel(
     req: SkuExcelParseRequest,
     _service_id: str = Depends(verify_internal_service_auth),
 ) -> Dict[str, Any]:
-    """第九阶段: 解析 .xlsx / .csv SKU 表格并执行逐行数据校验与错误行定位"""
-    raw = base64.b64decode(req.content_b64)
-    if len(raw) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="SKU 文件大小不能超过 5MB")
+    """P1-017: 安全解析 .xlsx / .csv（csv标准库、ZIP炸弹防护、公式注入检测、行列与单元格上限）"""
+    try:
+        raw = base64.b64decode(req.content_b64, validate=True)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="无效的 Base64 文件内容") from exc
+
+    if len(raw) == 0 or len(raw) > SKU_MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail=f"SKU 文件大小必须在 1B ~ {SKU_MAX_FILE_BYTES}B 之间")
 
     rows: List[Dict[str, Any]] = []
     if req.filename.lower().endswith(".xlsx"):
+        # 真实 ZIP/XLSX 魔数校验 + ZIP 炸弹解压大小校验
+        if not raw.startswith(b"PK\x03\x04"):
+            raise HTTPException(status_code=422, detail="文件头校验失败：不是合法的 .xlsx (ZIP) 文件")
+        try:
+            with zipfile.ZipFile(BytesIO(raw)) as zf:
+                names = zf.namelist()
+                if "[Content_Types].xml" not in names:
+                    raise HTTPException(status_code=422, detail="无效的 .xlsx 结构：缺少 [Content_Types].xml")
+                total_uncompressed = sum(info.file_size for info in zf.infolist())
+                if total_uncompressed > SKU_MAX_UNZIPPED_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"检测到疑似 ZIP 炸弹：解压后大小 ({total_uncompressed}B) 超出安全上限 ({SKU_MAX_UNZIPPED_BYTES}B)",
+                    )
+        except HTTPException:
+            raise
+        except zipfile.BadZipFile as exc:
+            raise HTTPException(status_code=422, detail="损坏的 .xlsx 压缩包") from exc
+
         wb = openpyxl.load_workbook(BytesIO(raw), read_only=True, data_only=True)
         ws = wb.active
         for row_idx, r in enumerate(ws.iter_rows(values_only=True), start=1):
-            vals = [str(c).strip() if c is not None else "" for c in list(r)[:4]]
+            if row_idx > SKU_MAX_ROWS + 1:
+                raise HTTPException(status_code=422, detail=f"SKU 表格行数超过上限 ({SKU_MAX_ROWS} 行)")
+            raw_cols = list(r)
+            if len(raw_cols) > SKU_MAX_COLS:
+                raise HTTPException(status_code=422, detail=f"SKU 表格列数超过上限 ({SKU_MAX_COLS} 列)")
+            vals = [str(c).strip() if c is not None else "" for c in raw_cols[:4]]
             while len(vals) < 4:
                 vals.append("")
             if row_idx == 1 and "sku" in vals[0].lower():
@@ -170,21 +226,35 @@ def sku_parse_excel(
                 continue
             rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
     else:
-        text = raw.decode("utf-8-sig", errors="replace")
-        for row_idx, line in enumerate(text.splitlines(), start=1):
-            if not line.strip():
+        if b"\x00" in raw:
+            raise HTTPException(status_code=422, detail="CSV 文件包含非法空字节，拒绝解析")
+        text = raw.decode("utf-8-sig", errors="strict")
+        reader = csv.reader(StringIO(text))
+        for row_idx, cols in enumerate(reader, start=1):
+            if row_idx > SKU_MAX_ROWS + 1:
+                raise HTTPException(status_code=422, detail=f"SKU CSV 行数超过上限 ({SKU_MAX_ROWS} 行)")
+            if len(cols) > SKU_MAX_COLS:
+                raise HTTPException(status_code=422, detail=f"SKU CSV 列数超过上限 ({SKU_MAX_COLS} 列)")
+            vals = [c.strip() for c in cols[:4]]
+            while len(vals) < 4:
+                vals.append("")
+            if row_idx == 1 and "sku" in vals[0].lower():
                 continue
-            cols = [c.strip() for c in line.split(",")]
-            while len(cols) < 4:
-                cols.append("")
-            if row_idx == 1 and "sku" in cols[0].lower():
+            if not any(vals):
                 continue
-            rows.append({"row_no": row_idx, "sku_code": cols[0], "color": cols[1], "size": cols[2], "spec": cols[3]})
+            rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
 
     seen_codes: Dict[str, int] = {}
     errors: List[Dict[str, Any]] = []
     for item in rows:
         row_errs: List[str] = []
+        for field_name, field_label in [("sku_code", "SKU编号"), ("color", "颜色"), ("size", "尺码"), ("spec", "规格")]:
+            v = item[field_name]
+            if len(v) > SKU_MAX_CELL_LEN:
+                row_errs.append(f"{field_label}长度超过 {SKU_MAX_CELL_LEN} 字符")
+            if _has_formula_injection(v):
+                row_errs.append(f"{field_label}包含潜在公式注入前缀 ({v[:12]})")
+
         code = item["sku_code"]
         if not code:
             row_errs.append("SKU 编号不能为空")
@@ -203,7 +273,14 @@ def sku_parse_excel(
         item["errors"] = row_errs
         item["valid"] = len(row_errs) == 0
         if row_errs:
-            errors.append({"row_no": item["row_no"], "sku_code": code, "messages": row_errs})
+            errors.append({
+                "row_no": item["row_no"],
+                "sku_code": code,
+                "color": item["color"],
+                "size": item["size"],
+                "spec": item["spec"],
+                "messages": row_errs,
+            })
 
     return {
         "total_rows": len(rows),
@@ -212,3 +289,25 @@ def sku_parse_excel(
         "rows": rows,
         "errors": errors,
     }
+
+
+@app.post("/internal/sku/export-errors")
+def sku_export_errors(
+    req: SkuErrorExportRequest,
+    _service_id: str = Depends(verify_internal_service_auth),
+) -> Dict[str, Any]:
+    """P1-017: 导出校验失败的 SKU 错误行 CSV（自动防公式注入转义）"""
+    out = StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["row_no", "sku_code", "color", "size", "spec", "errors"])
+    for err in req.errors:
+        writer.writerow([
+            err.get("row_no", ""),
+            _sanitize_for_csv_export(str(err.get("sku_code", ""))),
+            _sanitize_for_csv_export(str(err.get("color", ""))),
+            _sanitize_for_csv_export(str(err.get("size", ""))),
+            _sanitize_for_csv_export(str(err.get("spec", ""))),
+            " ; ".join(str(m) for m in (err.get("messages") or [])),
+        ])
+    csv_bytes = ("\ufeff" + out.getvalue()).encode("utf-8")
+    return {"filename": "tide_sku_errors.csv", "content_b64": base64.b64encode(csv_bytes).decode("ascii")}

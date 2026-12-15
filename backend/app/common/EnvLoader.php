@@ -14,7 +14,8 @@ class EnvLoader
             return;
         }
         $root = $rootDir ?? dirname(__DIR__, 3);
-        $candidates = [$root . '/.env', $root . '/.env.example'];
+        // P0-001: 仅当真实 .env 文件存在时读取，避免 CI 无 .env 时被 .env.example 的容器域名覆盖
+        $candidates = is_file($root . '/.env') ? [$root . '/.env'] : [];
         foreach ($candidates as $file) {
             if (!is_file($file)) {
                 continue;

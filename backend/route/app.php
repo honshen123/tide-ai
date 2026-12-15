@@ -66,6 +66,7 @@ Route::group('api/v1', function () {
         Route::post('generation/sku-batch', 'api.GenerationController/skuBatch');
         Route::get('generation/sku-template-xlsx', 'api.GenerationController/skuTemplateXlsx');
         Route::post('generation/sku-parse-excel', 'api.GenerationController/skuParseExcel');
+        Route::post('generation/sku-export-errors', 'api.GenerationController/skuExportErrors');
         Route::post('generation/replicate', 'api.GenerationController/replicate');
         Route::post('generation/video', 'api.GenerationController/video');
         Route::post('generation/assist', 'api.GenerationController/assist');

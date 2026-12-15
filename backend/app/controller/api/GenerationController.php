@@ -207,6 +207,28 @@ class GenerationController
         return ApiResponse::success($res);
     }
 
+    /**
+     * P1-017: 导出 SKU 校验错误行（防公式注入 CSV）
+     */
+    public function skuExportErrors(Request $request): Response
+    {
+        $errors = (array)$request->post('errors', []);
+        if (empty($errors)) {
+            throw new BizException('无错误行可导出', 42240, 422);
+        }
+        $res = ServiceAuth::postToAiService('/internal/sku/export-errors', [
+            'errors' => $errors,
+        ], 15.0);
+        $bin = base64_decode((string)($res['content_b64'] ?? ''), true);
+        if ($bin === false) {
+            throw new BizException('导出错误表失败', 50051, 500);
+        }
+        return Response::create($bin, 'html', 200)->header([
+            'Content-Type'        => 'text/csv; charset=utf-8',
+            'Content-Disposition' => 'attachment; filename="tide_sku_errors.csv"',
+        ]);
+    }
+
     private function submit(Request $request, string $taskType): Response
     {
         $idem = trim((string)$request->header('x-idempotency-key', ''));

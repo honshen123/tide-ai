@@ -5,13 +5,17 @@ from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
-ENV_PATH = ROOT_DIR / ".env" if (ROOT_DIR / ".env").exists() else ROOT_DIR / ".env.example"
+# P0-001: 仅当真实 .env 存在时加载；CI/测试环境下严禁隐式回退加载含 /var/www 路径的 .env.example
+ENV_PATH = ROOT_DIR / ".env" if (ROOT_DIR / ".env").exists() else None
 
 WEAK_SECRET_MARKERS = ("change-me", "change_me", "default", "secret-key", "example")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=str(ENV_PATH), extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_PATH) if ENV_PATH is not None else None,
+        extra="ignore",
+    )
 
     APP_ENV: str = "development"
     REDIS_HOST: str = "127.0.0.1"
