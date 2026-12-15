@@ -1,0 +1,31 @@
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Runtime data and generated uploads
+dump.rdb
+backend/runtime/log/
+backend/runtime/zips/
+backend/storage/uploads/
+backend/.phpunit.result.cache
+
+# Installed dependencies and build outputs
+backend/vendor/
+frontend/node_modules/
+frontend/dist/
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+ai-service/.pytest_cache/
+
+# Logs and editor/OS metadata
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import base64
+from io import BytesIO
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import httpx
+from PIL import Image
+
+from .base import BaseAIProvider, GeneratedImageOutput, ProviderError
+
+# 火山方舟 Seedream (Volcengine Ark) 官方 Images API 尺寸映射表
+SEEDREAM_SIZE_MAP = {
+    ("1K", "1:1"): "1024x1024",
+    ("1K", "3:4"): "864x1152",
+    ("1K", "4:3"): "1152x864",
+    ("1K", "9:16"): "720x1280",
+    ("1K", "16:9"): "1280x720",
+    ("2K", "1:1"): "2048x2048",
+    ("2K", "3:4"): "1728x2304",
+    ("2K", "4:3"): "2304x1728",
+    ("2K", "9:16"): "1440x2560",
+    ("2K", "16:9"): "2560x1440",
+    ("4K", "1:1"): "4096x4096",
+    ("4K", "3:4"): "3072x4096",
+    ("4K", "4:3"): "4096x3072",
+    ("4K", "9:16"): "2304x4096",
+    ("4K", "16:9"): "4096x2304",
+}
+
+
+class SeedreamProvider(BaseAIProvider):
+    """
+    火山方舟 Seedream 官方接口适配器
+    标准接口: POST {api_base_url}/images/generations (Bearer Token)
+    文档参考: https://www.volcengine.com/docs/82379/1541523
+    """
+
+    def get_provider_name(self) -> str:
+        return "Volcengine Ark Seedream"
+
+    def get_supported_models(self) -> List[str]:
+        return ["doubao-seedream-5-0-pro", "doubao-seedream-4-0", "doubao-seedream-3-0-t2i-250415"]
+
+    def validate_config(self) -> Dict[str, Any]:
+        if not self.config.api_base_url:
+            return {
+                "ok": False,
+                "error_code": "PROVIDER_NOT_CONFIGURED",
+                "message": "Seedream API 地址未配置，请在管理后台【模型管理】中填写火山方舟 API Base URL",
+            }
+        if not self.config.api_key:
+            return {
+                "ok": False,
+                "error_code": "PROVIDER_NOT_CONFIGURED",
+                "message": "Seedream API Key 未配置，请在管理后台【模型管理】中填写火山方舟 ARK API Key",
+            }
+        # 轻量探测接口鉴权可达性
+        headers = {
+            "Authorization": f"Bearer {self.config.api_key}",
+            **self.config.extra_headers,
+        }
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.get(f"{self.config.api_base_url.rstrip('/')}/models", headers=headers)
+            if resp.status_code in (200, 404, 405):
+                # 404/405 说明域名与鉴权网关可达，仅无 /models 列表路由
+                return {"ok": True, "message": f"Seedream 端点连通正常 (HTTP {resp.status_code})"}
+            if resp.status_code in (401, 403):
+                return {"ok": False, "error_code": "AUTH_FAILED", "message": "Seedream API Key 鉴权失败，请检查密钥权限"}
+            return {"ok": False, "error_code": "UPSTREAM_ERROR", "message": f"服务商返回异常状态码 HTTP {resp.status_code}"}
+        except httpx.TimeoutException:
+            return {"ok": False, "error_code": "TIMEOUT", "message": "连接 Seedream API 超时"}
+        except Exception as exc:
+            return {"ok": False, "error_code": "NETWORK_ERROR", "message": f"网络错误: {exc}"}
+
+    def generate_image(
+        self,
+        prompt: str,
+        resolution: str = "1K",
+        aspect_ratio: str = "1:1",
+        ref_image_paths: Optional[List[str]] = None,
+        extra_params: Optional[Dict[str, Any]] = None,
+    ) -> GeneratedImageOutput:
+        if not self.config.api_key or not self.config.api_base_url:
+            raise ProviderError(
+                "Seedream API Key 未配置，无法执行真实 AI 生图。请管理员在【模型管理】配置火山方舟 API Key，或在测试联调时显式选择【沙箱联调测试适配器】。",
+                error_code="PROVIDER_NOT_CONFIGURED",
+                http_status=400,
+                retryable=False,
+            )
+
+        size = SEEDREAM_SIZE_MAP.get((resolution.upper(), aspect_ratio), "1024x1024")
+        payload: Dict[str, Any] = {
+            "model": self.config.provider_model_name or "doubao-seedream-5-0-pro",
+            "prompt": prompt,
+            "size": size,
+            "response_format": "b64_json",
+            "watermark": False,
+        }
+
+        # 支持参考图图生图（若传入本地参考图则编码为 data URI）
+        if ref_image_paths:
+            encoded_refs = []
+            for p in ref_image_paths[:4]:
+                path_obj = Path(p)
+                if path_obj.is_file():
+                    b64 = base64.b64encode(path_obj.read_bytes()).decode("ascii")
+                    ext = path_obj.suffix.lstrip(".").lower() or "png"
+                    mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+                    encoded_refs.append(f"data:{mime};base64,{b64}")
+            if len(encoded_refs) == 1:
+                payload["image"] = encoded_refs[0]
+            elif len(encoded_refs) > 1:
+                payload["image"] = encoded_refs
+
+        headers = {
+            "Authorization": f"Bearer {self.config.api_key}",
+            "Content-Type": "application/json",
+            **self.config.extra_headers,
+        }
+        endpoint = f"{self.config.api_base_url.rstrip('/')}/images/generations"
+
+        try:
+            with httpx.Client(timeout=float(self.config.timeout_seconds)) as client:
+                resp = client.post(endpoint, json=payload, headers=headers)
+        except httpx.TimeoutException as exc:
+            raise ProviderError(f"Seedream 生成请求超时: {exc}", error_code="TIMEOUT", http_status=504, retryable=True) from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"Seedream 网络请求异常: {exc}", error_code="NETWORK_ERROR", http_status=502, retryable=True) from exc
+
+        if resp.status_code in (401, 403):
+            raise ProviderError(f"Seedream 鉴权失败 (HTTP {resp.status_code})", error_code="AUTH_FAILED", http_status=resp.status_code, retryable=False)
+        if resp.status_code == 429 or resp.status_code >= 500:
+            raise ProviderError(f"Seedream 上游限流或繁忙 (HTTP {resp.status_code}): {resp.text[:300]}", error_code="UPSTREAM_BUSY", http_status=resp.status_code, retryable=True)
+        if resp.status_code >= 400:
+            raise ProviderError(f"Seedream 参数或业务错误 (HTTP {resp.status_code}): {resp.text[:300]}", error_code="BAD_REQUEST", http_status=resp.status_code, retryable=False)
+
+        data = resp.json()
+        items = data.get("data") or []
+        if not items:
+            raise ProviderError("Seedream 响应中未包含生成图片数据", error_code="EMPTY_RESULT", http_status=502, retryable=True)
+
+        first = items[0]
+        if first.get("b64_json"):
+            img_bytes = base64.b64decode(first["b64_json"])
+        elif first.get("url"):
+            with httpx.Client(timeout=60.0) as dl_client:
+                img_resp = dl_client.get(first["url"])
+                img_resp.raise_for_status()
+                img_bytes = img_resp.content
+        else:
+            raise ProviderError("Seedream 返回结构缺少 b64_json 与 url", error_code="INVALID_RESPONSE", http_status=502, retryable=False)
+
+        with Image.open(BytesIO(img_bytes)) as im:
+            w, h = im.size
+            fmt = (im.format or "PNG").lower()
+
+        return GeneratedImageOutput(
+            image_bytes=img_bytes,
+            mime_type=f"image/{'jpeg' if fmt in ('jpg', 'jpeg') else fmt}",
+            width=w,
+            height=h,
+            is_sandbox=False,
+            estimated_cost=0.20 if resolution == "1K" else (0.32 if resolution == "2K" else 0.55),
+            metadata={"provider": "seedream", "model": payload["model"], "size": size},
+        )

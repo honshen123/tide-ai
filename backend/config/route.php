@@ -1,0 +1,20 @@
+<?php
+return [
+    'pathinfo_depr'         => '/',
+    'url_html_suffix'       => '',
+    'url_common_param'      => true,
+    'route_complete_match'  => true,
+    'route_rule_merge'      => false,
+    'route_annotation'      => false,
+    'default_route_pattern' => '[\w\.\-]+',
+    'request_cache_key'     => false,
+    'request_cache_expire'  => null,
+    'request_cache_except'  => [],
+    'default_controller'    => 'Index',
+    'default_action'        => 'index',
+    'action_suffix'         => '',
+    'controller_layer'      => 'controller',
+    'empty_controller'      => 'Error',
+    'controller_suffix'     => false,
+    'middleware'            => [],
+];

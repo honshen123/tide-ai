@@ -1,0 +1,504 @@
+<?php
+declare(strict_types=1);
+
+namespace app\controller\admin;
+
+use app\common\ApiResponse;
+use app\common\BizException;
+use app\common\IdGenerator;
+use app\common\RedisClient;
+use app\service\CreditService;
+use app\service\ModelCenterService;
+use app\service\TaskQueueService;
+use think\facade\Db;
+use think\Request;
+use think\Response;
+use Throwable;
+
+class AdminController
+{
+    public function statistics(): Response
+    {
+        $today = date('Y-m-d');
+        $todayStart = $today . ' 00:00:00';
+
+        $totalTenants = (int)Db::name('sys_tenant')->whereNull('deleted_at')->count();
+        $totalUsers = (int)Db::name('sys_user')->whereNull('deleted_at')->count();
+        $activeUsers = (int)Db::name('sys_user')->where('last_login_at', '>=', date('Y-m-d H:i:s', strtotime('-7 days')))->count();
+
+        $todayTasks = (int)Db::name('ai_generation_task')->where('created_at', '>=', $todayStart)->count();
+        $todaySuccessTasks = (int)Db::name('ai_generation_task')
+            ->where('created_at', '>=', $todayStart)
+            ->whereIn('status', ['succeeded', 'partial_success'])
+            ->count();
+        $todayImages = (int)Db::name('ai_generation_result')
+            ->where('created_at', '>=', $todayStart)
+            ->where('result_type', 'image')
+            ->count();
+        $todayVideos = (int)Db::name('ai_generation_result')
+            ->where('created_at', '>=', $todayStart)
+            ->where('result_type', 'video')
+            ->count();
+
+        $allTasks = (int)Db::name('ai_generation_task')->count();
+        $allSuccess = (int)Db::name('ai_generation_task')->whereIn('status', ['succeeded', 'partial_success'])->count();
+        $successRate = $allTasks > 0 ? round(($allSuccess / $allTasks) * 100, 2) : 100.0;
+
+        $aiCallCount = (int)Db::name('ai_model_call_log')->count();
+        $aiTotalCost = (float)Db::name('ai_model_call_log')->sum('estimated_cost');
+        $creditsConsumed = (int)Db::name('credit_account')->sum('total_consumed');
+        $rechargeRevenue = (float)Db::name('payment_transaction')->where('status', 'succeeded')->sum('amount');
+        $grossProfit = round($rechargeRevenue - $aiTotalCost, 2);
+        $storageUsedBytes = (int)Db::name('sys_tenant')->sum('storage_used_bytes');
+
+        // 7日趋势
+        $trend = Db::name('statistics_daily')
+            ->where('stat_date', '>=', date('Y-m-d', strtotime('-6 days')))
+            ->order('stat_date', 'asc')
+            ->select()
+            ->toArray();
+
+        $modelCosts = Db::name('statistics_model_cost')
+            ->field('model_code, SUM(call_count) as calls, SUM(success_count) as successes, SUM(total_cost) as total_cost, AVG(avg_latency_ms) as avg_latency')
+            ->group('model_code')
+            ->select()
+            ->toArray();
+
+        return ApiResponse::success([
+            'summary' => [
+                'total_tenants'       => $totalTenants,
+                'total_users'         => $totalUsers,
+                'active_users_7d'     => $activeUsers,
+                'today_tasks'         => $todayTasks,
+                'today_success_tasks' => $todaySuccessTasks,
+                'today_images'        => $todayImages,
+                'today_videos'        => $todayVideos,
+                'success_rate'        => $successRate,
+                'ai_call_count'       => $aiCallCount,
+                'ai_total_cost'       => round($aiTotalCost, 4),
+                'credits_consumed'    => $creditsConsumed,
+                'recharge_revenue'    => round($rechargeRevenue, 2),
+                'gross_profit'        => $grossProfit,
+                'storage_used_bytes'  => $storageUsedBytes,
+            ],
+            'daily_trend' => $trend,
+            'model_costs' => $modelCosts,
+        ]);
+    }
+
+    public function tenants(Request $request): Response
+    {
+        $page = max(1, (int)$request->get('page', 1));
+        $pageSize = max(1, min(100, (int)$request->get('page_size', 20)));
+        $query = Db::name('sys_tenant')
+            ->alias('t')
+            ->leftJoin('membership_plan p', 'p.id = t.plan_id')
+            ->leftJoin('credit_account c', 'c.tenant_id = t.id')
+            ->whereNull('t.deleted_at');
+
+        if ($kw = trim((string)$request->get('keyword', ''))) {
+            $query->where(function ($q) use ($kw) {
+                $q->whereLike('t.name', "%{$kw}%")->whereOrLike('t.tenant_code', "%{$kw}%");
+            });
+        }
+        $total = (int)(clone $query)->count();
+        $items = $query->field('t.*, p.name as plan_name, c.available_credits, c.frozen_credits, c.total_consumed')
+            ->order('t.id', 'desc')
+            ->page($page, $pageSize)
+            ->select()
+            ->toArray();
+        return ApiResponse::paginated($items, $total, $page, $pageSize);
+    }
+
+    public function updateTenant(Request $request, int $id): Response
+    {
+        $tenant = Db::name('sys_tenant')->where('id', $id)->find();
+        if (!$tenant) {
+            throw new BizException('商家不存在', 40460, 404);
+        }
+        $update = ['updated_at' => date('Y-m-d H:i:s')];
+        foreach (['name', 'audit_status', 'status', 'plan_id', 'max_concurrency', 'max_members', 'storage_quota_bytes', 'plan_expire_at'] as $field) {
+            if ($request->has($field)) {
+                $update[$field] = $request->param($field);
+            }
+        }
+        Db::name('sys_tenant')->where('id', $id)->update($update);
+        return ApiResponse::success(Db::name('sys_tenant')->where('id', $id)->find(), '商家信息已更新');
+    }
+
+    public function users(Request $request): Response
+    {
+        $page = max(1, (int)$request->get('page', 1));
+        $pageSize = max(1, min(100, (int)$request->get('page_size', 20)));
+        $query = Db::name('sys_user')
+            ->alias('u')
+            ->leftJoin('sys_tenant t', 't.id = u.tenant_id')
+            ->whereNull('u.deleted_at');
+        if ($kw = trim((string)$request->get('keyword', ''))) {
+            $query->where(function ($q) use ($kw) {
+                $q->whereLike('u.username', "%{$kw}%")->whereOrLike('u.email', "%{$kw}%")->whereOrLike('u.nickname', "%{$kw}%");
+            });
+        }
+        $total = (int)(clone $query)->count();
+        $items = $query->field('u.id,u.tenant_id,u.username,u.email,u.phone,u.nickname,u.is_super_admin,u.last_login_at,u.last_login_ip,u.status,u.created_at,t.name as tenant_name')
+            ->order('u.id', 'desc')
+            ->page($page, $pageSize)
+            ->select()
+            ->toArray();
+
+        $roles = Db::name('sys_role')->where('status', 1)->select()->toArray();
+        return ApiResponse::paginated($items, $total, $page, $pageSize, ['roles' => $roles]);
+    }
+
+    public function updateUser(Request $request, int $id): Response
+    {
+        $user = Db::name('sys_user')->where('id', $id)->find();
+        if (!$user) {
+            throw new BizException('用户不存在', 40461, 404);
+        }
+        $update = ['updated_at' => date('Y-m-d H:i:s')];
+        if ($request->has('status')) {
+            $update['status'] = (int)$request->param('status');
+        }
+        if ($request->has('nickname')) {
+            $update['nickname'] = (string)$request->param('nickname');
+        }
+        Db::name('sys_user')->where('id', $id)->update($update);
+
+        if ($request->has('role_id')) {
+            $roleId = (int)$request->param('role_id');
+            Db::name('sys_user_role')->where('user_id', $id)->delete();
+            Db::name('sys_user_role')->insert(['user_id' => $id, 'role_id' => $roleId, 'created_at' => date('Y-m-d H:i:s')]);
+        }
+        return ApiResponse::success(['updated' => true], '用户状态已更新');
+    }
+
+    public function models(): Response
+    {
+        $providers = Db::name('ai_provider')->order('id', 'asc')->select()->toArray();
+        foreach ($providers as &$p) {
+            $p['has_api_key'] = !empty($p['api_key_encrypted']);
+            unset($p['api_key_encrypted']);
+            $p['extra_headers'] = json_decode((string)($p['extra_headers'] ?? '{}'), true) ?: [];
+        }
+        unset($p);
+
+        $models = Db::name('ai_model')
+            ->alias('m')
+            ->join('ai_provider p', 'p.id = m.provider_id')
+            ->field('m.*, p.name as provider_name, p.code as provider_code')
+            ->order('m.sort_order', 'asc')
+            ->select()
+            ->toArray();
+
+        $prices = Db::name('ai_model_price')->select()->toArray();
+        $priceMap = [];
+        foreach ($prices as $pr) {
+            $priceMap[(int)$pr['model_id']][] = $pr;
+        }
+        foreach ($models as &$m) {
+            $m['capabilities'] = json_decode((string)($m['capabilities'] ?? '{}'), true) ?: [];
+            $m['prices'] = $priceMap[(int)$m['id']] ?? [];
+        }
+        unset($m);
+
+        $callLogs = Db::name('ai_model_call_log')->order('id', 'desc')->limit(50)->select()->toArray();
+
+        return ApiResponse::success([
+            'providers' => $providers,
+            'models'    => $models,
+            'call_logs' => $callLogs,
+        ]);
+    }
+
+    public function updateProvider(Request $request, int $id): Response
+    {
+        $updated = (new ModelCenterService())->updateProvider($id, $request->post());
+        return ApiResponse::success($updated, '模型服务商配置已保存（API Key 已加密存储）');
+    }
+
+    public function saveModel(Request $request): Response
+    {
+        $id = (int)$request->post('id', 0);
+        $data = [
+            'provider_id'         => (int)$request->post('provider_id', 1),
+            'model_code'          => trim((string)$request->post('model_code', '')),
+            'provider_model_name' => trim((string)$request->post('provider_model_name', '')),
+            'display_name'        => trim((string)$request->post('display_name', '')),
+            'model_type'          => trim((string)$request->post('model_type', 'image_gen')),
+            'description'         => (string)$request->post('description', ''),
+            'is_default'          => (int)$request->post('is_default', 0),
+            'max_concurrency'     => (int)$request->post('max_concurrency', 10),
+            'timeout_seconds'     => (int)$request->post('timeout_seconds', 120),
+            'weight'              => (int)$request->post('weight', 100),
+            'status'              => (int)$request->post('status', 1),
+            'updated_at'          => date('Y-m-d H:i:s'),
+        ];
+        if ($request->has('capabilities')) {
+            $caps = $request->post('capabilities');
+            $data['capabilities'] = is_string($caps) ? $caps : json_encode($caps, JSON_UNESCAPED_UNICODE);
+        }
+
+        if ($id > 0) {
+            Db::name('ai_model')->where('id', $id)->update($data);
+        } else {
+            if ($data['model_code'] === '' || $data['display_name'] === '') {
+                throw new BizException('模型编码和显示名称不能为空', 42265, 422);
+            }
+            $data['created_at'] = date('Y-m-d H:i:s');
+            $id = (int)Db::name('ai_model')->insertGetId($data);
+        }
+
+        if ($request->has('prices') && is_array($request->post('prices'))) {
+            foreach ($request->post('prices') as $pr) {
+                $res = (string)($pr['resolution'] ?? '1K');
+                $tt = (string)($pr['task_type'] ?? 'default');
+                $credits = max(1, (int)($pr['credits_per_unit'] ?? 10));
+                $cost = (float)($pr['provider_unit_cost'] ?? 0);
+                Db::execute(
+                    "INSERT INTO ai_model_price (model_id, task_type, resolution, credits_per_unit, provider_unit_cost, status)
+                     VALUES (?, ?, ?, ?, ?, 1)
+                     ON DUPLICATE KEY UPDATE credits_per_unit = VALUES(credits_per_unit), provider_unit_cost = VALUES(provider_unit_cost)",
+                    [$id, $tt, $res, $credits, $cost]
+                );
+            }
+        }
+
+        return ApiResponse::success(Db::name('ai_model')->where('id', $id)->find(), '模型保存成功');
+    }
+
+    public function tasks(Request $request): Response
+    {
+        $page = max(1, (int)$request->get('page', 1));
+        $pageSize = max(1, min(100, (int)$request->get('page_size', 20)));
+        $query = Db::name('ai_generation_task')
+            ->alias('t')
+            ->leftJoin('sys_tenant tn', 'tn.id = t.tenant_id')
+            ->leftJoin('sys_user u', 'u.id = t.user_id')
+            ->whereNull('t.deleted_at');
+
+        if ($status = trim((string)$request->get('status', ''))) {
+            $query->where('t.status', $status);
+        }
+        if ($type = trim((string)$request->get('task_type', ''))) {
+            $query->where('t.task_type', $type);
+        }
+
+        $total = (int)(clone $query)->count();
+        $items = $query->field('t.*, tn.name as tenant_name, u.username')
+            ->order('t.id', 'desc')
+            ->page($page, $pageSize)
+            ->select()
+            ->toArray();
+
+        // 队列与 Worker 实时监控
+        $queueLen = 0;
+        $dlqLen = 0;
+        try {
+            $prefix = RedisClient::prefix();
+            $redis = RedisClient::instance();
+            $queueLen = (int)$redis->zcard("{$prefix}priority");
+            $dlqLen = (int)$redis->llen("{$prefix}dead_letter");
+        } catch (Throwable) {
+        }
+        $workers = Db::name('task_worker')->order('last_heartbeat_at', 'desc')->select()->toArray();
+
+        return ApiResponse::paginated($items, $total, $page, $pageSize, [
+            'queue_monitor' => [
+                'pending_in_redis' => $queueLen,
+                'dead_letter_size' => $dlqLen,
+                'workers'          => $workers,
+            ],
+        ]);
+    }
+
+    public function retryTask(Request $request, string $taskNo): Response
+    {
+        $detail = (new TaskQueueService())->retryTask((int)$request->tenantId, (int)$request->userId, $taskNo, true);
+        return ApiResponse::success($detail, '管理员已重新派发任务');
+    }
+
+    public function cancelTask(Request $request, string $taskNo): Response
+    {
+        $detail = (new TaskQueueService())->cancelTask((int)$request->tenantId, $taskNo, true);
+        return ApiResponse::success($detail, '管理员已取消任务');
+    }
+
+    public function credits(Request $request): Response
+    {
+        $accounts = Db::name('credit_account')
+            ->alias('c')
+            ->join('sys_tenant t', 't.id = c.tenant_id')
+            ->field('c.*, t.name as tenant_name, t.tenant_code')
+            ->order('c.tenant_id', 'asc')
+            ->select()
+            ->toArray();
+        $transactions = Db::name('credit_transaction')
+            ->alias('tx')
+            ->leftJoin('sys_tenant t', 't.id = tx.tenant_id')
+            ->field('tx.*, t.name as tenant_name')
+            ->order('tx.id', 'desc')
+            ->limit(100)
+            ->select()
+            ->toArray();
+        $refunds = Db::name('credit_refund')->order('id', 'desc')->limit(50)->select()->toArray();
+        $rules = Db::name('credit_rule')->order('id', 'asc')->select()->toArray();
+
+        return ApiResponse::success([
+            'accounts'     => $accounts,
+            'transactions' => $transactions,
+            'refunds'      => $refunds,
+            'rules'        => $rules,
+        ]);
+    }
+
+    public function adjustCredits(Request $request): Response
+    {
+        $tenantId = (int)$request->post('tenant_id', 0);
+        $delta = (int)$request->post('delta', 0);
+        $remark = trim((string)$request->post('remark', '管理员人工调账'));
+        $res = (new CreditService())->adminAdjust($tenantId, (int)$request->userId, $delta, $remark);
+        return ApiResponse::success($res, '积分调整成功（已写入不可篡改流水）');
+    }
+
+    public function updateCreditRule(Request $request, int $id): Response
+    {
+        $update = ['updated_at' => date('Y-m-d H:i:s')];
+        if ($request->has('credits_amount')) {
+            $update['credits_amount'] = (int)$request->param('credits_amount');
+        }
+        if ($request->has('status')) {
+            $update['status'] = (int)$request->param('status');
+        }
+        if ($request->has('description')) {
+            $update['description'] = (string)$request->param('description');
+        }
+        Db::name('credit_rule')->where('id', $id)->update($update);
+        return ApiResponse::success(Db::name('credit_rule')->where('id', $id)->find(), '积分规则已更新');
+    }
+
+    public function plans(): Response
+    {
+        $plans = Db::name('membership_plan')->order('sort_order', 'asc')->select()->toArray();
+        return ApiResponse::success($plans);
+    }
+
+    public function savePlan(Request $request): Response
+    {
+        $id = (int)$request->post('id', 0);
+        $data = [
+            'name'             => trim((string)$request->post('name', '')),
+            'description'      => (string)$request->post('description', ''),
+            'price_monthly'    => (float)$request->post('price_monthly', 0),
+            'price_yearly'     => (float)$request->post('price_yearly', 0),
+            'monthly_credits'  => (int)$request->post('monthly_credits', 0),
+            'image_quota'      => (int)$request->post('image_quota', 100),
+            'video_quota'      => (int)$request->post('video_quota', 0),
+            'max_concurrency'  => (int)$request->post('max_concurrency', 3),
+            'storage_quota_gb' => (int)$request->post('storage_quota_gb', 10),
+            'max_team_members' => (int)$request->post('max_team_members', 5),
+            'status'           => (int)$request->post('status', 1),
+            'updated_at'       => date('Y-m-d H:i:s'),
+        ];
+        if ($id > 0) {
+            Db::name('membership_plan')->where('id', $id)->update($data);
+        } else {
+            $data['code'] = trim((string)$request->post('code', 'plan_' . time()));
+            $data['created_at'] = date('Y-m-d H:i:s');
+            $id = (int)Db::name('membership_plan')->insertGetId($data);
+        }
+        return ApiResponse::success(Db::name('membership_plan')->where('id', $id)->find(), '套餐配置已保存');
+    }
+
+    public function orders(): Response
+    {
+        $payments = Db::name('payment_transaction')
+            ->alias('p')
+            ->leftJoin('sys_tenant t', 't.id = p.tenant_id')
+            ->field('p.*, t.name as tenant_name')
+            ->order('p.id', 'desc')
+            ->limit(100)
+            ->select()
+            ->toArray();
+        $refunds = Db::name('payment_refund')->order('id', 'desc')->limit(50)->select()->toArray();
+        return ApiResponse::success(['payments' => $payments, 'refunds' => $refunds]);
+    }
+
+    public function refundOrder(Request $request, string $orderNo): Response
+    {
+        $reason = trim((string)$request->post('reason', '管理员审核退款'));
+        $payment = Db::name('payment_transaction')->where('order_no', $orderNo)->find();
+        if (!$payment || $payment['status'] !== 'succeeded') {
+            throw new BizException('订单不存在或当前状态不支持退款', 40940, 409);
+        }
+        $now = date('Y-m-d H:i:s');
+        Db::transaction(function () use ($payment, $orderNo, $reason, $now) {
+            Db::name('payment_transaction')->where('id', $payment['id'])->update(['status' => 'refunded', 'updated_at' => $now]);
+            if ($payment['order_type'] === 'recharge') {
+                Db::name('recharge_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
+            } else {
+                Db::name('membership_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
+            }
+            Db::name('payment_refund')->insert([
+                'refund_no'    => IdGenerator::generate('PRFD'),
+                'payment_no'   => $payment['payment_no'],
+                'order_no'     => $orderNo,
+                'tenant_id'    => (int)$payment['tenant_id'],
+                'amount'       => $payment['amount'],
+                'reason'       => $reason,
+                'status'       => 'succeeded',
+                'processed_at' => $now,
+                'created_at'   => $now,
+            ]);
+        });
+        return ApiResponse::success(['refunded' => true, 'order_no' => $orderNo], '订单退款已完成');
+    }
+
+    public function assets(Request $request): Response
+    {
+        $page = max(1, (int)$request->get('page', 1));
+        $pageSize = max(1, min(100, (int)$request->get('page_size', 24)));
+        $query = Db::name('asset_file')
+            ->alias('f')
+            ->leftJoin('sys_tenant t', 't.id = f.tenant_id')
+            ->whereNull('f.deleted_at');
+        $total = (int)(clone $query)->count();
+        $items = $query->field('f.*, t.name as tenant_name')->order('f.id', 'desc')->page($page, $pageSize)->select()->toArray();
+        return ApiResponse::paginated($items, $total, $page, $pageSize);
+    }
+
+    public function markAssetViolation(Request $request, int $id): Response
+    {
+        $isViolation = (int)$request->post('is_violation', 1);
+        $reason = trim((string)$request->post('violation_reason', '平台合规审核标记违规'));
+        Db::name('asset_file')->where('id', $id)->update([
+            'is_violation'     => $isViolation,
+            'violation_reason' => $isViolation ? $reason : null,
+            'status'           => $isViolation ? 0 : 1,
+            'updated_at'       => date('Y-m-d H:i:s'),
+        ]);
+        return ApiResponse::success(['updated' => true], $isViolation ? '已标记违规并下架素材' : '已解除违规标记');
+    }
+
+    public function settings(): Response
+    {
+        $configs = Db::name('system_config')->order('config_group', 'asc')->order('id', 'asc')->select()->toArray();
+        $opLogs = Db::name('sys_operation_log')->order('id', 'desc')->limit(80)->select()->toArray();
+        return ApiResponse::success(['configs' => $configs, 'operation_logs' => $opLogs]);
+    }
+
+    public function saveSettings(Request $request): Response
+    {
+        $items = (array)$request->post('configs', []);
+        foreach ($items as $item) {
+            if (empty($item['config_key'])) {
+                continue;
+            }
+            Db::name('system_config')->where('config_key', $item['config_key'])->update([
+                'config_value' => (string)($item['config_value'] ?? ''),
+                'updated_at'   => date('Y-m-d H:i:s'),
+            ]);
+        }
+        return ApiResponse::success(['saved' => true], '系统配置已保存');
+    }
+}

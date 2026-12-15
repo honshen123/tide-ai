@@ -1,0 +1,491 @@
+<template>
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    <!-- 左侧主创作卡片（高保真还原参考截图1：商品素材上传区 + 提示词描述 + 模型与1K·1:1·1双胶囊 + 生成图片⚡积分按钮） -->
+    <div class="lg:col-span-6 space-y-5">
+      <div class="bg-white rounded-2xl border border-[#ECEEF4] p-6 space-y-5 shadow-[0_2px_10px_rgba(32,35,43,0.02)]">
+        <!-- 1. 商品素材 -->
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2 text-[14.5px] font-semibold text-[#1A1D24]">
+              <el-icon :size="16"><Picture /></el-icon>
+              <span>商品素材</span>
+            </div>
+            <span v-if="refAssets.length > 0" class="text-xs text-[#9096A5]">{{ refAssets.length }} / 4</span>
+          </div>
+
+          <div
+            class="rounded-2xl border border-dashed border-[#DDE2EE] bg-[#F8F9FC] py-7 px-4 text-center transition"
+            :class="{ '!border-[#3E5BFF] !bg-[#F2F5FF]': dragging }"
+            @dragover.prevent="dragging = true"
+            @dragleave.prevent="dragging = false"
+            @drop.prevent="onDrop"
+          >
+            <input ref="fileInput" type="file" accept=".png,.jpg,.jpeg,.webp" multiple class="hidden" @change="onFileChange" />
+            <el-icon :size="30" class="text-[#20232B] mb-2"><UploadFilled /></el-icon>
+            <div class="text-xs text-[#8C93A4] mb-4">图片最多 4 张，单张不超过 30M</div>
+            <div class="flex items-center justify-center gap-3">
+              <button
+                class="px-4 py-2 rounded-xl bg-white border border-[#E5E8F0] hover:border-[#3E5BFF] text-xs font-medium text-[#20232B] shadow-2xs transition"
+                @click="fileInput?.click()"
+              >
+                本地上传
+              </button>
+              <button
+                class="px-4 py-2 rounded-xl bg-white border border-[#E5E8F0] hover:border-[#3E5BFF] text-xs font-medium text-[#20232B] shadow-2xs transition flex items-center gap-1.5"
+                @click="pickerVisible = true"
+              >
+                <el-icon><FolderOpened /></el-icon>
+                <span>从资产库选择</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="refAssets.length > 0" class="grid grid-cols-4 gap-2.5 mt-3">
+            <div v-for="(asset, idx) in refAssets" :key="asset.id" class="relative group rounded-xl overflow-hidden border border-[#E8EAF0]">
+              <img :src="asset.thumbnail_url || asset.file_url" class="w-full h-20 object-cover" />
+              <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-1">
+                <button class="text-[11px] text-white bg-[#3E5BFF] px-1.5 py-0.5 rounded" @click.stop="insertMention(asset)">@引用</button>
+                <button class="text-[11px] text-white bg-red-500 px-1.5 py-0.5 rounded" @click.stop="refAssets.splice(idx, 1)">删</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 提示词描述 -->
+        <div>
+          <div class="flex items-center justify-between mb-2.5">
+            <div class="flex items-center gap-2 text-[14.5px] font-semibold text-[#1A1D24]">
+              <span>≡ 提示词描述</span>
+              <span class="text-red-500">*</span>
+            </div>
+            <button
+              class="text-xs font-medium text-[#3E5BFF] hover:underline flex items-center gap-1 disabled:opacity-50"
+              :disabled="optimizing"
+              @click="optimizePrompt"
+            >
+              <span>✦ {{ optimizing ? '优化中...' : 'AI 提示词优化' }}</span>
+            </button>
+          </div>
+          <textarea
+            v-model="form.prompt"
+            rows="5"
+            placeholder="描述生成图片的内容，可使用 @ 指定素材图"
+            class="w-full rounded-2xl border border-[#E5E8F0] focus:border-[#3E5BFF] outline-none p-3.5 text-[13.5px] leading-relaxed text-[#20232B] placeholder:text-[#A3AAB9] resize-none transition"
+          />
+        </div>
+
+        <!-- 3. 双胶囊参数选择行：模型 + 1K·1:1·1 -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-select v-model="form.model_id" placeholder="选择模型" size="large" class="w-full" @change="refreshEstimate">
+            <el-option v-for="m in models" :key="m.id" :label="m.display_name" :value="m.id">
+              <div class="flex items-center justify-between w-full gap-2">
+                <span class="truncate">{{ m.display_name }}</span>
+                <el-tag v-if="m.is_sandbox" size="small" type="warning">测试沙箱</el-tag>
+                <el-tag v-else-if="m.is_configured" size="small" type="success">已就绪</el-tag>
+                <el-tag v-else size="small" type="info">待配置Key</el-tag>
+              </div>
+            </el-option>
+          </el-select>
+
+          <el-popover placement="bottom-end" :width="300" trigger="click">
+            <template #reference>
+              <button class="w-full h-10 px-4 rounded-xl border border-[#E5E8F0] hover:border-[#3E5BFF] bg-white flex items-center justify-between text-[13.5px] text-[#20232B] transition">
+                <span class="font-medium">{{ form.resolution }} · {{ form.aspect_ratio }} · {{ form.count }}</span>
+                <span class="text-[#9096A5] text-xs">⌄</span>
+              </button>
+            </template>
+            <div class="space-y-3.5 text-xs">
+              <div>
+                <div class="text-[#666E80] font-medium mb-1.5">输出分辨率</div>
+                <el-radio-group v-model="form.resolution" size="small" @change="refreshEstimate">
+                  <el-radio-button v-for="r in supportedResolutions" :key="r" :value="r">{{ r }}</el-radio-button>
+                </el-radio-group>
+              </div>
+              <div>
+                <div class="text-[#666E80] font-medium mb-1.5">画面比例</div>
+                <div class="grid grid-cols-5 gap-1.5">
+                  <button
+                    v-for="ar in ['1:1', '3:4', '4:3', '9:16', '16:9']"
+                    :key="ar"
+                    class="py-1.5 rounded-lg border text-xs transition"
+                    :class="form.aspect_ratio === ar ? 'border-[#3E5BFF] bg-[#EEF1FF] text-[#3E5BFF] font-semibold' : 'border-[#E5E8F0] text-[#5B6275]'"
+                    @click="form.aspect_ratio = ar"
+                  >
+                    {{ ar }}
+                  </button>
+                </div>
+              </div>
+              <div class="flex items-center justify-between">
+                <span class="text-[#666E80] font-medium">生成数量</span>
+                <el-input-number v-model="form.count" :min="1" :max="4" size="small" @change="refreshEstimate" />
+              </div>
+            </div>
+          </el-popover>
+        </div>
+
+        <div v-if="selectedModel && !selectedModel.is_configured && !selectedModel.is_sandbox" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+          提示：{{ selectedModel.display_name }} 尚未配置 API Key，提交后会返回明确配置错误并全额退还冻结积分；联调测试可切换为「沙箱联调测试适配器」。
+        </div>
+
+        <div class="text-[11.5px] text-[#8C93A4]">
+          提交后，模型服务会处理本次提示词和所选素材。
+          <button class="text-[#3E5BFF] underline ml-1" @click="noticeVisible = true">素材处理说明</button>
+        </div>
+
+        <!-- 生成图片主按钮（还原截图1） -->
+        <button
+          class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2 transition"
+          :class="
+            form.prompt.trim() && !submitting
+              ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_4px_14px_rgba(62,91,255,0.28)] cursor-pointer'
+              : 'bg-[#ECEEF4] text-[#9AA1B2] cursor-not-allowed'
+          "
+          :disabled="!form.prompt.trim() || submitting"
+          @click="submitGeneration"
+        >
+          <span>{{ submitting ? '正在提交任务...' : '生成图片' }}</span>
+          <span class="text-xs opacity-90">⚡ {{ estimateInfo?.total_credits ?? 10 }}积分</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 右侧实时生成画布 + 模版/历史区（还原截图1下方模版/历史切换） -->
+    <div class="lg:col-span-6 space-y-5">
+      <!-- 实时任务结果卡片 -->
+      <div v-if="activeTask" class="bg-white rounded-2xl border border-[#ECEEF4] p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-semibold text-[#1A1D24]">本次生成结果</span>
+            <el-tag :type="statusTagType(activeTask.status)" size="small">{{ statusLabel(activeTask.status) }}</el-tag>
+          </div>
+          <el-button v-if="activeTask.results?.length" size="small" type="primary" plain @click="downloadZip(activeTask.task_no)">
+            打包下载 ZIP
+          </el-button>
+        </div>
+
+        <div v-if="['queued', 'processing'].includes(activeTask.status)" class="p-3.5 rounded-xl bg-[#F4F6FF] border border-[#DCE3FF]">
+          <div class="flex justify-between text-xs mb-1.5 text-[#3E5BFF]">
+            <span>任务 {{ activeTask.task_no }} 处理中...</span>
+            <span>{{ activeTask.completed_count }}/{{ activeTask.total_count }}</span>
+          </div>
+          <el-progress :percentage="activeTask.progress || 15" :indeterminate="activeTask.progress === 0" />
+        </div>
+
+        <el-alert
+          v-if="activeTask.status === 'failed'"
+          type="error"
+          show-icon
+          :closable="false"
+          :title="`生成失败 (${activeTask.error_code || 'ERROR'})：${activeTask.error_message}`"
+          :description="`系统已自动退还 ${activeTask.refunded_credits} 积分至您的账户。`"
+        />
+
+        <div v-if="activeTask.results?.length" class="grid grid-cols-2 gap-3">
+          <div v-for="res in activeTask.results" :key="res.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
+            <div class="relative">
+              <el-image
+                :src="res.preview_url || res.file_url"
+                :preview-src-list="activeTask.results.map((r: any) => r.file_url)"
+                fit="cover"
+                class="w-full h-56 bg-slate-50"
+              />
+              <el-tag v-if="res.is_sandbox_output" size="small" type="warning" class="absolute top-2 left-2">沙箱输出</el-tag>
+            </div>
+            <div class="p-2.5 flex items-center justify-between text-xs">
+              <span class="text-[#5B6275] truncate">{{ res.width }}×{{ res.height }}</span>
+              <a :href="res.file_url" target="_blank" download class="text-[#3E5BFF] font-medium">下载原图</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 模版 / 历史 切换卡片（对齐参考截图1下部） -->
+      <div class="bg-white rounded-2xl border border-[#ECEEF4] p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <div class="inline-flex p-1 rounded-xl bg-[#EFF1F6]">
+            <button
+              class="px-4 py-1.5 rounded-lg text-xs font-semibold transition"
+              :class="bottomTab === 'templates' ? 'bg-white text-[#1A1D24] shadow-2xs' : 'text-[#6D7485]'"
+              @click="bottomTab = 'templates'"
+            >
+              模版
+            </button>
+            <button
+              class="px-4 py-1.5 rounded-lg text-xs font-semibold transition"
+              :class="bottomTab === 'history' ? 'bg-white text-[#1A1D24] shadow-2xs' : 'text-[#6D7485]'"
+              @click="bottomTab = 'history'"
+            >
+              历史 ({{ historyList.length }})
+            </button>
+          </div>
+          <div v-if="bottomTab === 'templates'" class="flex items-center gap-4 text-xs">
+            <span class="font-semibold text-[#1A1D24] border-b-2 border-[#1A1D24] pb-1">精选模版</span>
+            <span class="text-[#9096A5]">商品卖点</span>
+          </div>
+        </div>
+
+        <div v-if="bottomTab === 'templates'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div
+            v-for="tpl in templates"
+            :key="tpl.id"
+            class="p-4 rounded-2xl border border-[#ECEEF4] hover:border-[#3E5BFF] cursor-pointer transition bg-[#FAFBFD] flex flex-col justify-between"
+            @click="applyTemplate(tpl)"
+          >
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-1.5">
+                <span class="font-semibold text-sm text-[#1A1D24]">{{ tpl.title }}</span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-white border border-[#E5E8F0] text-[#5B6275]">{{ tpl.style_tag }}</span>
+              </div>
+              <p class="text-xs text-[#6D7485] line-clamp-3 leading-relaxed">{{ tpl.prompt_content }}</p>
+            </div>
+            <div class="text-[11px] text-[#3E5BFF] font-medium mt-3">使用此模版 →</div>
+          </div>
+        </div>
+
+        <div v-else>
+          <div class="grid grid-cols-2 gap-3">
+            <div v-for="item in historyList" :key="item.task_no" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white flex flex-col">
+              <div class="h-36 bg-[#F5F6F9] flex items-center justify-center relative overflow-hidden">
+                <img
+                  v-if="item.results?.[0]"
+                  :src="item.results[0].thumbnail_url || item.results[0].file_url"
+                  class="w-full h-full object-cover cursor-pointer"
+                  @click="activeTask = item"
+                />
+                <span v-else class="text-xs text-[#9096A5]">{{ statusLabel(item.status) }}</span>
+                <el-tag size="small" :type="statusTagType(item.status)" class="absolute top-2 right-2">{{ statusLabel(item.status) }}</el-tag>
+              </div>
+              <div class="p-2.5 space-y-1.5">
+                <div class="text-xs text-[#20232B] line-clamp-1">{{ item.prompt }}</div>
+                <div class="flex items-center justify-between text-[11px] text-[#9096A5]">
+                  <span>实扣 {{ item.actual_credits }} 积分</span>
+                  <div class="flex gap-2">
+                    <button class="text-[#3E5BFF]" @click="reusePrompt(item)">编辑</button>
+                    <button v-if="item.status === 'failed'" class="text-amber-600" @click="retryHistory(item.task_no)">重试</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <el-empty v-if="historyList.length === 0" description="暂无生成历史" />
+        </div>
+      </div>
+    </div>
+
+    <el-dialog v-model="noticeVisible" title="素材处理说明" width="440px">
+      <p class="text-xs text-[#5B6275] leading-relaxed">
+        提交任务后，您选择的商品参考图与提示词将通过加密通道提交给所选 AI 模型服务商处理，生成结果自动归档至您专属的租户资产库；若模型执行失败，冻结积分将自动全额退还。
+      </p>
+    </el-dialog>
+
+    <AssetPickerDialog v-model="pickerVisible" :max-select="4" @confirm="onPickAssets" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { FolderOpened, Picture, UploadFilled } from '@element-plus/icons-vue'
+import { assetApi, creditApi, generationApi, taskApi } from '@/api'
+import { getAuthDownloadUrl } from '@/api/http'
+import { useAuthStore } from '@/stores/auth'
+import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
+
+const props = defineProps<{ models: any[] }>()
+const authStore = useAuthStore()
+
+const fileInput = ref<HTMLInputElement>()
+const dragging = ref(false)
+const pickerVisible = ref(false)
+const noticeVisible = ref(false)
+const optimizing = ref(false)
+const submitting = ref(false)
+const bottomTab = ref<'templates' | 'history'>('templates')
+
+const refAssets = ref<any[]>([])
+const estimateInfo = ref<any>(null)
+const activeTask = ref<any>(null)
+const historyList = ref<any[]>([])
+const templates = ref<any[]>([])
+let pollTimer: any = null
+
+const form = reactive({
+  model_id: undefined as number | undefined,
+  prompt: '',
+  resolution: '1K',
+  aspect_ratio: '1:1',
+  count: 1,
+  quality: 'high',
+})
+
+const selectedModel = computed(() => props.models.find((m) => m.id === form.model_id))
+const supportedResolutions = computed(() => selectedModel.value?.capabilities?.resolutions || ['1K', '2K'])
+
+watch(
+  () => props.models,
+  (list) => {
+    if (list?.length && !form.model_id) {
+      form.model_id = list[0].id
+      refreshEstimate()
+    }
+  },
+  { immediate: true }
+)
+
+async function refreshEstimate() {
+  if (!form.model_id) return
+  estimateInfo.value = await creditApi.estimate({
+    model_id: form.model_id,
+    task_type: 'image_gen',
+    resolution: form.resolution,
+    quantity: form.count,
+  })
+}
+
+async function handleFiles(files: FileList | File[]) {
+  for (const file of Array.from(files)) {
+    if (refAssets.value.length >= 4) {
+      ElMessage.warning('图片最多 4 张')
+      break
+    }
+    if (file.size > 30 * 1024 * 1024) {
+      ElMessage.error(`${file.name} 超过 30M 限制`)
+      continue
+    }
+    const asset = await assetApi.upload(file, 'product')
+    refAssets.value.push(asset)
+  }
+}
+
+function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  if (input.files?.length) handleFiles(input.files)
+  input.value = ''
+}
+
+function onDrop(e: DragEvent) {
+  dragging.value = false
+  if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files)
+}
+
+function onPickAssets(list: any[]) {
+  for (const a of list) {
+    if (refAssets.value.length < 4 && !refAssets.value.some((x) => x.id === a.id)) refAssets.value.push(a)
+  }
+}
+
+function insertMention(asset: any) {
+  form.prompt = `${form.prompt} @${asset.original_name} `.trimStart()
+}
+
+async function optimizePrompt() {
+  if (!form.prompt.trim()) {
+    ElMessage.warning('请先输入基础描述再优化')
+    return
+  }
+  optimizing.value = true
+  try {
+    const res = await generationApi.assist({ action: 'optimize_prompt', prompt: form.prompt })
+    if (res.optimized_prompt) {
+      form.prompt = res.optimized_prompt
+      ElMessage.success('提示词已优化')
+    }
+  } finally {
+    optimizing.value = false
+  }
+}
+
+async function submitGeneration() {
+  if (!form.prompt.trim()) return
+  submitting.value = true
+  try {
+    const res = await generationApi.image({
+      model_id: form.model_id,
+      prompt: form.prompt,
+      input_asset_ids: refAssets.value.map((a) => a.id),
+      resolution: form.resolution,
+      aspect_ratio: form.aspect_ratio,
+      count: form.count,
+      quality: form.quality,
+    })
+    activeTask.value = res.task
+    ElMessage.success('任务已提交异步队列')
+    await authStore.fetchProfile()
+    startPolling(res.task.task_no)
+    loadHistory()
+  } finally {
+    submitting.value = false
+  }
+}
+
+function startPolling(taskNo: string) {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = setInterval(async () => {
+    try {
+      const detail = await taskApi.detail(taskNo)
+      activeTask.value = detail
+      if (['succeeded', 'partial_success', 'failed', 'cancelled'].includes(detail.status)) {
+        clearInterval(pollTimer)
+        pollTimer = null
+        await authStore.fetchProfile()
+        loadHistory()
+      }
+    } catch {
+      clearInterval(pollTimer)
+    }
+  }, 1500)
+}
+
+async function loadHistory() {
+  const res = await generationApi.history({ task_type: 'image_gen', page: 1, page_size: 12 })
+  historyList.value = res.items || []
+}
+
+function reusePrompt(item: any) {
+  form.prompt = item.prompt
+  activeTask.value = item
+}
+
+async function retryHistory(taskNo: string) {
+  activeTask.value = await taskApi.retry(taskNo)
+  startPolling(taskNo)
+}
+
+function applyTemplate(tpl: any) {
+  form.prompt = tpl.prompt_content
+  if (tpl.default_params?.aspect_ratio) form.aspect_ratio = tpl.default_params.aspect_ratio
+  ElMessage.success(`已应用模版：${tpl.title}`)
+}
+
+function downloadZip(taskNo: string) {
+  window.open(getAuthDownloadUrl(`/tasks/${taskNo}/download`), '_blank')
+}
+
+function statusLabel(s: string) {
+  const map: Record<string, string> = {
+    queued: '排队中',
+    processing: '生成中',
+    succeeded: '已完成',
+    partial_success: '部分成功',
+    failed: '已失败',
+    cancelled: '已取消',
+  }
+  return map[s] || s
+}
+
+function statusTagType(s: string) {
+  if (s === 'succeeded') return 'success'
+  if (s === 'failed') return 'danger'
+  if (s === 'partial_success') return 'warning'
+  return 'primary'
+}
+
+onMounted(async () => {
+  loadHistory()
+  templates.value = await generationApi.templates('image_gen')
+})
+
+onBeforeUnmount(() => {
+  if (pollTimer) clearInterval(pollTimer)
+})
+</script>

@@ -1,0 +1,204 @@
+<template>
+  <div class="space-y-6">
+    <!-- 积分账户总览 -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div class="tide-card p-5">
+        <div class="text-xs text-[#9096A5]">可用积分余额</div>
+        <div class="text-3xl font-bold text-[#405CFF] mt-1">{{ account.available_credits }}</div>
+        <div class="text-xs text-[#9096A5] mt-1">当前冻结：{{ account.frozen_credits }} 积分</div>
+      </div>
+      <div class="tide-card p-5">
+        <div class="text-xs text-[#9096A5]">累计充值积分</div>
+        <div class="text-2xl font-bold text-[#20232B] mt-1">{{ account.total_recharged }}</div>
+      </div>
+      <div class="tide-card p-5">
+        <div class="text-xs text-[#9096A5]">累计消费积分</div>
+        <div class="text-2xl font-bold text-[#20232B] mt-1">{{ account.total_consumed }}</div>
+      </div>
+      <div class="tide-card p-5">
+        <div class="text-xs text-[#9096A5]">当前商家套餐</div>
+        <div class="text-xl font-bold text-[#20232B] mt-1">{{ authStore.plan?.name || '免费体验版' }}</div>
+        <div class="text-xs text-[#9096A5] mt-1">到期：{{ authStore.tenant?.plan_expire_at || '长期有效' }}</div>
+      </div>
+    </div>
+
+    <!-- 商家套餐升级 -->
+    <div class="tide-card p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-semibold">商家 SaaS 订阅套餐</h3>
+          <p class="text-xs text-[#9096A5]">支持新购、续费与升级；支付采用可验证签名状态机沙箱流程</p>
+        </div>
+        <el-radio-group v-model="cycle" size="small">
+          <el-radio-button value="monthly">按月订阅</el-radio-button>
+          <el-radio-button value="yearly">按年订阅（省2个月）</el-radio-button>
+        </el-radio-group>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div
+          v-for="plan in plans"
+          :key="plan.id"
+          class="rounded-2xl border p-5 flex flex-col justify-between transition"
+          :class="plan.code === 'pro' ? 'border-[#405CFF] bg-[#F8FAFF]' : 'border-[#E8EAF0] bg-white'"
+        >
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-base">{{ plan.name }}</span>
+              <el-tag v-if="plan.code === 'pro'" size="small" type="primary">推荐</el-tag>
+            </div>
+            <div class="text-2xl font-bold text-[#20232B]">
+              ¥{{ cycle === 'yearly' ? plan.price_yearly : plan.price_monthly }}
+              <span class="text-xs font-normal text-[#9096A5]">/{{ cycle === 'yearly' ? '年' : '月' }}</span>
+            </div>
+            <p class="text-xs text-[#666E80]">{{ plan.description }}</p>
+            <ul class="text-xs text-[#4B5263] space-y-1.5 pt-2 border-t border-[#E8EAF0]">
+              <li>• 每月赠送 {{ plan.monthly_credits }} 积分</li>
+              <li>• 最大并发 {{ plan.max_concurrency }} / 成员 {{ plan.max_team_members }} 人</li>
+              <li>• 存储空间 {{ plan.storage_quota_gb }} GB</li>
+              <li v-for="(f, i) in plan.features || []" :key="i">• {{ f }}</li>
+            </ul>
+          </div>
+          <el-button
+            class="w-full mt-5 !rounded-xl"
+            :type="plan.code === 'pro' ? 'primary' : 'default'"
+            :disabled="Number(plan.price_monthly) === 0"
+            @click="buyPlan(plan)"
+          >
+            {{ Number(plan.price_monthly) === 0 ? '默认免费版' : '立即订阅 / 升级' }}
+          </el-button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 积分充值包 -->
+    <div class="tide-card p-5 space-y-4">
+      <h3 class="text-base font-semibold">积分快捷充值</h3>
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div v-for="pkg in rechargePackages" :key="pkg.code" class="rounded-xl border border-[#E8EAF0] p-4 flex flex-col justify-between bg-white">
+          <div>
+            <div class="font-semibold text-sm">{{ pkg.name }}</div>
+            <div class="text-2xl font-bold text-[#405CFF] mt-2">{{ pkg.credits + pkg.bonus }} <span class="text-xs font-normal">积分</span></div>
+            <div class="text-xs text-emerald-600 mt-0.5">含赠送 +{{ pkg.bonus }} 积分</div>
+          </div>
+          <div class="flex items-center justify-between mt-4 pt-3 border-t border-[#F0F2F7]">
+            <span class="font-bold text-base">¥{{ pkg.amount }}</span>
+            <el-button size="small" type="primary" plain @click="buyRecharge(pkg.code)">立即充值</el-button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 积分流水与订单记录 -->
+    <div class="tide-card p-5">
+      <el-tabs v-model="activeTab">
+        <el-tab-pane label="不可篡改积分流水" name="tx">
+          <el-table :data="transactions" size="small" stripe>
+            <el-table-column prop="tx_no" label="流水号" width="210" />
+            <el-table-column prop="tx_type" label="类型" width="120" />
+            <el-table-column label="变动积分" width="100">
+              <template #default="{ row }">
+                <span :class="row.amount >= 0 ? 'text-emerald-600 font-semibold' : 'text-red-500 font-semibold'">
+                  {{ row.amount >= 0 ? `+${row.amount}` : row.amount }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="balance_after" label="变动后可用" width="110" />
+            <el-table-column prop="frozen_after" label="变动后冻结" width="110" />
+            <el-table-column prop="remark" label="说明" />
+            <el-table-column prop="created_at" label="时间" width="170" />
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane label="充值与套餐订单" name="orders">
+          <el-table :data="allOrders" size="small" stripe>
+            <el-table-column prop="order_no" label="订单号" width="220" />
+            <el-table-column prop="title" label="商品内容" />
+            <el-table-column prop="amount" label="金额(¥)" width="100" />
+            <el-table-column prop="status" label="状态" width="100" />
+            <el-table-column prop="created_at" label="创建时间" width="170" />
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+    </div>
+
+    <!-- 沙箱支付确认弹窗 -->
+    <el-dialog v-model="payDialogVisible" title="订单收银台（沙箱验签流程）" width="460px">
+      <div v-if="pendingOrder" class="space-y-3 text-sm">
+        <div class="p-4 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0] space-y-2">
+          <div class="flex justify-between"><span class="text-[#9096A5]">订单编号</span><span class="font-mono text-xs">{{ pendingOrder.order_no }}</span></div>
+          <div class="flex justify-between"><span class="text-[#9096A5]">购买项目</span><span class="font-semibold">{{ pendingOrder.title }}</span></div>
+          <div class="flex justify-between"><span class="text-[#9096A5]">应付金额</span><span class="text-lg font-bold text-[#405CFF]">¥{{ pendingOrder.amount }}</span></div>
+        </div>
+        <el-alert type="info" show-icon :closable="false" :title="pendingOrder.sandbox_note" />
+      </div>
+      <template #footer>
+        <el-button @click="payDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="confirmingPay" @click="confirmSandboxPay">完成沙箱签名回调并入账</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { billingApi, creditApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
+const cycle = ref<'monthly' | 'yearly'>('monthly')
+const activeTab = ref('tx')
+const account = ref<any>({ available_credits: 0, frozen_credits: 0, total_recharged: 0, total_consumed: 0 })
+const plans = ref<any[]>([])
+const rechargePackages = ref<any[]>([])
+const transactions = ref<any[]>([])
+const ordersData = ref<any>({ membership_orders: [], recharge_orders: [] })
+const payDialogVisible = ref(false)
+const pendingOrder = ref<any>(null)
+const confirmingPay = ref(false)
+
+const allOrders = computed(() => {
+  const m = (ordersData.value.membership_orders || []).map((o: any) => ({ ...o, title: `套餐：${o.plan_name} (${o.billing_cycle})` }))
+  const r = (ordersData.value.recharge_orders || []).map((o: any) => ({ ...o, title: `充值：${o.package_name} (${o.credits_amount + o.bonus_credits}积分)` }))
+  return [...m, ...r].sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+})
+
+async function loadAll() {
+  const [acc, planRes, txRes, ordRes] = await Promise.all([
+    creditApi.account(),
+    billingApi.plans(),
+    creditApi.transactions({ page: 1, page_size: 50 }),
+    billingApi.orders(),
+  ])
+  account.value = acc
+  plans.value = planRes.plans || []
+  rechargePackages.value = planRes.recharge_packages || []
+  transactions.value = txRes.items || []
+  ordersData.value = ordRes || { membership_orders: [], recharge_orders: [] }
+}
+
+async function buyPlan(plan: any) {
+  pendingOrder.value = await billingApi.createMembershipOrder(plan.id, cycle.value)
+  payDialogVisible.value = true
+}
+
+async function buyRecharge(code: string) {
+  pendingOrder.value = await billingApi.createRechargeOrder(code)
+  payDialogVisible.value = true
+}
+
+async function confirmSandboxPay() {
+  if (!pendingOrder.value) return
+  confirmingPay.value = true
+  try {
+    await billingApi.confirmSandbox(pendingOrder.value.order_no)
+    ElMessage.success('支付回调验签成功，积分/套餐已实时生效！')
+    payDialogVisible.value = false
+    await Promise.all([loadAll(), authStore.fetchProfile()])
+  } finally {
+    confirmingPay.value = false
+  }
+}
+
+onMounted(loadAll)
+</script>

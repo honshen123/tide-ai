@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --el-color-primary: #405CFF;
+  --el-color-primary-light-3: #6B81FF;
+  --el-color-primary-light-5: #95A6FF;
+  --el-color-primary-light-7: #BEC8FF;
+  --el-color-primary-light-9: #ECEFFF;
+  --el-border-color: #E8EAF0;
+  --el-text-color-primary: #20232B;
+  --el-text-color-secondary: #9096A5;
+  --el-border-radius-base: 8px;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Inter', sans-serif;
+  background-color: #F5F6F9;
+  color: #20232B;
+  margin: 0;
+}
+
+.tide-card {
+  background: #FFFFFF;
+  border: 1px solid #E8EAF0;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(32, 35, 43, 0.03);
+}
+
+.tide-upload-zone {
+  border: 1.5px dashed #D3D8E6;
+  border-radius: 12px;
+  background: #FAFBFD;
+  transition: all 0.2s ease;
+}
+
+.tide-upload-zone:hover,
+.tide-upload-zone.is-dragging {
+  border-color: #405CFF;
+  background: #F2F5FF;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: #D5D9E4;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

@@ -1,0 +1,119 @@
+import { http, makeIdempotencyKey } from './http'
+
+export const authApi = {
+  login: (data: { username: string; password: string }) => http.post('/auth/login', data) as Promise<any>,
+  register: (data: { username: string; email: string; password: string; company_name?: string; nickname?: string }) =>
+    http.post('/auth/register', data) as Promise<any>,
+  logout: () => http.post('/auth/logout') as Promise<any>,
+  profile: () => http.get('/user/profile') as Promise<any>,
+  updateProfile: (data: any) => http.put('/user/profile', data) as Promise<any>,
+  checkin: () => http.post('/user/checkin') as Promise<any>,
+  notices: () => http.get('/user/notices') as Promise<any[]>,
+  markNoticeRead: (id: number) => http.post(`/user/notices/${id}/read`) as Promise<any>,
+  devices: () => http.get('/user/devices') as Promise<any[]>,
+  team: () => http.get('/user/team') as Promise<any[]>,
+  dicts: () => http.get('/dicts') as Promise<any>,
+}
+
+export const assetApi = {
+  list: (params?: any) => http.get('/assets', { params }) as Promise<any>,
+  upload: (file: File, category = 'upload', folderId?: number | null) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('category', category)
+    if (folderId) fd.append('folder_id', String(folderId))
+    return http.post('/assets/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } }) as Promise<any>
+  },
+  update: (id: number, data: any) => http.put(`/assets/${id}`, data) as Promise<any>,
+  delete: (id: number) => http.delete(`/assets/${id}`) as Promise<any>,
+  batchDelete: (ids: number[]) => http.post('/assets/batch-delete', { ids }) as Promise<any>,
+  toggleFavorite: (id: number) => http.post(`/assets/${id}/favorite`) as Promise<any>,
+  folders: () => http.get('/assets/folders') as Promise<any[]>,
+  createFolder: (name: string) => http.post('/assets/folders', { name }) as Promise<any>,
+  deleteFolder: (id: number) => http.delete(`/assets/folders/${id}`) as Promise<any>,
+  tags: () => http.get('/assets/tags') as Promise<any[]>,
+  createTag: (name: string, color = '#405CFF') => http.post('/assets/tags', { name, color }) as Promise<any>,
+}
+
+export const modelApi = {
+  available: (modelType?: string) => http.get('/models/available', { params: modelType ? { model_type: modelType } : {} }) as Promise<any[]>,
+  test: (modelId: number) => http.post('/models/test', { model_id: modelId }) as Promise<any>,
+}
+
+export const creditApi = {
+  account: () => http.get('/credits/account') as Promise<any>,
+  transactions: (params?: any) => http.get('/credits/transactions', { params }) as Promise<any>,
+  estimate: (params: { model_id?: number; task_type?: string; resolution?: string; quantity?: number }) =>
+    http.get('/credits/estimate', { params }) as Promise<any>,
+  rules: () => http.get('/credits/rules') as Promise<any[]>,
+}
+
+export const generationApi = {
+  image: (data: any) =>
+    http.post('/generation/image', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('img') } }) as Promise<any>,
+  productSet: (data: any) =>
+    http.post('/generation/product-set', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('pset') } }) as Promise<any>,
+  detailPage: (data: any) =>
+    http.post('/generation/detail-page', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('dtl') } }) as Promise<any>,
+  skuBatch: (data: any) =>
+    http.post('/generation/sku-batch', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('sku') } }) as Promise<any>,
+  replicate: (data: any) =>
+    http.post('/generation/replicate', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('rep') } }) as Promise<any>,
+  video: (data: any) =>
+    http.post('/generation/video', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('vid') } }) as Promise<any>,
+  assist: (data: any) => http.post('/generation/assist', data) as Promise<any>,
+  templates: (category?: string) => http.get('/generation/templates', { params: category ? { category } : {} }) as Promise<any[]>,
+  history: (params?: any) => http.get('/generation/history', { params }) as Promise<any>,
+}
+
+export const taskApi = {
+  list: (params?: any) => http.get('/tasks', { params }) as Promise<any>,
+  detail: (taskNo: string) => http.get(`/tasks/${taskNo}`) as Promise<any>,
+  retry: (taskNo: string) => http.post(`/tasks/${taskNo}/retry`) as Promise<any>,
+  cancel: (taskNo: string) => http.post(`/tasks/${taskNo}/cancel`) as Promise<any>,
+  batchRetry: (taskNos: string[]) => http.post('/tasks/batch-retry', { task_nos: taskNos }) as Promise<any>,
+  batchDelete: (taskNos: string[]) => http.post('/tasks/batch-delete', { task_nos: taskNos }) as Promise<any>,
+}
+
+export const agentApi = {
+  skills: () => http.get('/agent/skills') as Promise<any[]>,
+  conversations: () => http.get('/agent/conversations') as Promise<any[]>,
+  conversationDetail: (no: string) => http.get(`/agent/conversations/${no}`) as Promise<any>,
+  deleteConversation: (no: string) => http.delete(`/agent/conversations/${no}`) as Promise<any>,
+  chat: (data: any) => http.post('/agent/chat', data) as Promise<any>,
+}
+
+export const billingApi = {
+  plans: () => http.get('/billing/plans') as Promise<any>,
+  createMembershipOrder: (planId: number, billingCycle: 'monthly' | 'yearly') =>
+    http.post('/billing/membership-orders', { plan_id: planId, billing_cycle: billingCycle }) as Promise<any>,
+  createRechargeOrder: (packageCode: string) => http.post('/billing/recharge-orders', { package_code: packageCode }) as Promise<any>,
+  orders: () => http.get('/billing/orders') as Promise<any>,
+  confirmSandbox: (orderNo: string) => http.post('/billing/sandbox-confirm', { order_no: orderNo }) as Promise<any>,
+}
+
+export const adminApi = {
+  statistics: () => http.get('/admin/statistics') as Promise<any>,
+  tenants: (params?: any) => http.get('/admin/tenants', { params }) as Promise<any>,
+  updateTenant: (id: number, data: any) => http.put(`/admin/tenants/${id}`, data) as Promise<any>,
+  users: (params?: any) => http.get('/admin/users', { params }) as Promise<any>,
+  updateUser: (id: number, data: any) => http.put(`/admin/users/${id}`, data) as Promise<any>,
+  models: () => http.get('/admin/models') as Promise<any>,
+  updateProvider: (id: number, data: any) => http.put(`/admin/providers/${id}`, data) as Promise<any>,
+  saveModel: (data: any) => http.post('/admin/models', data) as Promise<any>,
+  tasks: (params?: any) => http.get('/admin/tasks', { params }) as Promise<any>,
+  retryTask: (taskNo: string) => http.post(`/admin/tasks/${taskNo}/retry`) as Promise<any>,
+  cancelTask: (taskNo: string) => http.post(`/admin/tasks/${taskNo}/cancel`) as Promise<any>,
+  credits: () => http.get('/admin/credits') as Promise<any>,
+  adjustCredits: (data: { tenant_id: number; delta: number; remark: string }) => http.post('/admin/credits/adjust', data) as Promise<any>,
+  updateCreditRule: (id: number, data: any) => http.put(`/admin/credits/rules/${id}`, data) as Promise<any>,
+  plans: () => http.get('/admin/plans') as Promise<any[]>,
+  savePlan: (data: any) => http.post('/admin/plans', data) as Promise<any>,
+  orders: () => http.get('/admin/orders') as Promise<any>,
+  refundOrder: (orderNo: string, reason: string) => http.post(`/admin/orders/${orderNo}/refund`, { reason }) as Promise<any>,
+  assets: (params?: any) => http.get('/admin/assets', { params }) as Promise<any>,
+  markViolation: (id: number, isViolation: number, reason: string) =>
+    http.post(`/admin/assets/${id}/violation`, { is_violation: isViolation, violation_reason: reason }) as Promise<any>,
+  settings: () => http.get('/admin/settings') as Promise<any>,
+  saveSettings: (configs: any[]) => http.put('/admin/settings', { configs }) as Promise<any>,
+}

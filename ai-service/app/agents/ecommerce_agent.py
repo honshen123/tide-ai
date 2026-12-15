@@ -1,0 +1,328 @@
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Dict, List, Optional
+
+from app.image.processor import analyze_image_cv
+from app.providers.registry import build_provider
+
+ALLOWED_AGENT_TOOLS = {
+    "analyze_product_image",
+    "extract_selling_points",
+    "plan_product_set",
+    "optimize_prompt",
+    "translate_marketing_copy",
+    "create_generation_task",
+}
+
+PLATFORM_KEYWORDS = [
+    ("TikTok Shop", ["tiktok", "tik tok", "海外抖音"]),
+    ("Shopee", ["shopee", "虾皮"]),
+    ("Lazada", ["lazada", "来赞达"]),
+    ("淘宝", ["淘宝", "taobao"]),
+    ("天猫", ["天猫", "tmall"]),
+    ("拼多多", ["拼多多", "pdd"]),
+    ("抖音", ["抖音", "douyin"]),
+    ("京东", ["京东", "jd"]),
+]
+
+MARKET_KEYWORDS = [
+    ("印尼", "印尼语", ["印尼", "印度尼西亚", "indonesia", "id"]),
+    ("泰国", "泰语", ["泰国", "thailand", "th"]),
+    ("越南", "越南语", ["越南", "vietnam", "vn"]),
+    ("马来西亚", "马来语", ["马来", "马来西亚", "malaysia", "my"]),
+    ("菲律宾", "英文", ["菲律宾", "philippines"]),
+    ("新加坡", "英文", ["新加坡", "singapore"]),
+    ("美国", "英文", ["美国", "欧美", "us", "usa"]),
+    ("中国", "中文", ["中国", "国内", "中文"]),
+]
+
+STYLE_KEYWORDS = [
+    ("高级轻奢", ["轻奢", "高级", "奢华", "高端", "简约"]),
+    ("极简商务", ["极简", "商务", "专业", "白底"]),
+    ("电商促销", ["促销", "大促", "爆款", "折扣", "双11"]),
+    ("科技未来", ["科技", "未来", "赛博", "数码", "3c"]),
+    ("ins 风", ["ins", "网红", "氛围", "街拍"]),
+    ("日系清新", ["日系", "清新", "自然", "森系"]),
+    ("欧美时尚", ["欧美", "时尚", "杂志", "大片"]),
+    ("生活场景", ["生活", "居家", "场景", "实用"]),
+]
+
+
+def _detect_entities(message: str, skill_code: Optional[str] = None) -> Dict[str, Any]:
+    lower = message.lower()
+
+    platform = "TikTok Shop"
+    for label, kws in PLATFORM_KEYWORDS:
+        if any(k in lower for k in kws):
+            platform = label
+            break
+
+    market, language = "中国", "中文"
+    for m_label, lang, kws in MARKET_KEYWORDS:
+        if any(k in lower for k in kws):
+            market, language = m_label, lang
+            break
+
+    style = "高级轻奢"
+    for s_label, kws in STYLE_KEYWORDS:
+        if any(k in lower for k in kws):
+            style = s_label
+            break
+
+    # 识别商品类型
+    product_type = "通用电商商品"
+    for p_type, kws in [
+        ("女士服装", ["女装", "连衣裙", "女士服装", "衬衫", "外套", "裙"]),
+        ("美妆护肤", ["美妆", "口红", "精华", "护肤", "面膜", "香水"]),
+        ("3C数码配件", ["耳机", "充电", "手机", "数码", "音箱", "键盘", "3c"]),
+        ("鞋包配饰", ["包", "鞋", "项链", "饰品", "手表", "墨镜"]),
+        ("家居百货", ["家居", "水杯", "台灯", "收纳", "抱枕", "家电"]),
+    ]:
+        if any(k in lower for k in kws):
+            product_type = p_type
+            break
+
+    # 识别任务类型与套图槽位
+    task_type = "image_gen"
+    if skill_code == "product_set" or any(k in lower for k in ["套图", "一套", "主图", "卖点图", "场景图", "模特", "促销图"]):
+        task_type = "product_set"
+    elif skill_code == "detail_page" or any(k in lower for k in ["详情", "长图", "详情页"]):
+        task_type = "detail_page"
+    elif skill_code == "sku_batch" or "sku" in lower:
+        task_type = "sku_batch"
+    elif skill_code == "viral_replicate" or any(k in lower for k in ["复刻", "反推", "拆解"]):
+        task_type = "replicate"
+
+    # 识别图片数量
+    count_match = re.search(r"(\d+)\s*张", message)
+    aspect_ratio = "3:4" if platform in ("TikTok Shop", "抖音", "Shopee") else "1:1"
+    for r in ["9:16", "16:9", "3:4", "4:3", "1:1"]:
+        if r in message:
+            aspect_ratio = r
+            break
+
+    slots: List[Dict[str, str]] = []
+    if task_type == "product_set":
+        slot_defs = [
+            ("main", "主图", ["主图"]),
+            ("selling_point", "卖点图", ["卖点"]),
+            ("scene", "场景图", ["场景"]),
+            ("model", "模特展示图", ["模特"]),
+            ("feature", "功能展示图", ["功能", "细节", "材质"]),
+            ("promo", "促销图", ["促销", "海报", "活动"]),
+        ]
+        matched = [s for s in slot_defs if any(k in lower for k in s[2])]
+        selected = matched if matched else slot_defs[:5]
+        for s_type, s_label, _ in selected:
+            slots.append({
+                "slot_type": s_type,
+                "slot_label": s_label,
+                "aspect_ratio": aspect_ratio,
+                "prompt": f"{product_type}，{s_label}，适配{platform} {market}市场，{style}商业视觉风格，{language}营销排版留白，细节精致、自然棚拍布光，严格保持原商品核心轮廓一致",
+            })
+
+    image_count = len(slots) if slots else (int(count_match.group(1)) if count_match else 2)
+    image_count = max(1, min(10, image_count))
+
+    return {
+        "product_type": product_type,
+        "platform": platform,
+        "market": market,
+        "language": language,
+        "style": style,
+        "aspect_ratio": aspect_ratio,
+        "resolution": "2K",
+        "image_count": image_count,
+        "recommended_task_type": task_type,
+        "slots": slots,
+    }
+
+
+def _try_llm_text(model_runtime: Optional[Dict[str, Any]], system_prompt: str, user_prompt: str) -> Optional[str]:
+    if not model_runtime or not model_runtime.get("api_key"):
+        return None
+    try:
+        provider = build_provider(model_runtime)
+        return provider.generate_text(user_prompt, system_prompt=system_prompt)
+    except Exception:
+        return None
+
+
+def run_agent_plan(request_data: Dict[str, Any]) -> Dict[str, Any]:
+    message = str(request_data.get("message") or "").strip()
+    skill_code = request_data.get("skill_code")
+    assets = request_data.get("assets") or []
+    available_models = request_data.get("available_models") or []
+    model_runtime = request_data.get("model_runtime")
+
+    tool_calls: List[Dict[str, Any]] = []
+    visual_notes: List[Dict[str, Any]] = []
+
+    # 1. 白名单工具调用：OpenCV 真实分析已上传的参考素材
+    for asset in assets[:4]:
+        lp = asset.get("local_path")
+        if lp:
+            cv_info = analyze_image_cv(lp)
+            if cv_info.get("ok"):
+                visual_notes.append({"asset_name": asset.get("name"), **cv_info})
+                tool_calls.append({
+                    "tool": "analyze_product_image",
+                    "status": "ok",
+                    "summary": f"{asset.get('name')}: {cv_info['width']}x{cv_info['height']} ({cv_info['aspect_ratio']}), 主色调 {', '.join(cv_info['dominant_colors'][:3])}",
+                })
+
+    # 2. 实体识别与任务结构规划
+    entities = _detect_entities(message, skill_code)
+    tool_calls.append({
+        "tool": "plan_product_set" if entities["recommended_task_type"] == "product_set" else "optimize_prompt",
+        "status": "ok",
+        "summary": f"识别商品={entities['product_type']}, 平台={entities['platform']}, 市场={entities['market']}, 风格={entities['style']}, 数量={entities['image_count']}张",
+    })
+
+    # 选择推荐生图模型（优先已配置的真实生图模型，否则提示配置）
+    rec_model_code = "seedream-5.0-pro"
+    rec_model_name = "Seedream 5.0 Pro"
+    for m in available_models:
+        if m.get("is_configured") and not m.get("is_sandbox"):
+            rec_model_code = m["model_code"]
+            rec_model_name = m["display_name"]
+            break
+
+    selling_points = [
+        f"精选高品质工艺材质，适配{entities['market']}消费审美",
+        f"{entities['style']}视觉质感，突出{entities['product_type']}核心版型与细节",
+        f"针对{entities['platform']}首屏点击率优化，主体占比清晰突出",
+    ]
+    master_prompt = (
+        f"商业电商视觉摄影，{entities['product_type']}，目标平台 {entities['platform']}（{entities['market']}市场），"
+        f"{entities['style']}风格，柔和商业布光，高转化构图，{entities['language']}促销视觉留白，8K超清材质细节。"
+        f"用户核心要求：{message}"
+    )
+    if visual_notes:
+        colors = ", ".join(visual_notes[0].get("dominant_colors", [])[:3])
+        master_prompt += f" 参考原图主色调({colors})并严格保持商品主体外观一致。"
+
+    plan = {
+        **entities,
+        "selling_points": selling_points,
+        "recommended_model_code": rec_model_code,
+        "recommended_model_name": rec_model_name,
+        "task_title": f"[{entities['platform']}-{entities['market']}] {entities['product_type']}视觉方案",
+        "master_prompt": master_prompt,
+        "visual_analysis": visual_notes,
+    }
+
+    # 3. 若配置了真实文本大模型 API Key，则调用大模型生成更丰富的自然语言策划建议
+    llm_reply = _try_llm_text(
+        model_runtime,
+        "你是 TIDE 潮汐 AI 电商内容工作台的资深视觉策划 Agent，请基于结构化规划用简洁专业的中文回复商家。",
+        f"商家需求：{message}\n结构化识别结果：{json.dumps(plan, ensure_ascii=False)}\n请给出清晰的执行方案说明和每张图的设计重点。",
+    )
+    llm_used = llm_reply is not None
+
+    if llm_reply:
+        reply = llm_reply
+    else:
+        slots_desc = ""
+        if plan["slots"]:
+            slots_desc = "\n".join([f"- **{idx + 1}. {s['slot_label']}**：{s['prompt']}" for idx, s in enumerate(plan["slots"])])
+        else:
+            slots_desc = f"- **视觉提示词**：{master_prompt}"
+        reply = (
+            f"已为您完成 **{entities['platform']} · {entities['market']}市场** 的 AI 电商视觉策划：\n\n"
+            f"- **识别商品类目**：{entities['product_type']}\n"
+            f"- **目标平台与市场**：{entities['platform']} / {entities['market']}（文案语言：{entities['language']}）\n"
+            f"- **视觉风格与比例**：{entities['style']} / {entities['aspect_ratio']} / {entities['resolution']}\n"
+            f"- **建议产出**：{entities['image_count']} 张（推荐模型：{rec_model_name}）\n\n"
+            f"### 分镜执行方案\n{slots_desc}\n\n"
+            f"> 提示：当前为规则+OpenCV视觉引擎解析结果；在【管理后台-模型管理】配置文本/视觉大模型 API Key 后将自动启用深度 LLM 营销策划。"
+        )
+
+    return {
+        "reply": reply,
+        "plan": plan,
+        "tool_calls": tool_calls,
+        "llm_used": llm_used,
+    }
+
+
+def run_assist_action(request_data: Dict[str, Any]) -> Dict[str, Any]:
+    action = str(request_data.get("action") or "optimize_prompt")
+    payload = request_data.get("payload") or {}
+    assets = request_data.get("assets") or []
+    model_runtime = request_data.get("model_runtime")
+
+    if action == "optimize_prompt":
+        raw = str(payload.get("prompt") or "").strip()
+        style = str(payload.get("style") or "高级极简商业风")
+        platform = str(payload.get("platform") or "电商平台")
+        llm_out = _try_llm_text(
+            model_runtime,
+            "你是资深电商视觉提示词工程师，将用户简短描述扩写为可直接用于 Seedream 的高转化商业摄影提示词，只返回优化后的提示词。",
+            f"原始描述：{raw}\n目标平台：{platform}\n视觉风格：{style}",
+        )
+        optimized = llm_out or (
+            f"{raw}，{platform}爆款商业商品主图摄影，{style}，产品主体居中占比65%，细腻棚拍柔和侧逆光，真实自然投影，高级质感展台与干净留白，微距清晰材质纹理，无杂物无水印，8K商业精修"
+        )
+        return {"optimized_prompt": optimized, "llm_used": llm_out is not None}
+
+    if action == "write_selling_points":
+        name = str(payload.get("product_name") or "商品")
+        category = str(payload.get("category") or "电商好物")
+        market = str(payload.get("market") or "中国")
+        language = str(payload.get("language") or "中文")
+        platform = str(payload.get("platform") or "TikTok Shop")
+        llm_out = _try_llm_text(
+            model_runtime,
+            "你是资深跨境电商文案专家，请生成高转化商品标题和5条核心卖点，输出纯JSON: {\"title\":\"...\",\"selling_points\":[\"...\"]}",
+            f"商品：{name}，品类：{category}，平台：{platform}，市场：{market}，语言：{language}",
+        )
+        if llm_out:
+            try:
+                parsed = json.loads(llm_out.strip().strip("```json").strip("```"))
+                return {**parsed, "llm_used": True}
+            except Exception:
+                pass
+        return {
+            "title": f"【{platform}热销】{name} {category} 高颜值品质优选 ({market}专享)",
+            "selling_points": [
+                f"精选升级材质工艺，突出 {name} 细腻质感与耐用体验",
+                f"专为 {market} 消费者打造，兼顾高颜值与日常实用场景",
+                "细节打磨严控品控，提升开箱质感与复购口碑",
+                "百搭耐看视觉设计，轻松适配多场景穿搭/使用需求",
+                f"适配 {platform} 高转化首图卖点表达（语言：{language}）",
+            ],
+            "llm_used": False,
+        }
+
+    if action == "analyze_reference":
+        # 爆款复刻合规拆解（严格仅分析构图、色彩、光影、排版结构，绝不提供去水印或复制受保护商标功能）
+        cv_info: Dict[str, Any] = {}
+        if assets and assets[0].get("local_path"):
+            cv_info = analyze_image_cv(assets[0]["local_path"])
+        colors = cv_info.get("dominant_colors") or ["#F5F6F9", "#405CFF", "#20232B"]
+        lighting = cv_info.get("lighting_style") or "柔和商业棚拍光"
+        comp = cv_info.get("composition_style") or "居中聚焦主体构图"
+        ratio = cv_info.get("aspect_ratio") or "3:4"
+
+        reverse_prompt = (
+            f"原创商业电商主图摄影，参考{comp}与{lighting}层次，色彩搭配以 {', '.join(colors[:3])} 为主基调，"
+            f"突出商家自有商品主体轮廓与材质质感，干净现代电商排版留白，高转化视觉焦点，严禁包含任何第三方水印或受保护品牌标识"
+        )
+        return {
+            "compliance_notice": "本功能仅对参考图的构图、光影、色彩与排版结构进行原创风格拆解，请确保上传自有或获授权素材，平台不提供去水印或仿冒受保护品牌标识能力。",
+            "cv_metrics": cv_info,
+            "structure_analysis": {
+                "subject_layout": comp,
+                "lighting": lighting,
+                "color_palette": colors,
+                "aspect_ratio": ratio,
+                "marketing_layout": "顶部标题留白区(18%) + 中部商品核心视觉区(62%) + 底部核心卖点角标区(20%)",
+            },
+            "reverse_prompt": reverse_prompt,
+            "llm_used": False,
+        }
+
+    return {"message": f"未识别的辅助动作: {action}"}

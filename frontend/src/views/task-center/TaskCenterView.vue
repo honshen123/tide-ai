@@ -1,0 +1,283 @@
+<template>
+  <div class="space-y-5">
+    <div class="tide-card p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <el-input v-model="filter.keyword" placeholder="搜索任务编号 / 标题" clearable style="width: 210px" @keyup.enter="loadTasks" />
+          <el-select v-model="filter.task_type" placeholder="全部任务类型" clearable style="width: 145px" @change="loadTasks">
+            <el-option label="AI 图片生成" value="image_gen" />
+            <el-option label="商品套图" value="product_set" />
+            <el-option label="详情长图" value="detail_page" />
+            <el-option label="SKU 批量图" value="sku_batch" />
+            <el-option label="爆款复刻" value="replicate" />
+            <el-option label="AI 视频" value="video_gen" />
+          </el-select>
+          <el-select v-model="filter.status" placeholder="全部状态" clearable style="width: 130px" @change="loadTasks">
+            <el-option label="排队中" value="queued" />
+            <el-option label="处理中" value="processing" />
+            <el-option label="成功" value="succeeded" />
+            <el-option label="部分成功" value="partial_success" />
+            <el-option label="失败" value="failed" />
+            <el-option label="已取消" value="cancelled" />
+          </el-select>
+          <el-button @click="loadTasks">刷新</el-button>
+          <el-tag size="small" :type="sseConnected ? 'success' : 'info'" effect="plain">
+            {{ sseConnected ? '● SSE 实时推送已连接' : '○ 自动同步' }}
+          </el-tag>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <el-button v-if="selectedNos.length > 0" size="small" type="warning" plain @click="batchRetry">批量重试 ({{ selectedNos.length }})</el-button>
+          <el-button v-if="selectedNos.length > 0" size="small" type="danger" plain @click="batchDelete">批量删除</el-button>
+          <el-button type="primary" @click="router.push('/ai-image')">+ 新建生成任务</el-button>
+        </div>
+      </div>
+
+      <el-table v-loading="loading" :data="items" stripe @selection-change="(rows: any[]) => (selectedNos = rows.map((r) => r.task_no))">
+        <el-table-column type="selection" width="42" />
+        <el-table-column label="任务信息" min-width="240">
+          <template #default="{ row }">
+            <div class="font-semibold text-xs text-[#20232B] truncate">{{ row.title }}</div>
+            <div class="text-[11px] text-[#9096A5] font-mono">{{ row.task_no }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="类型 / 模型" width="180">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain">{{ typeLabel(row.task_type) }}</el-tag>
+            <div class="text-[11px] text-[#9096A5] mt-1 truncate">{{ row.model_code }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态与进度" width="175">
+          <template #default="{ row }">
+            <div class="flex items-center gap-2 mb-1">
+              <el-tag size="small" :type="statusTag(row.status)">{{ statusLabel(row.status) }}</el-tag>
+              <span class="text-xs text-[#5B6275]">{{ row.completed_count }}/{{ row.total_count }}</span>
+            </div>
+            <el-progress :percentage="row.progress" :stroke-width="5" :show-text="false" />
+          </template>
+        </el-table-column>
+        <el-table-column label="积分结算" width="140">
+          <template #default="{ row }">
+            <div class="text-xs">预估 {{ row.estimated_credits }} / 实扣 {{ row.actual_credits }}</div>
+            <div v-if="row.refunded_credits > 0" class="text-[11px] text-emerald-600">已退 {{ row.refunded_credits }} 积分</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="created_at" label="创建时间" width="160" />
+        <el-table-column label="操作" width="220" fixed="right">
+          <template #default="{ row }">
+            <el-button text type="primary" size="small" @click="openDetail(row.task_no)">详情</el-button>
+            <el-button v-if="row.results?.length" text type="primary" size="small" @click="downloadZip(row.task_no)">下载</el-button>
+            <el-button v-if="['failed', 'partial_success', 'cancelled'].includes(row.status)" text type="warning" size="small" @click="retryOne(row.task_no)">
+              重试
+            </el-button>
+            <el-button v-if="['queued', 'processing'].includes(row.status)" text type="danger" size="small" @click="cancelOne(row.task_no)">
+              取消
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div class="flex justify-end">
+        <el-pagination v-model:current-page="page" :page-size="15" :total="total" layout="total, prev, pager, next" @current-change="loadTasks" />
+      </div>
+    </div>
+
+    <!-- 任务详情抽屉（含子任务拆分、结果预览、执行日志与积分流水） -->
+    <el-drawer v-model="detailVisible" title="任务执行详情与积分审计" size="640px">
+      <div v-if="detail" class="space-y-5">
+        <div class="p-4 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0] grid grid-cols-2 gap-3 text-xs">
+          <div><span class="text-[#9096A5]">任务编号：</span><span class="font-mono">{{ detail.task_no }}</span></div>
+          <div><span class="text-[#9096A5]">当前状态：</span><el-tag size="small" :type="statusTag(detail.status)">{{ statusLabel(detail.status) }}</el-tag></div>
+          <div><span class="text-[#9096A5]">使用模型：</span>{{ detail.model_code }}</div>
+          <div><span class="text-[#9096A5]">积分明细：</span>冻结 {{ detail.estimated_credits }} / 实扣 {{ detail.actual_credits }} / 退款 {{ detail.refunded_credits }}</div>
+          <div class="col-span-2"><span class="text-[#9096A5]">提示词：</span>{{ detail.prompt }}</div>
+          <div v-if="detail.error_message" class="col-span-2 text-red-600">错误信息：{{ detail.error_message }}</div>
+        </div>
+
+        <div v-if="detail.results?.length">
+          <div class="flex items-center justify-between mb-2">
+            <h4 class="text-sm font-semibold">生成结果 ({{ detail.results.length }})</h4>
+            <el-button size="small" type="primary" plain @click="downloadZip(detail.task_no)">打包下载 ZIP</el-button>
+          </div>
+          <div class="grid grid-cols-3 gap-2.5">
+            <div v-for="r in detail.results" :key="r.id" class="rounded-lg border overflow-hidden">
+              <el-image :src="r.thumbnail_url || r.file_url" :preview-src-list="detail.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-32" />
+              <div class="p-1.5 text-[11px] truncate text-center">{{ r.slot_label }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h4 class="text-sm font-semibold mb-2">子任务拆分状态 ({{ detail.subtasks?.length || 0 }})</h4>
+          <el-table :data="detail.subtasks || []" size="small" border>
+            <el-table-column prop="slot_label" label="槽位/SKU" width="130" />
+            <el-table-column prop="status" label="状态" width="95" />
+            <el-table-column prop="unit_credits" label="积分" width="60" />
+            <el-table-column prop="error_message" label="备注/错误" show-overflow-tooltip />
+          </el-table>
+        </div>
+
+        <div>
+          <h4 class="text-sm font-semibold mb-2">关联积分流水</h4>
+          <el-table :data="detail.credit_transactions || []" size="small" border>
+            <el-table-column prop="tx_type" label="类型" width="95" />
+            <el-table-column prop="amount" label="变动" width="75" />
+            <el-table-column prop="balance_after" label="可用余额" width="85" />
+            <el-table-column prop="remark" label="说明" show-overflow-tooltip />
+          </el-table>
+        </div>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { taskApi } from '@/api'
+import { getAuthDownloadUrl } from '@/api/http'
+import { useAuthStore } from '@/stores/auth'
+
+const router = useRouter()
+const authStore = useAuthStore()
+
+const loading = ref(false)
+const items = ref<any[]>([])
+const total = ref(0)
+const page = ref(1)
+const selectedNos = ref<string[]>([])
+const detailVisible = ref(false)
+const detail = ref<any>(null)
+const sseConnected = ref(false)
+let es: EventSource | null = null
+
+const filter = reactive({ keyword: '', task_type: '', status: '' })
+
+async function loadTasks() {
+  loading.value = true
+  try {
+    const res = await taskApi.list({
+      page: page.value,
+      page_size: 15,
+      keyword: filter.keyword || undefined,
+      task_type: filter.task_type || undefined,
+      status: filter.status || undefined,
+    })
+    items.value = res.items || []
+    total.value = res.total || 0
+  } finally {
+    loading.value = false
+  }
+}
+
+function connectSSE() {
+  if (typeof EventSource === 'undefined') return
+  const url = getAuthDownloadUrl('/tasks/stream')
+  es = new EventSource(url)
+  es.onopen = () => (sseConnected.value = true)
+  es.addEventListener('progress', (ev: MessageEvent) => {
+    try {
+      const payload = JSON.parse(ev.data)
+      if (Array.isArray(payload.tasks)) {
+        const map = new Map<string, any>(payload.tasks.map((t: any) => [t.task_no, t]))
+        let changed = false
+        for (const row of items.value) {
+          const live = map.get(row.task_no)
+          if (live && (live.status !== row.status || live.progress !== row.progress)) {
+            Object.assign(row, live)
+            changed = true
+          }
+        }
+        if (changed) authStore.fetchProfile()
+      }
+    } catch {
+      // ignore
+    }
+  })
+  es.onerror = () => {
+    sseConnected.value = false
+    es?.close()
+    setTimeout(connectSSE, 5000)
+  }
+}
+
+async function openDetail(taskNo: string) {
+  detail.value = await taskApi.detail(taskNo)
+  detailVisible.value = true
+}
+
+async function retryOne(taskNo: string) {
+  await taskApi.retry(taskNo)
+  ElMessage.success('已重新提交失败子任务')
+  loadTasks()
+  authStore.fetchProfile()
+}
+
+async function cancelOne(taskNo: string) {
+  await ElMessageBox.confirm('确认取消该任务？未执行的子任务积分将自动退还。', '取消确认', { type: 'warning' })
+  await taskApi.cancel(taskNo)
+  ElMessage.success('任务已取消')
+  loadTasks()
+  authStore.fetchProfile()
+}
+
+async function batchRetry() {
+  await taskApi.batchRetry(selectedNos.value)
+  ElMessage.success('批量重试已提交')
+  loadTasks()
+}
+
+async function batchDelete() {
+  await ElMessageBox.confirm('仅删除已终态的历史任务记录，正在执行中的任务不会被删除，确认继续？', '批量删除确认', { type: 'warning' })
+  await taskApi.batchDelete(selectedNos.value)
+  selectedNos.value = []
+  ElMessage.success('删除成功')
+  loadTasks()
+}
+
+function downloadZip(taskNo: string) {
+  window.open(getAuthDownloadUrl(`/tasks/${taskNo}/download`), '_blank')
+}
+
+function typeLabel(t: string) {
+  const m: Record<string, string> = {
+    image_gen: 'AI 图片',
+    product_set: '商品套图',
+    detail_page: '详情长图',
+    sku_batch: 'SKU 批量图',
+    replicate: '爆款复刻',
+    video_gen: 'AI 视频',
+  }
+  return m[t] || t
+}
+
+function statusLabel(s: string) {
+  const m: Record<string, string> = {
+    queued: '排队中',
+    processing: '处理中',
+    succeeded: '成功',
+    partial_success: '部分成功',
+    failed: '失败',
+    cancelled: '已取消',
+  }
+  return m[s] || s
+}
+
+function statusTag(s: string) {
+  if (s === 'succeeded') return 'success'
+  if (s === 'failed') return 'danger'
+  if (s === 'partial_success') return 'warning'
+  if (s === 'cancelled') return 'info'
+  return 'primary'
+}
+
+onMounted(() => {
+  loadTasks()
+  connectSSE()
+})
+
+onBeforeUnmount(() => {
+  es?.close()
+})
+</script>

@@ -1,0 +1,86 @@
+# TIDE 潮汐 AI 电商内容工作台
+
+面向淘宝、天猫、拼多多、抖音、TikTok Shop、Shopee、Lazada 等电商商家的商业级 AI 商品视觉内容生产 SaaS 平台。
+
+## 核心能力
+
+- **AI 创作首页与 Agent 智能编排**：自然语言输入、参考图上传与 `@素材` 引用、8 大电商技能、对话历史、自动识别商品品类/平台/市场/语言/风格/比例/分镜套图并一键提交异步生成任务。
+- **AI 图片工作台**：
+  - **图片生成**：最多 4 张参考图（单张 ≤ 30MB，真实 MIME 魔数校验）、AI 提示词优化、动态模型/分辨率/比例选择、服务端积分预估、精选模板与历史记录。
+  - **商品套图**：商品图/场景图/角色图 3 槽位（最多 10 张）、跨平台/跨国家市场/多语言配置、AI 帮写卖点与标题、智能配置/自定义槽位配置、整套 ZIP 下载。
+  - **详情长图**：可排序多屏详情结构规划、自定义导出宽高、连贯预览与切片 ZIP 下载。
+  - **SKU 批量图**：CSV 模板下载与导入、外观一致性锁定提示词构造、按 SKU 自动命名并打包下载。
+  - **爆款复刻**：OpenCV 主色调/构图/光影拆解 + 提示词反推与合规声明（严禁去水印或仿冒受保护品牌标识）。
+- **AI 视频模块**：统一异步视频 Provider 架构（图生视频/商品展示/模特走秀/营销广告、脚本助手），未配置真实视频密钥时明确提示并自动退还积分。
+- **统一资产库**：分类、文件夹、标签、收藏、分级存储（原图 / 1280px 预览图 / 360px 缩略图）、本地与 MinIO/S3 双存储适配器、批量删除与 ZIP 下载、租户存储配额控制。
+- **异步任务中心**：Redis 优先级队列 + Python Worker、批量任务拆分子任务、单张失败不影响整批结果、SSE 实时进度推送、仅重试失败子任务、取消自动结算退款、宕机租约恢复。
+- **事务级积分与商业化**：MySQL InnoDB 行锁 `FOR UPDATE` 冻结/结算/退款、请求幂等防重复扣费、回调幂等防重复退款、4 档商家套餐、充值包与 HMAC-SHA256 验签沙箱支付状态机。
+- **SaaS 平台运营后台**：ECharts 数据看板、多租户商家审核与启停、用户与 RBAC 权限管理、AI 服务商 AES-256-GCM 密钥加密管理与实时连通测试、队列与 Worker 心跳监控、人工积分调账、订单退款与操作审计日志。
+
+## 快速启动
+
+### 方式一：Docker Compose 一键部署（推荐生产/测试环境）
+
+```bash
+cp .env.example .env
+# 按需修改 .env 中的密钥与数据库密码
+docker compose up -d --build
+```
+
+访问地址：`http://localhost:8080`
+
+### 方式二：本地开发环境启动
+
+1. **初始化 MySQL 8 数据库（47 张表 + 种子数据）**：
+   ```bash
+   php backend/database/migrate.php --fresh
+   ```
+2. **启动 PHP ThinkPHP 8 业务后端（8000 端口）**：
+   ```bash
+   cd backend
+   composer install
+   php -S 127.0.0.1:8000 -t public public/router.php
+   ```
+3. **启动 Python 3.12 FastAPI AI 服务（8001 端口）与 Redis Worker**：
+   ```bash
+   cd ai-service
+   pip install -r requirements.txt
+   uvicorn app.main:app --host 127.0.0.1 --port 8001
+   # 另开终端启动队列消费者
+   python -m app.workers.queue_worker
+   ```
+4. **启动 Vue 3 前端工作台（5173 端口）**：
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+## 默认测试账号
+
+| 角色 | 用户名 | 邮箱 | 密码 | 初始积分 |
+| --- | --- | --- | --- | --- |
+| 平台超级管理员 | `admin` | `admin@tide-ai.com` | `Admin@123456` | 100,000 |
+| 示例商家账号 | `merchant` | `merchant@tide-ai.com` | `Merchant@123456` | 1,200 |
+
+## 自动化测试执行
+
+```bash
+# PHP 后端集成测试 (PHPUnit)
+cd backend && ./vendor/bin/phpunit --testdox
+
+# Python AI 服务与 Worker 单元测试 (Pytest)
+cd ai-service && python -m pytest -v
+
+# Vue 3 前端类型检查、构建与单元测试 (Vitest)
+cd frontend && npm run test && npm run build
+```
+
+## 文档导航
+
+- 系统架构文档：`docs/architecture/system-architecture.md`
+- 数据库设计文档（47张表）：`docs/database/database-design.md`
+- OpenAPI 3.0 接口文档：`docs/api/openapi.json`（在线访问 `/api/v1/openapi.json`）
+- 安装部署与备份指南：`docs/deployment/deployment-guide.md`
+- 管理员与商家使用手册：`docs/guides/admin-and-merchant-guide.md`
+- 自动化测试与最终验收报告：`docs/testing/acceptance-report.md`
