@@ -123,7 +123,8 @@ Route::group('api/v1', function () {
         Route::get('credits/reconcile', 'api.CreditController/reconcile');
         Route::get('credits/export', 'api.CreditController/exportCsv');
 
-        // 套餐与充值订单
+        // 套餐与充值订单（支持后台动态配置的支付渠道）
+        Route::get('billing/channels', 'api.BillingController/channels');
         Route::post('billing/membership-orders', 'api.BillingController/createMembershipOrder');
         Route::post('billing/recharge-orders', 'api.BillingController/createRechargeOrder');
         Route::get('billing/orders', 'api.BillingController/orders');
@@ -194,6 +195,10 @@ Route::group('api/v1', function () {
             Route::get('settings', 'admin.AdminController/settings')
                 ->middleware(RbacMiddleware::class, 'admin:system:view');
             Route::put('settings', 'admin.AdminController/saveSettings')
+                ->middleware(RbacMiddleware::class, 'admin:system:edit');
+            Route::get('payment-channels', 'admin.AdminController/paymentChannels')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::put('payment-channels/:id', 'admin.AdminController/updatePaymentChannel')
                 ->middleware(RbacMiddleware::class, 'admin:system:edit');
         });
     })->middleware([JwtAuthMiddleware::class, OperationLogMiddleware::class]);

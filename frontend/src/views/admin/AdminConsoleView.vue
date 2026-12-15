@@ -271,6 +271,33 @@
     <div v-else-if="tab === 'settings'" class="space-y-5">
       <div class="tide-card p-5 space-y-3">
         <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-base font-semibold">支付渠道配置（多渠道动态开关与密钥加密存库）</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">支持微信支付、支付宝、Stripe 与沙箱支付；启用生产渠道后商家收银台将自动切换</p>
+          </div>
+        </div>
+        <el-table :data="paymentChannels" size="small" border>
+          <el-table-column prop="code" label="渠道编码" width="110" />
+          <el-table-column prop="name" label="渠道名称" width="190" />
+          <el-table-column prop="driver" label="驱动" width="130" />
+          <el-table-column prop="app_id" label="AppID / PubKey" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="secret_masked" label="商户密钥" width="140" />
+          <el-table-column label="状态" width="150">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.is_enabled ? 'success' : 'info'">{{ row.is_enabled ? '已启用' : '未启用' }}</el-tag>
+              <el-tag v-if="row.is_default" size="small" type="primary" class="ml-1">默认</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="110">
+            <template #default="{ row }">
+              <el-button size="small" type="primary" plain @click="openChannelEdit(row)">配置</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex items-center justify-between">
           <h3 class="text-base font-semibold">系统全局参数配置</h3>
           <el-button type="primary" size="small" @click="saveConfigs">保存配置</el-button>
         </div>
@@ -335,6 +362,46 @@
         <el-button type="primary" @click="submitAdjustCredit">确认调账</el-button>
       </template>
     </el-dialog>
+
+    <!-- 支付渠道配置弹窗 -->
+    <el-dialog v-model="channelDialog" :title="`配置支付渠道 - ${channelForm.name}`" width="540px">
+      <el-form :model="channelForm" label-position="top">
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="渠道显示名称">
+            <el-input v-model="channelForm.name" />
+          </el-form-item>
+          <el-form-item label="异步回调地址 (Notify URL)">
+            <el-input v-model="channelForm.notify_url" placeholder="/api/v1/payment/callback" />
+          </el-form-item>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="AppID / Publishable Key">
+            <el-input v-model="channelForm.app_id" placeholder="微信AppID / 支付宝AppID / Stripe pk_" />
+          </el-form-item>
+          <el-form-item label="商户号 (Mch ID / Account ID)">
+            <el-input v-model="channelForm.mch_id" placeholder="微信商户号 / 支付宝PID 等" />
+          </el-form-item>
+        </div>
+        <el-form-item label="新商户密钥 / Webhook 验签密钥（留空保留已有加密密钥）">
+          <el-input v-model="channelForm.secret" type="password" show-password placeholder="保存后服务端 AES-256-GCM 加密存库" />
+        </el-form-item>
+        <el-form-item label="渠道公钥（可选，用于 RSA2 / 平台证书验签）">
+          <el-input v-model="channelForm.public_key" type="textarea" :rows="2" placeholder="可选填写支付宝公钥等" />
+        </el-form-item>
+        <div class="flex items-center gap-6">
+          <el-form-item label="启用该渠道" class="!mb-0">
+            <el-switch v-model="channelForm.is_enabled" :active-value="1" :inactive-value="0" />
+          </el-form-item>
+          <el-form-item label="设为默认支付渠道" class="!mb-0">
+            <el-switch v-model="channelForm.is_default" :active-value="1" :inactive-value="0" />
+          </el-form-item>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="channelDialog = false">取消</el-button>
+        <el-button type="primary" @click="saveChannel">加密保存渠道配置</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -355,7 +422,20 @@ const queueMonitor = ref<any>({ pending_in_redis: 0, dead_letter_size: 0, worker
 const creditsData = ref<any>({ accounts: [], transactions: [] })
 const ordersData = ref<any>({ payments: [] })
 const settingsData = ref<any>({ configs: [], operation_logs: [] })
+const paymentChannels = ref<any[]>([])
 const testingModelId = ref<number | null>(null)
+const channelDialog = ref(false)
+const channelForm = reactive<any>({
+  id: 0,
+  name: '',
+  app_id: '',
+  mch_id: '',
+  secret: '',
+  public_key: '',
+  notify_url: '/api/v1/payment/callback',
+  is_enabled: 0,
+  is_default: 0,
+})
 
 const providerDialog = ref(false)
 const providerForm = reactive({ id: 0, name: '', api_base_url: '', api_key: '', max_concurrency: 10, timeout_seconds: 120 })
@@ -414,7 +494,9 @@ async function loadTab(name: string | number) {
   } else if (t === 'orders') {
     ordersData.value = await adminApi.orders()
   } else if (t === 'settings') {
-    settingsData.value = await adminApi.settings()
+    const [sRes, chRes] = await Promise.all([adminApi.settings(), adminApi.paymentChannels()])
+    settingsData.value = sRes
+    paymentChannels.value = chRes || []
   }
 }
 
@@ -498,6 +580,26 @@ async function refundOrder(orderNo: string) {
 async function saveConfigs() {
   await adminApi.saveSettings(settingsData.value.configs || [])
   ElMessage.success('系统配置已保存')
+}
+
+function openChannelEdit(row: any) {
+  channelForm.id = row.id
+  channelForm.name = row.name
+  channelForm.app_id = row.app_id || ''
+  channelForm.mch_id = row.mch_id || ''
+  channelForm.secret = ''
+  channelForm.public_key = row.public_key || ''
+  channelForm.notify_url = row.notify_url || '/api/v1/payment/callback'
+  channelForm.is_enabled = row.is_enabled ? 1 : 0
+  channelForm.is_default = row.is_default ? 1 : 0
+  channelDialog.value = true
+}
+
+async function saveChannel() {
+  await adminApi.updatePaymentChannel(channelForm.id, { ...channelForm })
+  ElMessage.success('支付渠道配置已安全保存')
+  channelDialog.value = false
+  loadTab('settings')
 }
 
 onMounted(() => loadTab('dashboard'))

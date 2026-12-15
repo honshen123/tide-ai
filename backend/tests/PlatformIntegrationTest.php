@@ -690,6 +690,82 @@ class PlatformIntegrationTest extends TestCase
         $this->assertTrue((bool)$rec['body']['data']['is_consistent']);
     }
 
+    /** 支付渠道后台动态配置：RBAC 鉴权、密钥加密脱敏、默认渠道切换、按渠道动态验签回调 */
+    public function testAdminConfigurablePaymentChannels(): void
+    {
+        // 1. 普通商家禁止读取/修改后台支付渠道 (403)
+        $this->assertSame(403, $this->jsonReq('GET', '/api/v1/admin/payment-channels', [], $this->merchantAToken)['status']);
+        $this->assertSame(403, $this->jsonReq('PUT', '/api/v1/admin/payment-channels/2', ['is_enabled' => 1], $this->merchantAToken)['status']);
+
+        $channels = $this->jsonReq('GET', '/api/v1/admin/payment-channels', [], $this->adminToken);
+        $this->assertSame(200, $channels['status']);
+        $wechat = null;
+        $sandbox = null;
+        foreach ($channels['body']['data'] as $ch) {
+            $this->assertArrayNotHasKey('secret_encrypted', $ch);
+            if ($ch['code'] === 'wechat') {
+                $wechat = $ch;
+            } elseif ($ch['code'] === 'sandbox') {
+                $sandbox = $ch;
+            }
+        }
+        $this->assertNotNull($wechat);
+        $this->assertNotNull($sandbox);
+
+        // 2. 未配置 AppID 与密钥时禁止启用生产渠道 (422)
+        $badEnable = $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", [
+            'is_enabled' => 1,
+            'app_id'     => '',
+            'secret'     => '',
+        ], $this->adminToken);
+        $this->assertSame(422, $badEnable['status']);
+
+        $wechatSecret = 'wx_live_secret_' . bin2hex(random_bytes(8));
+        try {
+            // 3. 管理员加密配置并启用微信支付为默认渠道
+            $saveWx = $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", [
+                'app_id'     => 'wx_tide_app_001',
+                'mch_id'     => '1600001234',
+                'secret'     => $wechatSecret,
+                'is_enabled' => 1,
+                'is_default' => 1,
+            ], $this->adminToken);
+            $this->assertSame(200, $saveWx['status']);
+            $this->assertTrue((bool)$saveWx['body']['data']['has_secret']);
+            $this->assertStringContainsString('****', (string)$saveWx['body']['data']['secret_masked']);
+            $this->assertArrayNotHasKey('secret_encrypted', $saveWx['body']['data']);
+
+            // 4. 商家端读取可用渠道并下单 -> 自动选中后台设置的默认微信渠道，且禁止调用沙箱确认接口
+            $mchChannels = $this->jsonReq('GET', '/api/v1/billing/channels', [], $this->merchantAToken);
+            $this->assertSame(200, $mchChannels['status']);
+            $this->assertSame('wechat', $mchChannels['body']['data'][0]['code']);
+
+            $ord = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', ['package_code' => 'pack_500'], $this->merchantAToken);
+            $this->assertSame(201, $ord['status']);
+            $this->assertSame('wechat', $ord['body']['data']['channel']);
+            $this->assertFalse((bool)$ord['body']['data']['confirm_supported']);
+            $orderNo = (string)$ord['body']['data']['order_no'];
+
+            $this->assertSame(403, $this->jsonReq('POST', '/api/v1/billing/sandbox-confirm', ['order_no' => $orderNo], $this->merchantAToken)['status']);
+
+            // 5. 使用后台动态配置的微信密钥签名回调 -> 验签通过并入账
+            $acctBefore = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
+            $cbRaw = json_encode(['order_no' => $orderNo, 'channel_trade_no' => 'WX_420000_' . bin2hex(random_bytes(4)), 'status' => 'paid']);
+            $wxSig = Crypto::signHmac($cbRaw, $wechatSecret);
+            $cbResp = $this->http->post('/api/v1/payment/callback', [
+                'body'    => $cbRaw,
+                'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $wxSig],
+            ]);
+            $this->assertSame(200, $cbResp->getStatusCode());
+            $acctAfter = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
+            $this->assertSame($acctBefore + 550, $acctAfter);
+        } finally {
+            // 恢复沙箱为默认并关闭测试微信渠道
+            $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$sandbox['id']}", ['is_enabled' => 1, 'is_default' => 1], $this->adminToken);
+            $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", ['is_enabled' => 0, 'is_default' => 0], $this->adminToken);
+        }
+    }
+
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
         for ($i = 0; $i < 25; $i++) {

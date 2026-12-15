@@ -25,13 +25,19 @@ class BillingController
         ]);
     }
 
+    public function channels(): Response
+    {
+        return ApiResponse::success((new BillingService())->getEnabledChannels());
+    }
+
     public function createMembershipOrder(Request $request): Response
     {
         $res = (new BillingService())->createMembershipOrder(
             (int)$request->tenantId,
             (int)$request->userId,
             (int)$request->post('plan_id', 0),
-            (string)$request->post('billing_cycle', 'monthly')
+            (string)$request->post('billing_cycle', 'monthly'),
+            $request->post('channel') ? (string)$request->post('channel') : null
         );
         return ApiResponse::success($res, '套餐订单已创建', 201);
     }
@@ -41,7 +47,8 @@ class BillingController
         $res = (new BillingService())->createRechargeOrder(
             (int)$request->tenantId,
             (int)$request->userId,
-            (string)$request->post('package_code', '')
+            (string)$request->post('package_code', ''),
+            $request->post('channel') ? (string)$request->post('channel') : null
         );
         return ApiResponse::success($res, '充值订单已创建', 201);
     }

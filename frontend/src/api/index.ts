@@ -116,9 +116,11 @@ export const agentApi = {
 
 export const billingApi = {
   plans: () => http.get('/billing/plans') as Promise<any>,
-  createMembershipOrder: (planId: number, billingCycle: 'monthly' | 'yearly') =>
-    http.post('/billing/membership-orders', { plan_id: planId, billing_cycle: billingCycle }) as Promise<any>,
-  createRechargeOrder: (packageCode: string) => http.post('/billing/recharge-orders', { package_code: packageCode }) as Promise<any>,
+  channels: () => http.get('/billing/channels') as Promise<any[]>,
+  createMembershipOrder: (planId: number, billingCycle: 'monthly' | 'yearly', channel?: string) =>
+    http.post('/billing/membership-orders', { plan_id: planId, billing_cycle: billingCycle, channel }) as Promise<any>,
+  createRechargeOrder: (packageCode: string, channel?: string) =>
+    http.post('/billing/recharge-orders', { package_code: packageCode, channel }) as Promise<any>,
   orders: () => http.get('/billing/orders') as Promise<any>,
   confirmSandbox: (orderNo: string) => http.post('/billing/sandbox-confirm', { order_no: orderNo }) as Promise<any>,
 }
@@ -147,4 +149,6 @@ export const adminApi = {
     http.post(`/admin/assets/${id}/violation`, { is_violation: isViolation, violation_reason: reason }) as Promise<any>,
   settings: () => http.get('/admin/settings') as Promise<any>,
   saveSettings: (configs: any[]) => http.put('/admin/settings', { configs }) as Promise<any>,
+  paymentChannels: () => http.get('/admin/payment-channels') as Promise<any[]>,
+  updatePaymentChannel: (id: number, data: any) => http.put(`/admin/payment-channels/${id}`, data) as Promise<any>,
 }
