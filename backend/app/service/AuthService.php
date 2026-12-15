@@ -203,10 +203,10 @@ class AuthService
             return;
         }
         $ttl = max(60, $exp - time());
+        Db::name('sys_user_session')->where('jti', $jti)->update(['revoked_at' => date('Y-m-d H:i:s')]);
         try {
             RedisClient::instance()->setex("tide:jwt:blacklist:{$jti}", $ttl, '1');
         } catch (Throwable) {
-            // ignore
         }
     }
 
@@ -315,11 +315,33 @@ class AuthService
             'exp'       => $now + $ttl,
         ], $secret, 'HS256');
 
+        // 记录在线设备会话，支持设备管理与强制下线
+        $device = 'Web Browser';
+        if (stripos($userAgent, 'Windows') !== false) {
+            $device = 'Windows PC';
+        } elseif (stripos($userAgent, 'Macintosh') !== false) {
+            $device = 'macOS';
+        } elseif (stripos($userAgent, 'Mobile') !== false) {
+            $device = 'Mobile Browser';
+        }
+        Db::name('sys_user_session')->insert([
+            'jti'            => $jti,
+            'tenant_id'      => (int)$profile['user']['tenant_id'],
+            'user_id'        => $userId,
+            'ip'             => $ip,
+            'device_info'    => $device,
+            'user_agent'     => mb_substr($userAgent, 0, 512),
+            'expires_at'     => date('Y-m-d H:i:s', $now + $ttl),
+            'last_active_at' => date('Y-m-d H:i:s'),
+            'created_at'     => date('Y-m-d H:i:s'),
+        ]);
+
         return [
-            'access_token' => $token,
-            'token_type'   => 'Bearer',
-            'expires_in'   => $ttl,
-            'profile'      => $profile,
+            'access_token'         => $token,
+            'token_type'           => 'Bearer',
+            'expires_in'           => $ttl,
+            'must_change_password' => (int)($profile['user']['must_change_password'] ?? 0) === 1,
+            'profile'              => $profile,
         ];
     }
 
