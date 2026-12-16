@@ -26,31 +26,6 @@
     "/generation/replicate": { "post": { "summary": "创建爆款复刻原创生成任务" } },
     "/generation/video": { "post": { "summary": "创建 AI 商品视频生成任务" } },
     "/generation/assist": { "post": { "summary": "AI 提示词优化 / 卖点帮写 / OpenCV爆款拆解" } },
-    "/visual-catalog/{type}": {
-      "parameters": [{"name":"type","in":"path","required":true,"schema":{"type":"string","enum":["products","brands"]}}],
-      "get": {"summary":"按租户查询商品或品牌（分页、搜索与归档筛选）", "responses":{"200":{"description":"分页资料"},"403":{"description":"缺少工作台权限"}}},
-      "post": {"summary":"创建租户商品或品牌资料（SKU/名称唯一）", "responses":{"201":{"description":"创建成功"},"409":{"description":"名称/SKU冲突"},"422":{"description":"校验失败"}}}
-    },
-    "/visual-catalog/{type}/{id}": {
-      "parameters": [{"name":"type","in":"path","required":true,"schema":{"type":"string","enum":["products","brands"]}},{"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],
-      "get":{"summary":"读取租户资料详情","responses":{"200":{"description":"资料详情"},"404":{"description":"不存在或无权访问"}}},
-      "put":{"summary":"按 revision 乐观锁更新资料","responses":{"200":{"description":"保存成功"},"409":{"description":"版本或唯一键冲突"},"404":{"description":"不存在或无权访问"}}}
-    },
-    "/visual-catalog/{type}/{id}/status": {
-      "parameters":[{"name":"type","in":"path","required":true,"schema":{"type":"string","enum":["products","brands"]}},{"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],
-      "post":{"summary":"按 revision 归档或恢复资料（保留历史）","responses":{"200":{"description":"已更新"},"409":{"description":"版本冲突或仍被启用商品引用"}}}
-    },
-    "/visual-batches/preview": {"post":{"summary":"1-8 个商品按目录与品牌规则编排并报价，不冻结积分","responses":{"200":{"description":"各商品方案、总价、指纹"},"422":{"description":"输入/模型无效"},"404":{"description":"目录资料已归档或不可访问"}}}},
-    "/visual-batches/submit": {"post":{"summary":"按确认指纹与总价原子提交多个独立生产任务","parameters":[{"name":"X-Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"responses":{"201":{"description":"批次已创建或已存在"},"409":{"description":"报价、目录版本或幂等冲突"},"402":{"description":"整批积分不足"},"429":{"description":"套餐排队额度不足"}}}},
-    "/visual-batches": {"get":{"summary":"批次历史（当前租户）","responses":{"200":{"description":"分页批次"}}}},
-    "/visual-batches/{id}": {"get":{"summary":"批次进度、独立任务及积分结算","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"批次聚合进度"},"404":{"description":"不存在或无权访问"}}}},
-    "/visual-pro/catalog": { "get": { "summary": "专业生产品类、创意渠道与分镜目录", "responses": {"200":{"description":"生产目录"}} } },
-    "/visual-pro/preview": { "post": { "summary": "编译商品视觉分镜并服务端预估积分（不冻结）", "responses": {"200":{"description":"方案、指纹和价格版本"},"422":{"description":"参考图、模型或报价校验失败"}} } },
-    "/visual-pro/submit": { "post": { "summary": "确认方案指纹、价格版本及积分；提交已有商品套图队列", "parameters":[{"name":"X-Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"responses":{"201":{"description":"任务已提交或已存在"},"409":{"description":"方案或价格变化"},"402":{"description":"积分不足"}} } },
-    "/visual-pro/history": { "get": { "summary": "当前租户专业生产历史", "responses":{"200":{"description":"分页任务"}} } },
-    "/visual-pro/{id}/results/{resultId}/review": { "post": { "summary": "人工逐图验收：通过、驳回或重置", "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"resultId","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"200":{"description":"已记录审核"},"422":{"description":"审核或技术质检不符合要求"}} } },
-    "/visual-pro/{id}/delivery-token": { "post": { "summary": "签发仅含已审核成果的单次 ZIP 授权", "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"短时一次性下载 URL"},"422":{"description":"无正式审核成果"}} } },
-    "/downloads/visual-pro/{id}": { "get": { "summary": "消费专业版交付授权并打包已审核图片","security":[],"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"dt","in":"query","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"交付 ZIP"},"401":{"description":"凭证无效"}} } },
     "/assets/{id}/preview": { "get": { "summary": "Bearer 鉴权读取本租户私有缩略或预览图","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}},{"name":"variant","in":"query","schema":{"type":"string","enum":["thumbnail","preview"]}}],"responses":{"200":{"description":"图片二进制"},"404":{"description":"无权访问或文件不可用"}} } },
     "/generation/history": { "get": { "summary": "获取生成历史列表" } },
     "/generation/{id}": { "get": { "summary": "获取任务详情" } },

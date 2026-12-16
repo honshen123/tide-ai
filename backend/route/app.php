@@ -29,7 +29,6 @@ Route::group('api/v1', function () {
 
     // P1-012: 短时一次性签名凭证下载与 SSE 流（不接受长期 JWT Query）
     Route::get('downloads/asset/:id', 'api.AssetController/serveSignedAsset');
-    Route::get('downloads/visual-pro/:id', 'api.VisualProController/serveDelivery');
     Route::get('downloads/task/:id', 'api.TaskController/serveSignedZip');
     Route::get('tasks/stream', 'api.TaskController/stream');
 
@@ -62,23 +61,6 @@ Route::group('api/v1', function () {
         Route::get('operations/trends', 'api.OperationsController/trends');
 
         // AI 创作工作台
-        // V1.3 商品视觉生产专业版：服务端方案与积分确认
-        // V1.3.1: reusable catalog + atomic batch production.
-        Route::get('visual-catalog/:type', 'api.VisualCatalogController/index')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::get('visual-catalog/:type/:id', 'api.VisualCatalogController/show')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::post('visual-catalog/:type', 'api.VisualCatalogController/create')->middleware(RateLimitMiddleware::class, ['visual-catalog-create', 30, 60])->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::put('visual-catalog/:type/:id', 'api.VisualCatalogController/update')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::post('visual-catalog/:type/:id/status', 'api.VisualCatalogController/status')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::post('visual-batches/preview', 'api.VisualBatchController/preview')->middleware(RateLimitMiddleware::class, ['visual-batch-preview', 15, 60])->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::post('visual-batches/submit', 'api.VisualBatchController/submit')->middleware(RateLimitMiddleware::class, ['visual-batch-submit', 8, 60])->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::get('visual-batches', 'api.VisualBatchController/index')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::get('visual-batches/:id', 'api.VisualBatchController/show')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::get('visual-pro/catalog', 'api.VisualProController/catalog')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::post('visual-pro/preview', 'api.VisualProController/preview')->middleware(RateLimitMiddleware::class, ['visual-pro-preview', 30, 60])->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::post('visual-pro/submit', 'api.VisualProController/submit')->middleware(RateLimitMiddleware::class, ['visual-pro-submit', 15, 60])->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::post('visual-pro/:id/results/:resultId/review', 'api.VisualProController/review')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::post('visual-pro/:id/delivery-token', 'api.VisualProController/deliveryToken')->middleware(RbacMiddleware::class, 'workspace:create');
-        Route::get('visual-pro/history', 'api.VisualProController/history')->middleware(RbacMiddleware::class, 'workspace:create');
         Route::post('generation/image', 'api.GenerationController/image');
         Route::post('generation/product-set', 'api.GenerationController/productSet');
         Route::post('generation/detail-page', 'api.GenerationController/detailPage');

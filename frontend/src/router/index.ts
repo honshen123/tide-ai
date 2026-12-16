@@ -18,9 +18,6 @@ const router = createRouter({
       redirect: '/home',
       children: [
         { path: 'home', name: 'AiHome', component: () => import('@/views/ai-home/AiHomeView.vue'), meta: { title: 'AI 创作首页' } },
-        { path: 'visual-catalog', name: 'VisualCatalog', component: () => import('@/views/catalog/VisualCatalogView.vue'), meta: { title: '商品与品牌目录', workspacePermission: 'workspace:create' } },
-        { path: 'visual-batches', name: 'VisualBatches', component: () => import('@/views/visual-batches/VisualBatchesView.vue'), meta: { title: '批次视觉生产', workspacePermission: 'workspace:create' } },
-        { path: 'visual-pro', name: 'VisualPro', component: () => import('@/views/visual-pro/VisualProView.vue'), meta: { title: '商品视觉生产专业版', workspacePermission: 'workspace:create' } },
         { path: 'ai-image', name: 'AiImage', component: () => import('@/views/ai-image/AiImageStudioView.vue'), meta: { title: 'AI 图片工作台' } },
         { path: 'ai-video', name: 'AiVideo', component: () => import('@/views/ai-video/AiVideoView.vue'), meta: { title: 'AI 视频创作' } },
         { path: 'tasks', name: 'TaskCenter', component: () => import('@/views/task-center/TaskCenterView.vue'), meta: { title: '发布任务与任务中心' } },
