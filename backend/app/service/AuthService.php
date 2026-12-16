@@ -229,6 +229,23 @@ class AuthService
             throw new BizException('请输入账号和密码', 42213, 422);
         }
 
+        $lockKey = 'tide:login_fail:' . hash('sha256', strtolower($account));
+        $maxAttempts = 5;
+        $lockWindow = 900; // 15 分钟
+        try {
+            $redis = RedisClient::instance();
+            $currentFails = (int)$redis->get($lockKey);
+            if ($currentFails >= $maxAttempts) {
+                $ttl = max(60, (int)$redis->ttl($lockKey));
+                $mins = (int)ceil($ttl / 60);
+                throw new BizException("账号因连续登录失败已临时锁定，请约 {$mins} 分钟后再试，或点击「忘记密码」重置", 42915, 429);
+            }
+        } catch (BizException $e) {
+            throw $e;
+        } catch (Throwable) {
+            $redis = null;
+        }
+
         $user = Db::name('sys_user')
             ->where(function ($q) use ($account) {
                 $q->where('username', $account)->whereOr('email', strtolower($account));
@@ -238,7 +255,21 @@ class AuthService
 
         if (!$user || !password_verify($password, (string)$user['password_hash'])) {
             $this->logLogin($user['tenant_id'] ?? null, $user['id'] ?? null, $account, $ip, $userAgent, 'failed', '账号或密码错误');
-            throw new BizException('账号或密码错误', 40110, 401);
+            $fails = 1;
+            if (isset($redis) && $redis !== null) {
+                try {
+                    $fails = (int)$redis->incr($lockKey);
+                    if ($fails === 1) {
+                        $redis->expire($lockKey, $lockWindow);
+                    }
+                } catch (Throwable) {
+                }
+            }
+            $remaining = max(0, $maxAttempts - $fails);
+            if ($remaining === 0) {
+                throw new BizException('账号或密码连续错误 5 次，已临时锁定 15 分钟，请稍后再试或点击「忘记密码」重置', 42915, 429);
+            }
+            throw new BizException("账号或密码错误（还剩 {$remaining} 次尝试机会，连续失败 {$maxAttempts} 次将临时锁定 15 分钟）", 40110, 401);
         }
 
         if ((int)$user['status'] !== 1) {
@@ -252,13 +283,38 @@ class AuthService
             throw new BizException('所属商家空间已被停用', 40312, 403);
         }
 
+        // 登录成功：清除失败计数，并汇总上次登录后的异常登录失败记录用于前端提醒
+        if (isset($redis) && $redis !== null) {
+            try {
+                $redis->del([$lockKey]);
+            } catch (Throwable) {
+            }
+        }
+        $since = !empty($user['last_login_at']) ? (string)$user['last_login_at'] : date('Y-m-d H:i:s', time() - 86400);
+        $recentFails = Db::name('sys_login_log')
+            ->where('user_id', (int)$user['id'])
+            ->where('login_status', 'failed')
+            ->where('created_at', '>=', $since)
+            ->order('id', 'desc')
+            ->limit(10)
+            ->select()
+            ->toArray();
+
         Db::name('sys_user')->where('id', $user['id'])->update([
             'last_login_at' => date('Y-m-d H:i:s'),
             'last_login_ip' => $ip,
         ]);
 
         $this->logLogin((int)$user['tenant_id'], (int)$user['id'], (string)$user['username'], $ip, $userAgent, 'success', '登录成功');
-        return $this->issueLoginPayload((int)$user['id'], $ip, $userAgent);
+        $payload = $this->issueLoginPayload((int)$user['id'], $ip, $userAgent);
+        if (!empty($recentFails)) {
+            $payload['recent_failed_logins'] = [
+                'count'     => count($recentFails),
+                'latest_ip' => (string)($recentFails[0]['ip'] ?? ''),
+                'latest_at' => (string)($recentFails[0]['created_at'] ?? ''),
+            ];
+        }
+        return $payload;
     }
 
     public function logout(string $jti, int $exp): void

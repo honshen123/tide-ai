@@ -386,8 +386,75 @@
       </el-table>
     </div>
 
-    <!-- 9. 系统配置 -->
+    <!-- 9. 系统配置 + 内容安全与生产告警巡检 -->
     <div v-else-if="tab === 'settings'" class="space-y-5">
+      <div class="tide-card p-5 space-y-4">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h3 class="text-base font-semibold">内容安全审核与生产告警巡检</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">实时监控队列积压、1 小时失败率、死信队列与违规词拦截；支持配置飞书/钉钉/企业微信 HTTPS 告警机器人</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="loadTab('settings')">刷新巡检</el-button>
+            <el-button size="small" type="primary" plain :loading="testingAlert" @click="handleTestAlert">发送测试告警</el-button>
+          </div>
+        </div>
+
+        <div v-if="alertsData" class="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div class="p-3 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0]">
+            <div class="text-[11px] text-[#9096A5]">Redis 队列连接</div>
+            <div class="text-base font-bold mt-1" :class="alertsData.metrics?.redis_ok ? 'text-emerald-600' : 'text-red-500'">
+              {{ alertsData.metrics?.redis_ok ? '正常' : '异常' }}
+            </div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0]">
+            <div class="text-[11px] text-[#9096A5]">当前队列积压</div>
+            <div class="text-base font-bold mt-1 text-[#20232B]">
+              {{ alertsData.metrics?.queue_backlog ?? 0 }}
+              <span class="text-[11px] font-normal text-[#9096A5]">/ 阈值 {{ alertsData.thresholds?.queue_backlog }}</span>
+            </div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0]">
+            <div class="text-[11px] text-[#9096A5]">近 1 小时失败率</div>
+            <div class="text-base font-bold mt-1 text-[#20232B]">
+              {{ alertsData.metrics?.failure_rate_pct ?? 0 }}%
+              <span class="text-[11px] font-normal text-[#9096A5]">/ 阈值 {{ alertsData.thresholds?.failure_rate }}%</span>
+            </div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0]">
+            <div class="text-[11px] text-[#9096A5]">Outbox 死信数</div>
+            <div class="text-base font-bold mt-1" :class="(alertsData.metrics?.dead_outbox_count ?? 0) > 0 ? 'text-red-500' : 'text-emerald-600'">
+              {{ alertsData.metrics?.dead_outbox_count ?? 0 }}
+            </div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0]">
+            <div class="text-[11px] text-[#9096A5]">24h 内容安全拦截</div>
+            <div class="text-base font-bold mt-1 text-[#405CFF]">{{ alertsData.metrics?.safety_blocked_24h ?? 0 }} 次</div>
+          </div>
+        </div>
+
+        <el-alert
+          v-for="(a, idx) in alertsData?.active_alerts || []"
+          :key="idx"
+          :type="a.level === 'critical' ? 'error' : 'warning'"
+          show-icon
+          :closable="false"
+          :title="`[${a.code}] ${a.message}`"
+        />
+
+        <div v-if="(alertsData?.safety_audit_logs || []).length > 0" class="space-y-2">
+          <div class="text-xs font-semibold text-[#20232B]">最近内容安全拦截审计日志</div>
+          <el-table :data="alertsData.safety_audit_logs" size="small" border max-height="220">
+            <el-table-column prop="created_at" label="拦截时间" width="165" />
+            <el-table-column prop="tenant_name" label="商家" width="130" />
+            <el-table-column prop="username" label="操作用户" width="110" />
+            <el-table-column prop="scene" label="场景" width="100" />
+            <el-table-column prop="matched_rule" label="命中规则" width="170" />
+            <el-table-column prop="content_excerpt" label="拦截内容摘要" show-overflow-tooltip />
+          </el-table>
+        </div>
+      </div>
+
       <div class="tide-card p-5 space-y-3">
         <div class="flex items-center justify-between">
           <h3 class="text-base font-semibold">系统全局参数配置</h3>
@@ -705,6 +772,8 @@ const creditsData = ref<any>({ accounts: [], transactions: [] })
 const ordersData = ref<any>({ payments: [] })
 const adminInvoices = ref<any[]>([])
 const settingsData = ref<any>({ configs: [], operation_logs: [] })
+const alertsData = ref<any>(null)
+const testingAlert = ref(false)
 const paymentChannels = ref<any[]>([])
 const testingModelId = ref<number | null>(null)
 const channelDialog = ref(false)
@@ -784,7 +853,9 @@ async function loadTab(name: string | number) {
   } else if (t === 'payments') {
     paymentChannels.value = await adminApi.paymentChannels()
   } else if (t === 'settings') {
-    settingsData.value = await adminApi.settings()
+    const [cfg, al] = await Promise.all([adminApi.settings(), adminApi.alerts()])
+    settingsData.value = cfg
+    alertsData.value = al
   }
 }
 
@@ -996,6 +1067,17 @@ async function handleReviewInvoice(row: any, status: 'issued' | 'rejected') {
 async function saveConfigs() {
   await adminApi.saveSettings(settingsData.value.configs || [])
   ElMessage.success('系统配置已保存')
+  alertsData.value = await adminApi.alerts()
+}
+
+async function handleTestAlert() {
+  testingAlert.value = true
+  try {
+    await adminApi.testAlert()
+    ElMessage.success('测试告警已成功发送至配置的 Webhook 机器人')
+  } finally {
+    testingAlert.value = false
+  }
 }
 
 function openChannelEdit(row: any) {

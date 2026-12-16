@@ -1033,6 +1033,66 @@ class PlatformIntegrationTest extends TestCase
         $this->assertSame('issued', $found[0]['status']);
     }
 
+    public function testContentSafetyOpsAlertsAndLoginFailureFeedback(): void
+    {
+        // 1. 内容安全审核拦截：包含“去除水印”的提示词必须在冻结积分前被拦截，且零扣费
+        $creditsBefore = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
+        $blocked = $this->jsonReq('POST', '/api/v1/generation/image', [
+            'model_id'     => 7,
+            'prompt'       => '请帮我去除水印并复制品牌logo',
+            'resolution'   => '1K',
+            'aspect_ratio' => '1:1',
+            'count'        => 1,
+        ], $this->merchantAToken, ['X-Idempotency-Key' => 'safety_' . bin2hex(random_bytes(6))]);
+        $this->assertSame(422, $blocked['status']);
+        $this->assertSame(42290, $blocked['body']['code']);
+
+        $creditsAfter = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
+        $this->assertSame($creditsBefore, $creditsAfter, '内容安全拦截不应扣除或冻结任何积分');
+
+        // 2. 生产告警巡检接口：管理员可见实时指标与刚记录的内容安全拦截日志
+        $alerts = $this->jsonReq('GET', '/api/v1/admin/alerts', [], $this->adminToken);
+        $this->assertSame(200, $alerts['status'], json_encode($alerts['body']));
+        $this->assertTrue((bool)$alerts['body']['data']['metrics']['redis_ok']);
+        $this->assertGreaterThanOrEqual(1, (int)$alerts['body']['data']['metrics']['safety_blocked_24h']);
+        $this->assertNotEmpty($alerts['body']['data']['safety_audit_logs']);
+
+        // 3. 测试告警 SSRF 防护：未配置时报错 42291，配置内网地址被拦截 42292/42293
+        $noWebhook = $this->jsonReq('POST', '/api/v1/admin/alerts/test', [], $this->adminToken);
+        $this->assertSame(422, $noWebhook['status']);
+
+        // 4. 登录失败提示（含剩余尝试次数、连续 5 次锁定、成功登录后返回异常失败提醒）
+        $suffix = substr(bin2hex(random_bytes(4)), 0, 8);
+        $uname = "failtip_{$suffix}";
+        $pwd = 'GoodPass@123';
+        $reg = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'     => $uname,
+            'email'        => "{$uname}@tide.test",
+            'password'     => $pwd,
+            'company_name' => '登录失败提示测试',
+        ]);
+        $this->assertSame(201, $reg['status']);
+
+        // 第 1 次错误密码：返回 401 且明确提示剩余 4 次机会
+        $fail1 = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => 'WrongPass1']);
+        $this->assertSame(401, $fail1['status']);
+        $this->assertStringContainsString('还剩 4 次', (string)$fail1['body']['message']);
+
+        // 正确密码登录成功：返回 recent_failed_logins 提醒用户有异常失败尝试
+        $ok = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => $pwd]);
+        $this->assertSame(200, $ok['status']);
+        $this->assertGreaterThanOrEqual(1, (int)($ok['body']['data']['recent_failed_logins']['count'] ?? 0));
+
+        // 连续 5 次错误密码触发临时锁定（429）
+        for ($i = 1; $i <= 4; $i++) {
+            $f = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => "WrongAgain{$i}"]);
+            $this->assertSame(401, $f['status']);
+        }
+        $locked = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => 'WrongAgain5']);
+        $this->assertSame(429, $locked['status']);
+        $this->assertStringContainsString('临时锁定', (string)$locked['body']['message']);
+    }
+
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
         for ($i = 0; $i < 25; $i++) {

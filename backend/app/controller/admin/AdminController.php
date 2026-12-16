@@ -830,4 +830,14 @@ class AdminController
         $res = (new \app\service\InvoiceService())->adminReviewInvoice((int)$request->userId, $id, $request->post());
         return ApiResponse::success($res, '开票申请处理完成');
     }
+
+    public function alerts(): Response
+    {
+        return ApiResponse::success((new \app\service\OpsAlertService())->inspectHealthAndAlerts());
+    }
+
+    public function testAlert(Request $request): Response
+    {
+        return ApiResponse::success((new \app\service\OpsAlertService())->sendTestAlert((int)$request->userId), '测试告警已发送');
+    }
 }

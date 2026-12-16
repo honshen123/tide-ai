@@ -224,6 +224,10 @@ Route::group('api/v1', function () {
                 ->middleware(RbacMiddleware::class, 'admin:system:view');
             Route::put('settings', 'admin.AdminController/saveSettings')
                 ->middleware(RbacMiddleware::class, 'admin:system:edit');
+            Route::get('alerts', 'admin.AdminController/alerts')
+                ->middleware(RbacMiddleware::class, 'admin:system:view');
+            Route::post('alerts/test', 'admin.AdminController/testAlert')
+                ->middleware(RbacMiddleware::class, 'admin:system:edit');
             Route::get('payment-channels', 'admin.AdminController/paymentChannels')
                 ->middleware(RbacMiddleware::class, 'admin:order:view');
             Route::put('payment-channels/:id', 'admin.AdminController/updatePaymentChannel')

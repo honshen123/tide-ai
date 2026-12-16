@@ -166,6 +166,8 @@ export const adminApi = {
     http.post(`/admin/assets/${id}/violation`, { is_violation: isViolation, violation_reason: reason }) as Promise<any>,
   settings: () => http.get('/admin/settings') as Promise<any>,
   saveSettings: (configs: any[]) => http.put('/admin/settings', { configs }) as Promise<any>,
+  alerts: () => http.get('/admin/alerts') as Promise<any>,
+  testAlert: () => http.post('/admin/alerts/test') as Promise<any>,
   paymentChannels: () => http.get('/admin/payment-channels') as Promise<any[]>,
   updatePaymentChannel: (id: number, data: any) => http.put(`/admin/payment-channels/${id}`, data) as Promise<any>,
 }

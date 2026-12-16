@@ -47,6 +47,10 @@ class TaskQueueService
             throw new BizException('请输入提示词或商品描述', 42230, 422);
         }
 
+        // 内容安全审核拦截（在冻结积分和创建任务之前执行，违规零扣费）
+        $safetyText = trim(((string)($payload['title'] ?? '')) . "\n" . $prompt);
+        (new ContentSafetyService())->assertSafeContent($tenantId, $userId, $taskType, $safetyText);
+
         if ($idempotencyKey === '') {
             $idempotencyKey = (string)($payload['idempotency_key'] ?? '');
         }

@@ -59,11 +59,20 @@
 
         <!-- 登录表单 -->
         <el-form v-if="mode === 'login'" ref="loginRef" :model="loginForm" :rules="loginRules" label-position="top" @submit.prevent="submitLogin">
+          <el-alert
+            v-if="loginError"
+            type="error"
+            show-icon
+            closable
+            class="!mb-4"
+            :title="loginError"
+            @close="loginError = ''"
+          />
           <el-form-item label="用户名或邮箱" prop="username">
-            <el-input v-model="loginForm.username" size="large" placeholder="请输入用户名或邮箱" />
+            <el-input v-model="loginForm.username" size="large" placeholder="请输入用户名或邮箱" @input="loginError = ''" />
           </el-form-item>
           <el-form-item label="登录密码" prop="password">
-            <el-input v-model="loginForm.password" size="large" type="password" show-password placeholder="请输入密码" @keyup.enter="submitLogin" />
+            <el-input v-model="loginForm.password" size="large" type="password" show-password placeholder="请输入密码" @input="loginError = ''" @keyup.enter="submitLogin" />
           </el-form-item>
           <div class="flex items-center justify-between mb-4 text-xs">
             <span class="text-[#9096A5]">登录即表示遵守平台安全与合规规范</span>
@@ -169,7 +178,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, type FormInstance } from 'element-plus'
+import { ElMessage, ElNotification, type FormInstance } from 'element-plus'
 import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
@@ -179,6 +188,7 @@ const authStore = useAuthStore()
 
 const mode = ref<'login' | 'register' | 'reset'>('login')
 const submitting = ref(false)
+const loginError = ref('')
 const sendingCode = ref(false)
 const devPreviewCode = ref('')
 const regCooldown = ref(0)
@@ -296,12 +306,23 @@ async function sendVerifyCode(purpose: 'register' | 'reset_password') {
 async function submitLogin() {
   if (!loginRef.value) return
   await loginRef.value.validate()
+  loginError.value = ''
   submitting.value = true
   try {
     const res = await authApi.login(loginForm)
     authStore.setAuth(res.access_token, res.profile)
     ElMessage.success('登录成功')
+    if (res.recent_failed_logins?.count > 0) {
+      ElNotification({
+        title: '账号安全提醒',
+        type: 'warning',
+        duration: 8000,
+        message: `检测到您上次登录后有 ${res.recent_failed_logins.count} 次登录失败记录（最近 IP：${res.recent_failed_logins.latest_ip}，时间：${res.recent_failed_logins.latest_at}），如非本人操作请前往【设备管理】检查并修改密码。`,
+      })
+    }
     router.push('/home')
+  } catch (err: any) {
+    loginError.value = err?.response?.data?.message || err?.message || '登录失败，请检查账号或密码后重试'
   } finally {
     submitting.value = false
   }
