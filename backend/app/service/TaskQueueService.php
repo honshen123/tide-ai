@@ -37,7 +37,8 @@ class TaskQueueService
         string $taskType,
         array $payload,
         string $idempotencyKey = '',
-        ?array $professionalQuote = null
+        ?array $professionalQuote = null,
+        bool $deferDispatch = false
     ): array {
         // Professional metadata is only accepted from the validated internal service.
         if ($professionalQuote === null) { unset($payload['visual_pro']); }
@@ -309,12 +310,15 @@ class TaskQueueService
             return ['duplicated' => true, 'task' => $this->getTaskDetail($tenantId, $created['duplicate_task_no'])];
         }
         // 5. 立即尝试投递 Outbox 事件至 Redis（若 Redis 暂时不可用，事件保留 pending，由 Dispatcher 指数退避自动重投！）
-        $this->dispatchOutboxEvent($created['event_id']);
+        // Batch admission owns the outer transaction: never publish uncommitted data.
+        if (!$deferDispatch) $this->dispatchOutboxEvent($created['event_id']);
 
-        return [
+        $response = [
             'duplicated' => false,
             'task'       => $this->getTaskDetail($tenantId, $taskNo, false),
         ];
+        if ($deferDispatch) $response['outbox_event_id'] = $created['event_id'];
+        return $response;
     }
 
     /**
@@ -1027,6 +1031,7 @@ class TaskQueueService
             $manifestAdded = $zip->addFromString('delivery-manifest.json', json_encode([
                 'version' => VisualProPlanner::VERSION, 'task_no' => $taskNo,
                 'scope' => 'reviewed_subset', 'plan_fingerprint' => $task['params']['visual_pro']['fingerprint'],
+                'catalog_source' => $task['params']['visual_pro']['source'] ?? null,
                 'planned_count' => $task['total_count'], 'delivered_count' => $added,
                 'files' => $manifest,
             ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));

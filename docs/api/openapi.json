@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "TIDE 潮汐 AI 电商内容工作台 RESTful API",
-    "version": "1.3.0",
+    "version": "1.3.1",
     "description": "统一响应格式: { code: 0, message: 'ok', data: ..., request_id: '...', timestamp: 0 }"
   },
   "servers": [{ "url": "/api/v1" }],
@@ -26,6 +26,24 @@
     "/generation/replicate": { "post": { "summary": "创建爆款复刻原创生成任务" } },
     "/generation/video": { "post": { "summary": "创建 AI 商品视频生成任务" } },
     "/generation/assist": { "post": { "summary": "AI 提示词优化 / 卖点帮写 / OpenCV爆款拆解" } },
+    "/visual-catalog/{type}": {
+      "parameters": [{"name":"type","in":"path","required":true,"schema":{"type":"string","enum":["products","brands"]}}],
+      "get": {"summary":"按租户查询商品或品牌（分页、搜索与归档筛选）", "responses":{"200":{"description":"分页资料"},"403":{"description":"缺少工作台权限"}}},
+      "post": {"summary":"创建租户商品或品牌资料（SKU/名称唯一）", "responses":{"201":{"description":"创建成功"},"409":{"description":"名称/SKU冲突"},"422":{"description":"校验失败"}}}
+    },
+    "/visual-catalog/{type}/{id}": {
+      "parameters": [{"name":"type","in":"path","required":true,"schema":{"type":"string","enum":["products","brands"]}},{"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],
+      "get":{"summary":"读取租户资料详情","responses":{"200":{"description":"资料详情"},"404":{"description":"不存在或无权访问"}}},
+      "put":{"summary":"按 revision 乐观锁更新资料","responses":{"200":{"description":"保存成功"},"409":{"description":"版本或唯一键冲突"},"404":{"description":"不存在或无权访问"}}}
+    },
+    "/visual-catalog/{type}/{id}/status": {
+      "parameters":[{"name":"type","in":"path","required":true,"schema":{"type":"string","enum":["products","brands"]}},{"name":"id","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],
+      "post":{"summary":"按 revision 归档或恢复资料（保留历史）","responses":{"200":{"description":"已更新"},"409":{"description":"版本冲突或仍被启用商品引用"}}}
+    },
+    "/visual-batches/preview": {"post":{"summary":"1-8 个商品按目录与品牌规则编排并报价，不冻结积分","responses":{"200":{"description":"各商品方案、总价、指纹"},"422":{"description":"输入/模型无效"},"404":{"description":"目录资料已归档或不可访问"}}}},
+    "/visual-batches/submit": {"post":{"summary":"按确认指纹与总价原子提交多个独立生产任务","parameters":[{"name":"X-Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"responses":{"201":{"description":"批次已创建或已存在"},"409":{"description":"报价、目录版本或幂等冲突"},"402":{"description":"整批积分不足"},"429":{"description":"套餐排队额度不足"}}}},
+    "/visual-batches": {"get":{"summary":"批次历史（当前租户）","responses":{"200":{"description":"分页批次"}}}},
+    "/visual-batches/{id}": {"get":{"summary":"批次进度、独立任务及积分结算","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"批次聚合进度"},"404":{"description":"不存在或无权访问"}}}},
     "/visual-pro/catalog": { "get": { "summary": "专业生产品类、创意渠道与分镜目录", "responses": {"200":{"description":"生产目录"}} } },
     "/visual-pro/preview": { "post": { "summary": "编译商品视觉分镜并服务端预估积分（不冻结）", "responses": {"200":{"description":"方案、指纹和价格版本"},"422":{"description":"参考图、模型或报价校验失败"}} } },
     "/visual-pro/submit": { "post": { "summary": "确认方案指纹、价格版本及积分；提交已有商品套图队列", "parameters":[{"name":"X-Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"responses":{"201":{"description":"任务已提交或已存在"},"409":{"description":"方案或价格变化"},"402":{"description":"积分不足"}} } },

@@ -152,6 +152,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { modelApi, taskApi } from '@/api'
 import { http, makeIdempotencyKey, openSignedTaskZip } from '@/api/http'
@@ -161,6 +162,7 @@ import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 import PrivateAssetImage from '@/components/PrivateAssetImage.vue'
 
 const auth = useAuthStore()
+const route = useRoute()
 const brief = reactive<VisualBrief>({ product_name:'', product_facts:'', category:'general', platform:'china_market',
   market:'中国', language:'中文', brand:'', palette:'', style:'清爽商业棚拍', approved_copy:'',
   asset_ids:[], model_id:0, resolution:'2K', aspect_ratio:'1:1', slots:[] })
@@ -251,6 +253,7 @@ async function selectTask(no:string) {
     try {
       const data=await taskApi.detail(no)
       if (disposed || token!==generation) return
+      if(data?.params?.visual_pro?.version !== '1.3'){ElMessage.warning('该任务不是商品视觉专业版任务');return}
       task.value=data
       if (terminal.value) { void loadHistory(); void auth.fetchProfile(); return }
     } catch { if(disposed || token!==generation) return }
@@ -339,7 +342,9 @@ onMounted(async()=>{
     const selected=models.value.find(m=>m.is_configured)
     if(selected) brief.model_id=Number(selected.id)
     await loadHistory()
-    if(history.value[0]) void selectTask(history.value[0].task_no)
+    const requested = typeof route.query.task === 'string' ? route.query.task : ''
+    if (/^TSK_[A-Za-z0-9_]+$/.test(requested)) void selectTask(requested)
+    else if(history.value[0]) void selectTask(history.value[0].task_no)
   }catch{/* API feedback */}
 })
 onBeforeUnmount(()=>{disposed=true;stopPoll()})

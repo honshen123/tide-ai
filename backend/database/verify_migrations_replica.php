@@ -67,6 +67,7 @@ try {
         "{$base}/migrations/20261217_v112_release_readiness.sql",
         "{$base}/migrations/20261218_payment_channels.sql",
         "{$base}/migrations/20261219_v12_commercial.sql",
+        "{$base}/migrations/20261220_v131_visual_catalog.sql",
     ];
     foreach ($migrations as $mf) {
         $runSql($pdo, $mf);
@@ -84,11 +85,16 @@ try {
         throw new RuntimeException('Redundant MySQL ai_worker_callback_outbox table still exists!');
     }
 
+    // Verify new additive catalog and batch tables survive repeat migration.
+    $pdo->exec("INSERT INTO visual_brand_profile (tenant_id,name,style,platform,market,language,created_by,updated_by) VALUES (1,'Migration Canary','studio','china_market','CN','zh',1,1)");
     // 3. 重复执行全部迁移脚本验证严格幂等性
     foreach ($migrations as $mf) {
         $runSql($pdo, $mf);
     }
 
+    if ((int)$pdo->query("SELECT COUNT(*) FROM visual_brand_profile WHERE name='Migration Canary'")->fetchColumn() !== 1) {
+        throw new RuntimeException('Catalog repeat migration damaged existing data');
+    }
     // 4. 在副本中执行 V1.1.2 非破坏性回滚脚本，验证业务数据零丢失
     $runSql($pdo, "{$base}/migrations/20261217_v112_release_readiness_rollback.sql");
     $afterRb = (int)$pdo->query("SELECT COUNT(*) FROM credit_freeze WHERE freeze_no='FRZ_LEGACY_001' AND billing_batch_id LIKE 'BAT_LEGACY_%'")->fetchColumn();

@@ -61,14 +61,22 @@ final class VisualProService
             throw new BizException('方案或积分价格已变化，请重新规划确认', 40991, 409);
         }
         if (!$quote['sufficient']) throw new BizException('可用积分不足', 40202, 402);
+        return $this->createFromPlan($tenantId, $userId, $plan, $idem);
+    }
+
+    /** Internal admission of a server-validated plan; optional immutable catalog source. */
+    public function createFromPlan(int $tenantId, int $userId, array $plan, string $idem, ?array $source = null, bool $deferDispatch = false): array
+    {
         $brief = $plan['brief'];
+        $metadata = ['version' => VisualProPlanner::VERSION, 'fingerprint' => $plan['fingerprint'], 'brief' => $brief];
+        if ($source !== null) $metadata['source'] = $source;
         return (new TaskQueueService())->createGenerationTask($tenantId, $userId, 'product_set', [
             'model_id' => $brief['model_id'], 'title' => '[视觉专业版] ' . $brief['product_name'],
             'prompt' => $plan['prompt'], 'input_asset_ids' => $brief['asset_ids'],
             'resolution' => $brief['resolution'], 'aspect_ratio' => $brief['aspect_ratio'],
             'slots' => $plan['slots'], 'style' => $brief['style'],
-            'visual_pro' => ['version' => VisualProPlanner::VERSION, 'fingerprint' => $plan['fingerprint'], 'brief' => $brief],
-        ], $idem, $quote);
+            'visual_pro' => $metadata,
+        ], $idem, $plan['quote'], $deferDispatch);
     }
 
     public function assertAssets(int $tenantId, array $ids): void

@@ -12,7 +12,7 @@
         <div>
           <div class="px-3 mb-2 text-[11px] font-medium text-[#A0A6B5]">工作台</div>
           <router-link
-            v-for="item in workspaceNav"
+            v-for="item in workspaceNav.filter(x=>!x.permission||authStore.hasPermission(x.permission))"
             :key="item.path"
             :to="item.path"
             class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition mb-1"
@@ -225,7 +225,9 @@ const workspaceNav = [
   { path: '/home', label: '首页', icon: HomeFilled },
   { path: '/tasks', label: '发布任务', icon: Calendar },
   { path: '/ai-video', label: 'AI 视频', icon: VideoCameraFilled },
-  { path: '/visual-pro', label: '商品视觉专业版', icon: PictureFilled },
+  { path: '/visual-pro', label: '商品视觉专业版', icon: PictureFilled, permission: 'workspace:create' },
+  { path: '/visual-catalog', label: '商品与品牌目录', icon: Shop, permission: 'workspace:create' },
+  { path: '/visual-batches', label: '批次视觉生产', icon: Calendar, permission: 'workspace:create' },
   { path: '/ai-image', label: 'AI 图片', icon: PictureFilled },
 ]
 

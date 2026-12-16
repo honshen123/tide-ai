@@ -10,7 +10,7 @@ use think\facade\Route;
 Route::get('/', function () {
     return json([
         'name'    => 'TIDE 潮汐 AI 电商内容工作台 API',
-        'version' => '1.3.0',
+        'version' => '1.3.1',
         'docs'    => '/api/v1/openapi.json',
         'health'  => '/api/v1/health',
     ]);
@@ -63,6 +63,16 @@ Route::group('api/v1', function () {
 
         // AI 创作工作台
         // V1.3 商品视觉生产专业版：服务端方案与积分确认
+        // V1.3.1: reusable catalog + atomic batch production.
+        Route::get('visual-catalog/:type', 'api.VisualCatalogController/index')->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::get('visual-catalog/:type/:id', 'api.VisualCatalogController/show')->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::post('visual-catalog/:type', 'api.VisualCatalogController/create')->middleware(RateLimitMiddleware::class, ['visual-catalog-create', 30, 60])->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::put('visual-catalog/:type/:id', 'api.VisualCatalogController/update')->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::post('visual-catalog/:type/:id/status', 'api.VisualCatalogController/status')->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::post('visual-batches/preview', 'api.VisualBatchController/preview')->middleware(RateLimitMiddleware::class, ['visual-batch-preview', 15, 60])->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::post('visual-batches/submit', 'api.VisualBatchController/submit')->middleware(RateLimitMiddleware::class, ['visual-batch-submit', 8, 60])->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::get('visual-batches', 'api.VisualBatchController/index')->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::get('visual-batches/:id', 'api.VisualBatchController/show')->middleware(RbacMiddleware::class, 'workspace:create');
         Route::get('visual-pro/catalog', 'api.VisualProController/catalog')->middleware(RbacMiddleware::class, 'workspace:create');
         Route::post('visual-pro/preview', 'api.VisualProController/preview')->middleware(RateLimitMiddleware::class, ['visual-pro-preview', 30, 60])->middleware(RbacMiddleware::class, 'workspace:create');
         Route::post('visual-pro/submit', 'api.VisualProController/submit')->middleware(RateLimitMiddleware::class, ['visual-pro-submit', 15, 60])->middleware(RbacMiddleware::class, 'workspace:create');

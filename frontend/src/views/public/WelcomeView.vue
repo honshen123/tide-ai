@@ -14,7 +14,7 @@
         <div>
           <p class="mb-4 text-sm font-medium text-[#1745b5]">AI 电商商品视觉工作台</p>
           <h1 class="text-4xl font-bold leading-tight md:text-5xl">从一张商品图<br>到完整商品视觉素材</h1>
-          <p class="mt-5 max-w-xl text-lg leading-relaxed text-slate-600">统一管理商品参考图，规划主图、套图、详情图和 SKU 素材。按任务查看进度、积分预估与交付结果。</p>
+          <p class="mt-5 max-w-xl text-lg leading-relaxed text-slate-600">建立可复用的商品与品牌档案，统一规划主图、套图和 SKU 素材。按生产批次确认积分，逐图验收后交付。</p>
           <div class="mt-8 flex flex-wrap gap-3">
             <router-link to="/login" class="rounded-xl bg-[#1745b5] px-6 py-3 font-semibold text-white">进入工作台</router-link>
             <a href="#plans" class="rounded-xl border border-slate-300 bg-white px-6 py-3 font-semibold">查看会员套餐</a>
@@ -64,16 +64,16 @@ import { onMounted, ref } from 'vue'
 import { billingApi } from '@/api'
 
 const steps = [
-  {title: '上传商品参考素材', detail: '商品图、品牌要求与卖点'},
-  {title: '选择生成任务', detail: '套图、详情图或批量 SKU'},
-  {title: '确认积分和提交', detail: '服务端估价与异步生成'},
-  {title: '审核与下载', detail: '查看结果、重试失败项并整理资产'},
+  {title: '建立商品档案', detail: '真实参考图、商品事实与品牌规范'},
+  {title: '规划视觉生产', detail: '单商品套图或多商品批次'},
+  {title: '确认整批积分', detail: '方案版本确认、异步生产与独立结算'},
+  {title: '审核与交付', detail: '技术质检、人工验收与正式交付包'},
 ]
 const features = [
-  {title: '商品套图', detail: '规划不同场景与卖点的商品视觉分镜。'},
-  {title: '详情长图', detail: '按商品信息组织详情模块，支持切片下载。'},
-  {title: 'SKU 批量图', detail: '导入规格清单，按任务处理并整理结果。'},
-  {title: '素材与任务管理', detail: '统一收纳资产、查看进度、记录积分流水。'},
+  {title: '商品与品牌规范库', detail: '复用已核实的商品资料和品牌视觉规则。'},
+  {title: '专业视觉生产', detail: '规划不同场景、材质细节和卖点视觉分镜。'},
+  {title: '多商品批次生产', detail: '整批确认报价，按 SKU 追踪独立任务和积分。'},
+  {title: '质检与交付', detail: '审查技术规格与商品事实，按商品下载通过审核的成果。'},
 ]
 const plans = ref<any[]>([])
 const loading = ref(false)

@@ -923,6 +923,132 @@ class PlatformIntegrationTest extends TestCase
         self::assertSame(0, $this->jsonReq('GET', '/api/v1/visual-pro/history', [], $this->merchantBToken)['body']['data']['total']);
     }
 
+    public function testCommercialCatalogAndAtomicBatchAdmission(): void
+    {
+        if (EnvLoader::get('APP_ENV', 'development') !== 'testing') {
+            self::markTestSkipped('Fault injection requires an isolated testing database.');
+        }
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+        $up = $this->http->post('/api/v1/assets/upload', [
+            'headers'=>['Authorization'=>'Bearer '.$this->merchantAToken],
+            'multipart'=>[
+                ['name'=>'file','contents'=>$png,'filename'=>'catalog-product.png','headers'=>['Content-Type'=>'image/png']],
+                ['name'=>'category','contents'=>'product'],
+            ],
+        ]);
+        self::assertSame(201, $up->getStatusCode());
+        $assetId = (int)json_decode((string)$up->getBody(), true)['data']['id'];
+        $brands = '/api/v1/visual-catalog/brands';
+        $products = '/api/v1/visual-catalog/products';
+        $batches = '/api/v1/visual-batches';
+        $brandInput = ['name'=>'Test Brand', 'palette'=>'#315CFF,#FFFFFF', 'style'=>'商业棚拍', 'platform'=>'china_market','market'=>'中国','language'=>'中文'];
+        $response = $this->jsonReq('POST', $brands, $brandInput, $this->merchantAToken);
+        self::assertSame(201, $response['status'], json_encode($response['body']));
+        $brand = $response['body']['data'];
+        $brandId = (int)$brand['id'];
+        self::assertSame(404, $this->jsonReq('GET', "$brands/$brandId", [], $this->merchantBToken)['status']);
+        $base = ['sku_code'=>'CUP-001','product_name'=>'测试水杯','product_facts'=>'500ml 不锈钢水杯','category'=>'home',
+            'approved_copy'=>'500ml','asset_ids'=>[$assetId],'brand_id'=>$brandId];
+        self::assertSame(403, $this->jsonReq('POST', $products, $base, $this->merchantBToken)['status']);
+        $created = $this->jsonReq('POST', $products, $base, $this->merchantAToken);
+        self::assertSame(201, $created['status'], json_encode($created['body']));
+        $p1 = $created['body']['data'];
+        $marker = 'ROLLBACK' . bin2hex(random_bytes(5));
+        $p2in = array_replace($base, ['sku_code'=>'CUP-002','product_name'=>$marker]);
+        $created = $this->jsonReq('POST', $products, $p2in, $this->merchantAToken);
+        self::assertSame(201, $created['status']);
+        $p2 = $created['body']['data'];
+        self::assertSame(409, $this->jsonReq('POST', $products, $base, $this->merchantAToken)['status']);
+        self::assertSame(404, $this->jsonReq('GET', "$products/{$p1['id']}", [], $this->merchantBToken)['status']);
+        self::assertSame(409, $this->jsonReq('POST', "$brands/$brandId/status", ['status'=>0,'revision'=>1], $this->merchantAToken)['status']);
+
+        $request = ['title'=>'商用批次', 'product_ids'=>[(int)$p1['id'], (int)$p2['id']], 'settings'=>[
+            'model_id'=>7,'resolution'=>'1K','aspect_ratio'=>'1:1','slots'=>['hero'],'market'=>'日本','language'=>'日文',
+        ]];
+        $before = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data'];
+        self::assertSame(404, $this->jsonReq('POST', "$batches/preview", $request, $this->merchantBToken)['status']);
+        $response = $this->jsonReq('POST', "$batches/preview", $request, $this->merchantAToken);
+        self::assertSame(200, $response['status'], json_encode($response['body']));
+        $quote = $response['body']['data'];
+        self::assertSame(2, $quote['planned_count']);
+        self::assertSame('日本', $quote['items'][0]['plan']['brief']['market']);
+        self::assertSame('Test Brand', $quote['items'][0]['plan']['brief']['brand']);
+        self::assertSame($before['available_credits'], $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits']);
+
+        $updated = $this->jsonReq('PUT', "$products/{$p1['id']}", array_replace($base, ['revision'=>1,'product_facts'=>'500ml 黑色不锈钢水杯']), $this->merchantAToken);
+        self::assertSame(200, $updated['status'], json_encode($updated['body']));
+        self::assertSame(2, $updated['body']['data']['revision']);
+        self::assertSame(409, $this->jsonReq('PUT', "$products/{$p1['id']}", $base+['revision'=>1], $this->merchantAToken)['status']);
+        $submit = $request + ['fingerprint'=>$quote['fingerprint'],'expected_credits'=>$quote['total_credits']];
+        $key = ['X-Idempotency-Key'=>'vbatch_'.bin2hex(random_bytes(10))];
+        self::assertSame(409, $this->jsonReq('POST', "$batches/submit", $submit, $this->merchantAToken, $key)['status']);
+        $quote = $this->jsonReq('POST', "$batches/preview", $request, $this->merchantAToken)['body']['data'];
+        $submit = $request + ['fingerprint'=>$quote['fingerprint'],'expected_credits'=>$quote['total_credits']];
+        $brandEdit = $this->jsonReq('PUT', "$brands/$brandId", array_replace($brandInput, ['revision'=>1,'style'=>'极简棚拍']), $this->merchantAToken);
+        self::assertSame(200, $brandEdit['status']);
+        self::assertSame(409, $this->jsonReq('POST', "$batches/submit", $submit, $this->merchantAToken, $key)['status']);
+        $quote = $this->jsonReq('POST', "$batches/preview", $request, $this->merchantAToken)['body']['data'];
+        self::assertSame('极简棚拍', $quote['items'][0]['plan']['brief']['style']);
+        $submit = $request + ['fingerprint'=>$quote['fingerprint'],'expected_credits'=>$quote['total_credits']];
+        self::assertSame(409, $this->jsonReq('POST', "$batches/submit", array_replace($submit,['expected_credits'=>999999]), $this->merchantAToken, $key)['status']);
+
+        // Force an error in the second child INSERT in the isolated CI database.
+        // No first child, credit freeze or outbox publication may survive the outer rollback.
+        $pdo = new \PDO('mysql:host='.EnvLoader::get('DB_HOST','127.0.0.1').';port='.EnvLoader::get('DB_PORT','3306').';dbname='.EnvLoader::get('DB_DATABASE','tide_ai').';charset=utf8mb4',
+            EnvLoader::get('DB_USERNAME','root'), EnvLoader::get('DB_PASSWORD','root'), [\PDO::ATTR_ERRMODE=>\PDO::ERRMODE_EXCEPTION]);
+        $profile = $this->jsonReq('GET', '/api/v1/user/profile', [], $this->merchantAToken)['body']['data'];
+        $tenantId = (int)$profile['tenant']['id'];
+        $counts = static function () use ($pdo, $tenantId): array {
+            $out = [];
+            foreach (['ai_generation_task','visual_pro_batch','visual_pro_batch_item','credit_freeze','task_outbox'] as $table) {
+                $stmt = $pdo->prepare("SELECT COUNT(*) FROM $table WHERE tenant_id=?");
+                $stmt->execute([$tenantId]); $out[$table] = (int)$stmt->fetchColumn();
+            }
+            return $out;
+        };
+        $beforeCounts = $counts();
+        // Marker generated exclusively from hexadecimal characters; safe SQL literal.
+        $trigger = 'tide_batch_test_' . bin2hex(random_bytes(4));
+        $pdo->exec("CREATE TRIGGER $trigger BEFORE INSERT ON ai_generation_task FOR EACH ROW BEGIN IF NEW.tenant_id = $tenantId AND NEW.title LIKE '%$marker%' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test forced second child rollback'; END IF; END");
+        try {
+            $failed = $this->jsonReq('POST', "$batches/submit", $submit, $this->merchantAToken, $key);
+            self::assertSame(500, $failed['status']);
+            self::assertSame($beforeCounts, $counts(), 'Nested task writes were not rolled back');
+            $after = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data'];
+            self::assertSame($before['available_credits'], $after['available_credits']);
+            self::assertSame($before['frozen_credits'], $after['frozen_credits']);
+        } finally { $pdo->exec("DROP TRIGGER IF EXISTS $trigger"); }
+
+        $accepted = $this->jsonReq('POST', "$batches/submit", $submit, $this->merchantAToken, $key);
+        self::assertSame(201, $accepted['status'], json_encode($accepted['body']));
+        $batch = $accepted['body']['data']['batch'];
+        self::assertCount(2, $batch['items']);
+        $duplicate = $this->jsonReq('POST', "$batches/submit", $submit, $this->merchantAToken, $key);
+        self::assertTrue($duplicate['body']['data']['duplicated']);
+        self::assertSame($batch['batch_no'], $duplicate['body']['data']['batch']['batch_no']);
+        self::assertSame(409, $this->jsonReq('POST', "$batches/submit", array_replace($submit,['title'=>'changed']), $this->merchantAToken, $key)['status']);
+        self::assertSame(404, $this->jsonReq('GET', "$batches/{$batch['batch_no']}", [], $this->merchantBToken)['status']);
+        foreach ($batch['items'] as $i=>$item) {
+            $done = $this->waitForTaskTerminal($item['task_no'], $this->merchantAToken);
+            self::assertSame('succeeded', $done['status']);
+            self::assertSame($batch['batch_no'], $done['params']['visual_pro']['source']['batch_no']);
+            self::assertSame($i+1, $done['params']['visual_pro']['source']['sequence']);
+            self::assertTrue((bool)$done['is_sandbox_output']);
+        }
+        $final = $this->jsonReq('GET', "$batches/{$batch['batch_no']}", [], $this->merchantAToken)['body']['data'];
+        self::assertTrue($final['all_terminal']);
+        self::assertSame(2, $final['completed_count']);
+        self::assertSame($quote['total_credits'], $final['actual_credits']);
+        self::assertSame(1, $this->jsonReq('GET', $batches, [], $this->merchantAToken)['body']['data']['total']);
+        self::assertSame(0, $this->jsonReq('GET', $batches, [], $this->merchantBToken)['body']['data']['total']);
+        // Archive a product (never destroy historical production), then restore.
+        $archived = $this->jsonReq('POST', "$products/{$p1['id']}/status", ['revision'=>2,'status'=>0], $this->merchantAToken);
+        self::assertSame(200, $archived['status']);
+        self::assertSame(404, $this->jsonReq('POST', "$batches/preview", $request, $this->merchantAToken)['status']);
+        self::assertSame(200, $this->jsonReq('POST', "$products/{$p1['id']}/status", ['revision'=>3,'status'=>1], $this->merchantAToken)['status']);
+        self::assertTrue($this->jsonReq('GET', "$batches/{$batch['batch_no']}", [], $this->merchantAToken)['body']['data']['all_terminal']);
+    }
+
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
         for ($i = 0; $i < 25; $i++) {
