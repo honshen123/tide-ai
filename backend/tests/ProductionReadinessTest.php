@@ -1,0 +1,116 @@
+<?php
+declare(strict_types=1);
+
+use app\common\BizException;
+use app\service\MailService;
+use app\service\StorageService;
+use PHPUnit\Framework\TestCase;
+
+final class ProductionReadinessTest extends TestCase
+{
+    /** @var array<string, string|false> */
+    private array $envBackup = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->envBackup as $k => $v) {
+            if ($v === false) {
+                putenv($k);
+                unset($_ENV[$k], $_SERVER[$k]);
+            } else {
+                putenv("{$k}={$v}");
+                $_ENV[$k] = $v;
+                $_SERVER[$k] = $v;
+            }
+        }
+        $this->envBackup = [];
+    }
+
+    private function setEnv(string $key, ?string $value): void
+    {
+        if (!array_key_exists($key, $this->envBackup)) {
+            $this->envBackup[$key] = getenv($key);
+        }
+        if ($value === null) {
+            putenv($key);
+            unset($_ENV[$key], $_SERVER[$key]);
+        } else {
+            putenv("{$key}={$value}");
+            $_ENV[$key] = $value;
+            $_SERVER[$key] = $value;
+        }
+    }
+
+    public function testMailServiceRejectsInvalidEmailAndCrlfInjection(): void
+    {
+        $svc = new MailService();
+        $this->expectException(BizException::class);
+        $svc->send("victim@example.com\r\nBcc: evil@attacker.test", 'Test', 'Body');
+    }
+
+    public function testMailServiceBuildsRfc5322MultipartMime(): void
+    {
+        $svc = new MailService();
+        $raw = $svc->buildMimeMessage(
+            'noreply@tide.example.com',
+            'TIDE 潮汐 AI',
+            'merchant@example.com',
+            '【TIDE】验证码',
+            '您的验证码是 123456',
+            '<p>您的验证码是 <strong>123456</strong></p>'
+        );
+
+        $this->assertStringContainsString('From: =?UTF-8?B?', $raw);
+        $this->assertStringContainsString('To: <merchant@example.com>', $raw);
+        $this->assertStringContainsString('MIME-Version: 1.0', $raw);
+        $this->assertStringContainsString('Content-Type: multipart/alternative;', $raw);
+        $this->assertStringContainsString('Content-Type: text/plain; charset=UTF-8', $raw);
+        $this->assertStringContainsString('Content-Type: text/html; charset=UTF-8', $raw);
+    }
+
+    public function testMailServiceBlocksProductionWithoutConfiguredChannel(): void
+    {
+        $this->setEnv('APP_ENV', 'production');
+        $this->setEnv('MAIL_DRIVER', 'auto');
+        $this->setEnv('SMTP_HOST', '');
+        $this->setEnv('RESEND_API_KEY', '');
+
+        $svc = new MailService();
+        $this->expectException(BizException::class);
+        $this->expectExceptionCode(50310);
+        $svc->send('merchant@example.com', 'Verify', 'Code: 123456');
+    }
+
+    public function testStoragePresignedGetUrlProducesValidSigV4Query(): void
+    {
+        $this->setEnv('S3_ENDPOINT', 'http://minio:9000');
+        $this->setEnv('S3_PUBLIC_ENDPOINT', 'https://cdn.tide.example.com');
+        $this->setEnv('S3_BUCKET', 'tide-assets');
+        $this->setEnv('S3_REGION', 'ap-southeast-1');
+        $this->setEnv('S3_ACCESS_KEY', 'AKIAIOSFODNN7EXAMPLE');
+        $this->setEnv('S3_SECRET_KEY', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY');
+        $this->setEnv('S3_PRESIGNED_DOWNLOAD', 'true');
+
+        $svc = new StorageService();
+        $this->assertTrue($svc->shouldUsePresignedDownload(['storage_driver' => 's3']));
+        $this->assertFalse($svc->shouldUsePresignedDownload(['storage_driver' => 'local']));
+
+        $url = $svc->generatePresignedGetUrl('tenant_1/202612/demo video.mp4', 99999, '产品视频.mp4');
+        $this->assertStringStartsWith('https://cdn.tide.example.com/tide-assets/tenant_1/202612/demo%20video.mp4?', $url);
+        $this->assertStringContainsString('X-Amz-Algorithm=AWS4-HMAC-SHA256', $url);
+        $this->assertStringContainsString('X-Amz-Expires=3600', $url);
+        $this->assertStringContainsString('X-Amz-SignedHeaders=host', $url);
+        $this->assertStringContainsString('X-Amz-Signature=', $url);
+        $this->assertStringContainsString('response-content-disposition=', $url);
+    }
+
+    public function testHttpsNginxConfigHasMandatorySecurityHardening(): void
+    {
+        $conf = (string)file_get_contents(dirname(__DIR__, 2) . '/deploy/nginx/default-https.conf');
+        $this->assertStringContainsString('return 301 https://$host$request_uri;', $conf);
+        $this->assertStringContainsString('listen 443 ssl http2;', $conf);
+        $this->assertStringContainsString('Strict-Transport-Security', $conf);
+        $this->assertStringContainsString('location ~* ^/(api/v1/)?internal/', $conf);
+        $this->assertStringContainsString('location /storage/', $conf);
+    }
+}

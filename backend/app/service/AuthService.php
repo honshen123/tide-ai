@@ -488,18 +488,16 @@ class AuthService
         $now = date('Y-m-d H:i:s');
         $expiresAt = date('Y-m-d H:i:s', time() + $ttlSeconds);
 
-        // 检查是否配置了真实邮件通道
-        $smtpHost = trim((string)EnvLoader::get('SMTP_HOST', ''));
-        $deliveryChannel = 'dev_console';
-        if ($smtpHost !== '') {
-            $deliveryChannel = 'smtp';
-            // 生产或已配置 SMTP 时尝试通过邮件通道发送
-            $subject = $purpose === 'register' ? '【TIDE 潮汐 AI】商家注册验证码' : '【TIDE 潮汐 AI】密码重置验证码';
-            $body = "您的验证码为：{$code}，10 分钟内有效，请勿泄露给他人。";
-            @mail($email, $subject, $body, 'Content-Type: text/plain; charset=UTF-8');
-        } elseif (\app\common\SecurityConfig::isProduction()) {
-            throw new BizException('生产环境尚未配置邮件发送服务（SMTP_HOST），请联系管理员配置', 50310, 503);
-        }
+        // 通过生产级 MailService（认证 SMTP / Resend API）投递验证码邮件
+        $subject = $purpose === 'register' ? '【TIDE 潮汐 AI】商家注册验证码' : '【TIDE 潮汐 AI】密码重置验证码';
+        $textBody = "您好，您的验证码为：{$code}，10 分钟内有效，请勿泄露给他人。\n如非本人操作，请忽略此邮件。";
+        $htmlBody = "<div style=\"font-family:sans-serif;padding:20px;color:#1A1D24\">"
+            . "<h3 style=\"margin:0 0 12px\">TIDE 潮汐 AI 安全验证</h3>"
+            . "<p>您的验证码为：<strong style=\"font-size:22px;letter-spacing:4px;color:#3E5BFF\">{$code}</strong></p>"
+            . "<p style=\"color:#6D7485;font-size:12px\">验证码 10 分钟内有效，请勿泄露给他人。如非本人操作请忽略。</p>"
+            . "</div>";
+        $mailResult = (new MailService())->send($email, $subject, $textBody, $htmlBody);
+        $deliveryChannel = (string)($mailResult['channel'] ?? 'dev_console');
 
         Db::name('auth_verification_code')->insert([
             'target'     => $email,

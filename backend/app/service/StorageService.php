@@ -346,4 +346,79 @@ class StorageService
             return '';
         }
     }
+
+    /**
+     * 判断当前资产是否应走 S3/OSS/R2 预签名直链下载（分流 PHP-FPM 带宽）
+     */
+    public function shouldUsePresignedDownload(array $asset): bool
+    {
+        $enabled = strtolower(trim((string)EnvLoader::get('S3_PRESIGNED_DOWNLOAD', 'false')));
+        if (!in_array($enabled, ['1', 'true', 'yes', 'on'], true)) {
+            return false;
+        }
+        $assetDriver = strtolower((string)($asset['storage_driver'] ?? 'local'));
+        return $assetDriver === 's3';
+    }
+
+    /**
+     * 生成标准 AWS SigV4 Query-String 预签名 GET 下载 URL（兼容 MinIO / S3 / OSS / COS / R2）
+     */
+    public function generatePresignedGetUrl(string $key, int $ttlSeconds = 300, ?string $downloadFilename = null): string
+    {
+        $endpoint = rtrim((string)EnvLoader::get('S3_PUBLIC_ENDPOINT', EnvLoader::get('S3_ENDPOINT', '')), '/');
+        $bucket = trim((string)EnvLoader::get('S3_BUCKET', 'tide-assets'));
+        $region = trim((string)EnvLoader::get('S3_REGION', 'us-east-1'));
+        $accessKey = trim((string)EnvLoader::get('S3_ACCESS_KEY', ''));
+        $secretKey = trim((string)EnvLoader::get('S3_SECRET_KEY', ''));
+
+        if ($endpoint === '' || $bucket === '' || $accessKey === '' || $secretKey === '') {
+            return '';
+        }
+
+        $ttl = max(30, min(3600, $ttlSeconds));
+        $parsed = parse_url($endpoint);
+        if (!$parsed || empty($parsed['scheme']) || empty($parsed['host'])) {
+            return '';
+        }
+
+        $host = $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+        $cleanKey = ltrim(str_replace('\\', '/', $key), '/');
+        $encodedSegments = array_map('rawurlencode', explode('/', $cleanKey));
+        $canonicalUri = '/' . rawurlencode($bucket) . '/' . implode('/', $encodedSegments);
+
+        $amzDate = gmdate('Ymd\THis\Z');
+        $dateStamp = gmdate('Ymd');
+        $credentialScope = "{$dateStamp}/{$region}/s3/aws4_request";
+
+        $queryParams = [
+            'X-Amz-Algorithm'     => 'AWS4-HMAC-SHA256',
+            'X-Amz-Credential'    => "{$accessKey}/{$credentialScope}",
+            'X-Amz-Date'          => $amzDate,
+            'X-Amz-Expires'       => (string)$ttl,
+            'X-Amz-SignedHeaders' => 'host',
+        ];
+        if ($downloadFilename !== null && trim($downloadFilename) !== '') {
+            $safeName = preg_replace('/["\r\n\\\\]/', '_', trim($downloadFilename)) ?? 'download';
+            $queryParams['response-content-disposition'] = 'attachment; filename="' . $safeName . '"';
+        }
+        ksort($queryParams);
+
+        $canonicalQueryParts = [];
+        foreach ($queryParams as $k => $v) {
+            $canonicalQueryParts[] = rawurlencode($k) . '=' . rawurlencode($v);
+        }
+        $canonicalQueryString = implode('&', $canonicalQueryParts);
+
+        $canonicalHeaders = "host:{$host}\n";
+        $canonicalRequest = "GET\n{$canonicalUri}\n{$canonicalQueryString}\n{$canonicalHeaders}\nhost\nUNSIGNED-PAYLOAD";
+        $stringToSign = "AWS4-HMAC-SHA256\n{$amzDate}\n{$credentialScope}\n" . hash('sha256', $canonicalRequest);
+
+        $kDate = hash_hmac('sha256', $dateStamp, 'AWS4' . $secretKey, true);
+        $kRegion = hash_hmac('sha256', $region, $kDate, true);
+        $kService = hash_hmac('sha256', 's3', $kRegion, true);
+        $kSigning = hash_hmac('sha256', 'aws4_request', $kService, true);
+        $signature = hash_hmac('sha256', $stringToSign, $kSigning);
+
+        return "{$endpoint}{$canonicalUri}?{$canonicalQueryString}&X-Amz-Signature={$signature}";
+    }
 }

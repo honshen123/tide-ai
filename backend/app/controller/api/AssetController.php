@@ -349,7 +349,23 @@ class AssetController
         if (!$asset) {
             throw new BizException('素材不存在或已删除', 40421, 404);
         }
-        $abs = (new StorageService())->getAbsolutePath((string)$asset['storage_key']);
+        $storage = new StorageService();
+        if ($storage->shouldUsePresignedDownload($asset)) {
+            $presignedUrl = $storage->generatePresignedGetUrl(
+                (string)$asset['storage_key'],
+                300,
+                (string)$asset['original_name']
+            );
+            if ($presignedUrl !== '') {
+                return Response::create('', 'html', 302)->header([
+                    'Location'               => $presignedUrl,
+                    'Cache-Control'          => 'private, no-store',
+                    'Referrer-Policy'        => 'no-referrer',
+                    'X-Content-Type-Options' => 'nosniff',
+                ]);
+            }
+        }
+        $abs = $storage->getAbsolutePath((string)$asset['storage_key']);
         if (!is_file($abs)) {
             throw new BizException('存储文件不存在', 40423, 404);
         }
