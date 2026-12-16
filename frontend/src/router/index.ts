@@ -4,8 +4,8 @@ import { useAuthStore } from '@/stores/auth'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/', alias: ['/welcome'], name: 'Welcome', component: () => import('@/views/public/WelcomeView.vue'), meta: { public: true, title: 'TIDE 潮汐 AI 电商内容工作台' } },
     { path: '/change-password', name: 'ChangePassword', component: () => import('@/views/auth/ChangePasswordView.vue'), meta: { title: '修改密码' } },
-    { path: '/welcome', name: 'Welcome', component: () => import('@/views/public/WelcomeView.vue'), meta: { public: true, title: '产品与价格' } },
     {
       path: '/login',
       name: 'Login',
@@ -15,7 +15,6 @@ const router = createRouter({
     {
       path: '/',
       component: () => import('@/layouts/WorkbenchLayout.vue'),
-      redirect: '/home',
       children: [
         { path: 'home', name: 'AiHome', component: () => import('@/views/ai-home/AiHomeView.vue'), meta: { title: 'AI 创作首页' } },
         { path: 'ai-image', name: 'AiImage', component: () => import('@/views/ai-image/AiImageStudioView.vue'), meta: { title: 'AI 图片工作台' } },
@@ -40,7 +39,7 @@ const router = createRouter({
         { path: 'admin/logs', name: 'AdminLogs', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '日志管理', requiresAdmin: true, adminTab: 'logs' } },
       ],
     },
-    { path: '/:pathMatch(.*)*', redirect: '/home' },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
