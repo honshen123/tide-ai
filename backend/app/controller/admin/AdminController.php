@@ -840,4 +840,16 @@ class AdminController
     {
         return ApiResponse::success((new \app\service\OpsAlertService())->sendTestAlert((int)$request->userId), '测试告警已发送');
     }
+
+    public function leads(Request $request): Response
+    {
+        $status = $request->get('status') ? (string)$request->get('status') : null;
+        return ApiResponse::success((new \app\service\EnterpriseLeadService())->adminList($status));
+    }
+
+    public function updateLead(Request $request, int $id): Response
+    {
+        $res = (new \app\service\EnterpriseLeadService())->adminUpdate((int)$request->userId, $id, $request->post());
+        return ApiResponse::success($res, '线索跟进状态已更新');
+    }
 }

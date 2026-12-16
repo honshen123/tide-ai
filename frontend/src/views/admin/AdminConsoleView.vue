@@ -35,13 +35,14 @@
       </div>
     </div>
 
-    <!-- 2. 商家管理 -->
-    <div v-else-if="tab === 'tenants'" class="tide-card p-5 space-y-4">
-      <div class="flex justify-between items-center">
-        <h3 class="text-base font-semibold">多租户商家管理</h3>
-        <el-button size="small" @click="loadTab('tenants')">刷新</el-button>
-      </div>
-      <el-table :data="tenants" size="small" stripe>
+    <!-- 2. 商家管理 + 官网企业定制咨询线索 -->
+    <div v-else-if="tab === 'tenants'" class="space-y-5">
+      <div class="tide-card p-5 space-y-4">
+        <div class="flex justify-between items-center">
+          <h3 class="text-base font-semibold">多租户商家管理</h3>
+          <el-button size="small" @click="loadTab('tenants')">刷新</el-button>
+        </div>
+        <el-table :data="tenants" size="small" stripe>
         <el-table-column prop="id" label="ID" width="60" />
         <el-table-column prop="tenant_code" label="租户编码" width="140" />
         <el-table-column prop="name" label="商家名称" min-width="180" />
@@ -85,6 +86,53 @@
           @current-change="loadTab('tenants')"
           @size-change="() => { tenantPage = 1; loadTab('tenants') }"
         />
+      </div>
+      </div>
+
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-base font-semibold">官网企业定制咨询留资线索</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">来自产品官网「预约 1v1 演示 / 获取定制报价」表单的高意向企业客户</p>
+          </div>
+          <el-button size="small" @click="loadTab('tenants')">刷新线索</el-button>
+        </div>
+        <el-table :data="leadsPager.paged.value" size="small" stripe empty-text="暂无企业咨询线索">
+          <el-table-column prop="lead_no" label="线索编号" width="185" />
+          <el-table-column prop="company_name" label="企业/店铺名称" min-width="150" />
+          <el-table-column prop="contact_name" label="联系人" width="100" />
+          <el-table-column prop="contact_info" label="手机/微信" width="140" />
+          <el-table-column prop="monthly_volume" label="月出图规模" width="130" />
+          <el-table-column prop="requirements" label="需求说明" min-width="170" show-overflow-tooltip />
+          <el-table-column label="状态" width="95">
+            <template #default="{ row }">
+              <el-tag
+                size="small"
+                :type="row.status === 'converted' ? 'success' : row.status === 'contacted' ? 'primary' : row.status === 'closed' ? 'info' : 'warning'"
+              >
+                {{ row.status === 'new' ? '待跟进' : row.status === 'contacted' ? '已联系' : row.status === 'converted' ? '已签约' : '已关闭' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="created_at" label="提交时间" width="160" />
+          <el-table-column label="操作" width="140" fixed="right">
+            <template #default="{ row }">
+              <el-button v-if="row.status === 'new'" text type="primary" size="small" @click="updateLeadStatus(row, 'contacted')">标记已联系</el-button>
+              <el-button v-else-if="row.status === 'contacted'" text type="success" size="small" @click="updateLeadStatus(row, 'converted')">标记签约</el-button>
+              <span v-else class="text-xs text-[#9096A5]">{{ row.follow_up_note || '已完结' }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="leadsPager.page.value"
+            v-model:page-size="leadsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="leadsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
     </div>
 
@@ -870,6 +918,8 @@ const sectionTitle = computed(() => sectionTitleMap[tab.value] || '平台管理'
 const trendChartRef = ref<HTMLElement>()
 const stats = ref<any>({ summary: {}, daily_trend: [], model_costs: [] })
 const tenants = ref<any[]>([])
+const enterpriseLeads = ref<any[]>([])
+const leadsPager = useClientPager(enterpriseLeads, 10)
 const tenantPage = ref(1)
 const tenantPageSize = ref(10)
 const tenantTotal = ref(0)
@@ -991,9 +1041,13 @@ async function loadTab(name: string | number) {
     stats.value = await adminApi.statistics()
     renderChart()
   } else if (t === 'tenants') {
-    const res = await adminApi.tenants({ page: tenantPage.value, page_size: tenantPageSize.value })
+    const [res, leads] = await Promise.all([
+      adminApi.tenants({ page: tenantPage.value, page_size: tenantPageSize.value }),
+      adminApi.leads(),
+    ])
     tenants.value = res.items || []
     tenantTotal.value = Number(res.total ?? tenants.value.length)
+    enterpriseLeads.value = leads || []
   } else if (t === 'users') {
     const res = await adminApi.users({ page: userPage.value, page_size: userPageSize.value })
     users.value = res.items || []
@@ -1028,6 +1082,15 @@ async function toggleTenantStatus(row: any) {
   await ElMessageBox.confirm(`确认${next === 1 ? '解禁' : '禁用'}商家 ${row.name}？`, '二次确认', { type: 'warning' })
   await adminApi.updateTenant(row.id, { status: next })
   ElMessage.success('状态已更新')
+  loadTab('tenants')
+}
+
+async function updateLeadStatus(row: any, status: string) {
+  const { value } = await ElMessageBox.prompt('可填写跟进备注（选填）', `更新线索状态 - ${row.company_name}`, {
+    inputPlaceholder: '例如：已加微信发送企业版方案',
+  })
+  await adminApi.updateLead(row.id, { status, follow_up_note: value || '' })
+  ElMessage.success('线索状态已更新')
   loadTab('tenants')
 }
 

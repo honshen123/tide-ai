@@ -22,6 +22,8 @@ Route::group('api/v1', function () {
     Route::get('openapi.json', 'api.InternalController/openapi');
     Route::get('dicts', 'api.AuthController/dicts');
     Route::get('legal/documents', 'api.AuthController/legalDocuments');
+    Route::post('leads/enterprise', 'api.AuthController/submitEnterpriseLead')
+        ->middleware(RateLimitMiddleware::class, ['enterprise_lead', 10, 300]);
     Route::get('billing/plans', 'api.BillingController/plans');
     Route::post('payment/callback', 'api.BillingController/paymentCallback');
     Route::post('payment/stripe/webhook', 'api.BillingController/stripeCallback');
@@ -155,6 +157,10 @@ Route::group('api/v1', function () {
             Route::get('tenants/:id', 'admin.AdminController/tenantDetail')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:view');
             Route::put('tenants/:id', 'admin.AdminController/updateTenant')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
+            Route::get('leads', 'admin.AdminController/leads')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::put('leads/:id', 'admin.AdminController/updateLead')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
 
             Route::get('users', 'admin.AdminController/users')

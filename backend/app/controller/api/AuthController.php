@@ -51,6 +51,15 @@ class AuthController
         return ApiResponse::success((new AuthService())->legalDocuments());
     }
 
+    public function submitEnterpriseLead(Request $request): Response
+    {
+        $lead = (new \app\service\EnterpriseLeadService())->submitLead(
+            $request->post(),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($lead, '预约信息已提交，专属解决方案顾问将在 1 个工作日内联系您', 201);
+    }
+
     public function login(Request $request): Response
     {
         $service = new AuthService();

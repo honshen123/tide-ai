@@ -9,6 +9,14 @@ export const authApi = {
   resetPassword: (data: { email: string; verify_code: string; new_password: string }) =>
     http.post('/auth/reset-password', data) as Promise<any>,
   legalDocuments: () => http.get('/legal/documents') as Promise<any>,
+  submitEnterpriseLead: (data: {
+    contact_name: string
+    company_name: string
+    contact_info: string
+    email?: string
+    monthly_volume?: string
+    requirements?: string
+  }) => http.post('/leads/enterprise', data) as Promise<any>,
   logout: () => http.post('/auth/logout') as Promise<any>,
   profile: () => http.get('/user/profile') as Promise<any>,
   updateProfile: (data: any) => http.put('/user/profile', data) as Promise<any>,
@@ -137,6 +145,8 @@ export const adminApi = {
   tenants: (params?: any) => http.get('/admin/tenants', { params }) as Promise<any>,
   tenantDetail: (id: number) => http.get(`/admin/tenants/${id}`) as Promise<any>,
   updateTenant: (id: number, data: any) => http.put(`/admin/tenants/${id}`, data) as Promise<any>,
+  leads: (status?: string) => http.get('/admin/leads', { params: status ? { status } : {} }) as Promise<any[]>,
+  updateLead: (id: number, data: { status: string; follow_up_note?: string }) => http.put(`/admin/leads/${id}`, data) as Promise<any>,
   users: (params?: any) => http.get('/admin/users', { params }) as Promise<any>,
   userDetail: (id: number) => http.get(`/admin/users/${id}`) as Promise<any>,
   updateUser: (id: number, data: any) => http.put(`/admin/users/${id}`, data) as Promise<any>,

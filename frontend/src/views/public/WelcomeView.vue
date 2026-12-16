@@ -652,6 +652,13 @@
             >
               {{ Number(plan.price_monthly) === 0 ? '免费注册开通' : '立即订阅 / 升级' }}
             </router-link>
+            <button
+              v-if="plan.code === 'enterprise'"
+              class="mt-2 block w-full rounded-2xl border border-[#405CFF]/30 bg-[#F4F7FF] py-2.5 text-center text-xs font-semibold text-[#405CFF] transition hover:bg-[#E8EEFF]"
+              @click="openLeadDialog('企业版私有化 / 定制报价')"
+            >
+              预约 1v1 演示 / 获取定制报价
+            </button>
           </article>
         </div>
       </div>
@@ -704,12 +711,12 @@
             <span>免费开通商家空间</span>
             <el-icon :size="15"><ArrowRight /></el-icon>
           </router-link>
-          <a
-            href="#roi"
+          <button
             class="rounded-2xl border border-white/30 bg-white/10 px-8 py-3.5 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/20"
+            @click="openLeadDialog('预约 1v1 产品演示')"
           >
-            再算一次 ROI 省钱账
-          </a>
+            预约企业 1v1 演示
+          </button>
         </div>
       </div>
     </section>
@@ -739,11 +746,94 @@
         <el-button type="primary" @click="legalVisible = false">关闭</el-button>
       </template>
     </el-dialog>
+
+    <!-- 企业版定制报价 / 预约 1v1 演示弹窗 -->
+    <el-dialog v-model="leadVisible" :title="leadDialogTitle" width="500px">
+      <el-form :model="leadForm" label-position="top" size="default">
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="您的称呼" required>
+            <el-input v-model="leadForm.contact_name" placeholder="例如：陈总监" />
+          </el-form-item>
+          <el-form-item label="手机号或微信号" required>
+            <el-input v-model="leadForm.contact_info" placeholder="方便专属顾问联系" />
+          </el-form-item>
+        </div>
+        <el-form-item label="企业 / 店铺名称" required>
+          <el-input v-model="leadForm.company_name" placeholder="例如：星海跨境服饰有限公司" />
+        </el-form-item>
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="企业邮箱（选填）">
+            <el-input v-model="leadForm.email" placeholder="name@company.com" />
+          </el-form-item>
+          <el-form-item label="每月上新/出图规模">
+            <el-select v-model="leadForm.monthly_volume" class="w-full">
+              <el-option label="500 张以下 / 月" value="500张以下/月" />
+              <el-option label="500 – 3,000 张 / 月" value="500-3000张/月" />
+              <el-option label="3,000 – 10,000 张 / 月" value="3000-10000张/月" />
+              <el-option label="10,000 张以上 / 私有化部署" value="10000张以上/私有化" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item label="核心需求说明（选填）">
+          <el-input
+            v-model="leadForm.requirements"
+            type="textarea"
+            :rows="3"
+            placeholder="例如：主要经营 TikTok Shop 印尼女装，需要 10 人团队协作与企业专票"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="leadVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submittingLead" @click="submitLead">提交预约，获取定制方案</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 底部滚动轻量化转化浮条（滚过首屏后自动浮现，可随时关闭） -->
+    <transition name="el-fade-in-linear">
+      <div
+        v-if="showStickyBar && !stickyDismissed"
+        class="fixed inset-x-0 bottom-4 z-40 mx-auto max-w-4xl px-4"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white/95 px-5 py-3 shadow-2xl shadow-slate-900/15 backdrop-blur-md">
+          <div class="flex items-center gap-3">
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#405CFF] text-xs font-black text-white">T</span>
+            <div class="text-xs sm:text-sm">
+              <span class="font-bold text-[#0F172A]">上传你的商品原图，5 分钟免费体验高转化套图</span>
+              <span class="ml-2 hidden text-xs text-slate-500 md:inline">失败自动退积分 · 支持企业专票</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              class="rounded-xl border border-[#405CFF]/30 bg-[#F4F7FF] px-3.5 py-2 text-xs font-semibold text-[#405CFF] transition hover:bg-[#E8EEFF]"
+              @click="openLeadDialog('预约企业 1v1 演示')"
+            >
+              企业咨询
+            </button>
+            <router-link
+              to="/login"
+              class="inline-flex items-center gap-1 rounded-xl bg-[#405CFF] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#314CE0]"
+            >
+              <span>立即免费体验</span>
+              <el-icon :size="12"><ArrowRight /></el-icon>
+            </router-link>
+            <button
+              class="ml-1 flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              aria-label="关闭提示条"
+              @click="stickyDismissed = true"
+            >
+              <el-icon :size="14"><Close /></el-icon>
+            </button>
+          </div>
+        </div>
+      </div>
+    </transition>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import {
   ArrowRight,
   Brush,
@@ -1106,6 +1196,50 @@ const legalVisible = ref(false)
 const legalTab = ref<'terms' | 'privacy'>('terms')
 const legalDocs = ref<any>(null)
 
+// 滚动底部转化浮条 & 企业定制留资弹窗
+const showStickyBar = ref(false)
+const stickyDismissed = ref(false)
+const leadVisible = ref(false)
+const leadDialogTitle = ref('预约 1v1 演示 / 获取定制报价')
+const submittingLead = ref(false)
+const leadForm = reactive({
+  contact_name: '',
+  company_name: '',
+  contact_info: '',
+  email: '',
+  monthly_volume: '500-3000张/月',
+  requirements: '',
+})
+
+function onWindowScroll() {
+  showStickyBar.value = window.scrollY > 520
+}
+
+function openLeadDialog(title: string) {
+  leadDialogTitle.value = title
+  leadVisible.value = true
+}
+
+async function submitLead() {
+  if (!leadForm.contact_name.trim() || !leadForm.company_name.trim() || !leadForm.contact_info.trim()) {
+    ElMessage.warning('请填写您的称呼、企业/店铺名称与手机号或微信号')
+    return
+  }
+  submittingLead.value = true
+  try {
+    await authApi.submitEnterpriseLead({ ...leadForm })
+    ElMessage.success('预约信息已提交，专属顾问将在 1 个工作日内联系您！')
+    leadVisible.value = false
+    leadForm.contact_name = ''
+    leadForm.company_name = ''
+    leadForm.contact_info = ''
+    leadForm.email = ''
+    leadForm.requirements = ''
+  } finally {
+    submittingLead.value = false
+  }
+}
+
 const legalTitle = computed(() =>
   legalTab.value === 'terms'
     ? legalDocs.value?.terms?.title || '用户服务协议'
@@ -1142,5 +1276,12 @@ async function loadPlans() {
   }
 }
 
-onMounted(loadPlans)
+onMounted(() => {
+  loadPlans()
+  window.addEventListener('scroll', onWindowScroll, { passive: true })
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', onWindowScroll)
+})
 </script>

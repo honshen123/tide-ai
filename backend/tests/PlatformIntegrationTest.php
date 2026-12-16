@@ -1091,6 +1091,28 @@ class PlatformIntegrationTest extends TestCase
         $locked = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => 'WrongAgain5']);
         $this->assertSame(429, $locked['status']);
         $this->assertStringContainsString('临时锁定', (string)$locked['body']['message']);
+
+        // 5. 官网企业定制留资线索提交与管理员跟进
+        $leadCreate = $this->jsonReq('POST', '/api/v1/leads/enterprise', [
+            'contact_name'   => '陈总监',
+            'company_name'   => '星海跨境电商集团',
+            'contact_info'   => '13800138000',
+            'email'          => 'ceo@xinghai.test',
+            'monthly_volume' => '3000-10000张/月',
+            'requirements'   => '需要企业版多租户协作与增值税专票',
+        ]);
+        $this->assertSame(201, $leadCreate['status'], json_encode($leadCreate['body']));
+        $leadId = (int)$leadCreate['body']['data']['id'];
+
+        $leadList = $this->jsonReq('GET', '/api/v1/admin/leads?status=new', [], $this->adminToken);
+        $this->assertSame(200, $leadList['status']);
+
+        $leadUpd = $this->jsonReq('PUT', "/api/v1/admin/leads/{$leadId}", [
+            'status'         => 'contacted',
+            'follow_up_note' => '已添加微信发送企业报价',
+        ], $this->adminToken);
+        $this->assertSame(200, $leadUpd['status']);
+        $this->assertSame('contacted', $leadUpd['body']['data']['status']);
     }
 
     private function waitForTaskTerminal(string $taskNo, string $token): array
