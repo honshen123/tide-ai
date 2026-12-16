@@ -222,33 +222,60 @@
           </div>
         </div>
 
-        <!-- 2. 无缝双排滚动跑马灯（电商平台 + 多语言与交付规格） -->
-        <div class="mt-20 space-y-3 border-t border-slate-200/70 pt-10">
-          <p class="text-center text-xs font-bold uppercase tracking-[0.2em] text-slate-400">
-            FULL-CHANNEL E-COMMERCE ECOSYSTEM
-          </p>
-          <div class="marquee-mask relative overflow-hidden py-1.5">
-            <div class="marquee-track flex w-max gap-3">
-              <span
-                v-for="(plat, idx) in [...supportedPlatforms, ...supportedPlatforms]"
-                :key="`p-${idx}`"
-                class="inline-flex items-center gap-2 rounded-2xl border border-slate-200/80 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 shadow-2xs"
-              >
-                <el-icon :size="15" class="text-[#405CFF]"><Shop /></el-icon>
-                <span>{{ plat }}</span>
-              </span>
+        <!-- 2. 全渠道电商生态适配区（升级玻璃态容器 + 品牌色平台徽章 + 语义图标能力流） -->
+        <div class="mt-20 rounded-3xl border border-slate-200/80 bg-white/85 p-6 shadow-[0_14px_45px_-20px_rgba(15,23,42,0.1)] backdrop-blur-md sm:p-7">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-5">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="h-1.5 w-1.5 rounded-full bg-[#405CFF]" />
+                <span class="text-[11px] font-bold uppercase tracking-[0.2em] text-[#405CFF]">FULL-CHANNEL E-COMMERCE ECOSYSTEM</span>
+              </div>
+              <p class="mt-1 text-sm font-bold text-[#0F172A]">
+                全面适配国内外主流电商与跨境平台视觉规范
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-semibold text-slate-700">7 大主流平台</span>
+              <span class="rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-3 py-1 font-semibold text-[#405CFF]">6 国跨境语言</span>
+              <span class="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-semibold text-emerald-700">1:1 · 3:4 · 9:16 全比例</span>
             </div>
           </div>
-          <div class="marquee-mask relative overflow-hidden py-1">
-            <div class="marquee-track-reverse flex w-max gap-3">
-              <span
-                v-for="(cap, idx) in [...capabilityPills, ...capabilityPills]"
-                :key="`c-${idx}`"
-                class="inline-flex items-center gap-1.5 rounded-full border border-slate-200/70 bg-slate-50 px-4 py-1.5 text-xs font-semibold text-slate-600"
-              >
-                <span class="h-1.5 w-1.5 rounded-full bg-[#405CFF]" />
-                <span>{{ cap }}</span>
-              </span>
+
+          <div class="mt-5 space-y-3.5">
+            <!-- 上排：品牌色字母徽标平台卡片流 -->
+            <div class="marquee-mask relative overflow-hidden py-1">
+              <div class="marquee-track flex w-max gap-3.5">
+                <div
+                  v-for="(plat, idx) in [...supportedPlatforms, ...supportedPlatforms]"
+                  :key="`p-${idx}`"
+                  class="inline-flex items-center gap-3 rounded-2xl border border-slate-200/85 bg-white px-4 py-2.5 shadow-2xs transition hover:border-[#405CFF]/40 hover:shadow-md hover:shadow-[#405CFF]/10"
+                >
+                  <span
+                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-black text-white shadow-sm"
+                    :style="{ background: plat.color }"
+                  >
+                    {{ plat.badge }}
+                  </span>
+                  <div class="leading-tight">
+                    <div class="text-sm font-bold text-[#0F172A]">{{ plat.name }}</div>
+                    <div class="text-[10px] font-medium text-slate-400">{{ plat.region }}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 下排：语义图标能力胶囊流 -->
+            <div class="marquee-mask relative overflow-hidden py-1">
+              <div class="marquee-track-reverse flex w-max gap-2.5">
+                <span
+                  v-for="(cap, idx) in [...capabilityPills, ...capabilityPills]"
+                  :key="`c-${idx}`"
+                  class="inline-flex items-center gap-2 rounded-full border border-slate-200/80 bg-[#F8FAFC] px-4 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-[#405CFF]/35 hover:bg-[#EEF2FF] hover:text-[#405CFF]"
+                >
+                  <el-icon :size="13" class="text-[#405CFF]"><component :is="cap.icon" /></el-icon>
+                  <span>{{ cap.label }}</span>
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -1114,16 +1141,24 @@ const roiTideCost = computed(() => {
 const roiMonthlySavings = computed(() => Math.max(0, roiTraditionalCost.value - roiTideCost.value))
 const roiSavedDays = computed(() => Math.max(2, Math.min(28, Math.round(roiSkuCount.value * 0.45))))
 
-const supportedPlatforms = ['淘宝 / 天猫', '抖音电商', '拼多多', '京东', 'TikTok Shop', 'Shopee', 'Lazada']
+const supportedPlatforms = [
+  { name: '淘宝 / 天猫', badge: '淘', region: '国内综合电商', color: 'linear-gradient(135deg, #FF5000, #FF8000)' },
+  { name: '抖音电商', badge: '抖', region: '兴趣内容带货', color: 'linear-gradient(135deg, #111827, #334155)' },
+  { name: '拼多多', badge: '拼', region: '高性价比爆款', color: 'linear-gradient(135deg, #E02E24, #F43F5E)' },
+  { name: '京东', badge: 'JD', region: '品质品牌自营', color: 'linear-gradient(135deg, #DC2626, #B91C1C)' },
+  { name: 'TikTok Shop', badge: 'TK', region: '全球短视频出海', color: 'linear-gradient(135deg, #0F172A, #0EA5E9)' },
+  { name: 'Shopee', badge: 'S', region: '东南亚及拉美', color: 'linear-gradient(135deg, #EE4D2D, #FB923C)' },
+  { name: 'Lazada', badge: 'L', region: '东南亚品牌出海', color: 'linear-gradient(135deg, #1D4ED8, #4F46E5)' },
+]
 const capabilityPills = [
-  '中文 / 英文 / 印尼语 / 泰语 / 越南语 / 马来语',
-  '1K / 2K / 4K 超清商业出图',
-  'Canvas 局部重绘黑白蒙版',
-  '详情页矢量文字图层零乱码',
-  'SKU Excel 批量导入与 ZIP 打包',
-  '多租户私有素材强隔离',
-  '生成失败 100% 自动退积分',
-  '企业增值税电子专票/普票',
+  { icon: Grid, label: '中 / 英 / 印尼 / 泰 / 越 / 马来语本地化' },
+  { icon: MagicStick, label: '1K / 2K / 4K 超清商业棚拍出图' },
+  { icon: Brush, label: 'Canvas 局部重绘黑白蒙版' },
+  { icon: EditPen, label: '详情页矢量文字图层零乱码' },
+  { icon: PriceTag, label: 'SKU Excel 批量导入与 ZIP 打包' },
+  { icon: Lock, label: '多租户私有素材强隔离' },
+  { icon: Refresh, label: '生成失败 100% 自动退积分' },
+  { icon: Tickets, label: '企业增值税电子专票 / 普票' },
 ]
 
 const showcaseTabs = [
