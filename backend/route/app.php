@@ -10,7 +10,7 @@ use think\facade\Route;
 Route::get('/', function () {
     return json([
         'name'    => 'TIDE 潮汐 AI 电商内容工作台 API',
-        'version' => '1.1.0',
+        'version' => '1.2.0',
         'docs'    => '/api/v1/openapi.json',
         'health'  => '/api/v1/health',
     ]);
@@ -23,6 +23,7 @@ Route::group('api/v1', function () {
     Route::get('dicts', 'api.AuthController/dicts');
     Route::get('billing/plans', 'api.BillingController/plans');
     Route::post('payment/callback', 'api.BillingController/paymentCallback');
+    Route::post('payment/stripe/webhook', 'api.BillingController/stripeCallback');
     Route::post('internal/worker/callback', 'api.InternalController/workerCallback');
     Route::post('internal/worker/heartbeat', 'api.InternalController/workerHeartbeat');
 
@@ -125,8 +126,8 @@ Route::group('api/v1', function () {
 
         // 套餐与充值订单（支持后台动态配置的支付渠道）
         Route::get('billing/channels', 'api.BillingController/channels');
-        Route::post('billing/membership-orders', 'api.BillingController/createMembershipOrder');
-        Route::post('billing/recharge-orders', 'api.BillingController/createRechargeOrder');
+        Route::post('billing/membership-orders', 'api.BillingController/createMembershipOrder')->middleware(RateLimitMiddleware::class, ['membership-order', 30, 60])->middleware(RbacMiddleware::class, 'workspace:billing');
+        Route::post('billing/recharge-orders', 'api.BillingController/createRechargeOrder')->middleware(RateLimitMiddleware::class, ['recharge-order', 30, 60])->middleware(RbacMiddleware::class, 'workspace:billing');
         Route::get('billing/orders', 'api.BillingController/orders');
         Route::post('billing/sandbox-confirm', 'api.BillingController/confirmSandbox');
 
@@ -143,12 +144,27 @@ Route::group('api/v1', function () {
 
             Route::get('tenants', 'admin.AdminController/tenants')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::get('tenants/:id', 'admin.AdminController/tenantDetail')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:view');
             Route::put('tenants/:id', 'admin.AdminController/updateTenant')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
 
             Route::get('users', 'admin.AdminController/users')
                 ->middleware(RbacMiddleware::class, 'admin:user:view');
+            Route::get('users/:id', 'admin.AdminController/userDetail')
+                ->middleware(RbacMiddleware::class, 'admin:user:view');
             Route::put('users/:id', 'admin.AdminController/updateUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::delete('users/:id', 'admin.AdminController/deleteUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:disable');
+
+            Route::get('roles', 'admin.AdminController/roles')
+                ->middleware(RbacMiddleware::class, 'admin:user:view');
+            Route::post('roles', 'admin.AdminController/createRole')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::put('roles/:id', 'admin.AdminController/updateRole')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::delete('roles/:id', 'admin.AdminController/deleteRole')
                 ->middleware(RbacMiddleware::class, 'admin:user:edit');
 
             Route::get('models', 'admin.AdminController/models')

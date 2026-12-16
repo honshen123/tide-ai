@@ -58,17 +58,19 @@
             <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="180">
+        <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
+            <el-button text size="small" type="info" @click="openTenantDetail(row.id)">详情</el-button>
+            <el-button text size="small" type="primary" @click="openTenantEdit(row)">编辑</el-button>
+            <el-button text size="small" type="primary" @click="openAdjustCredit(row.id, row.name)">调积分</el-button>
             <el-button
               text
               size="small"
               :type="row.status === 1 ? 'danger' : 'success'"
               @click="toggleTenantStatus(row)"
             >
-              {{ row.status === 1 ? '禁用商家' : '解禁商家' }}
+              {{ row.status === 1 ? '禁用' : '解禁' }}
             </el-button>
-            <el-button text size="small" type="primary" @click="openAdjustCredit(row.id, row.name)">调积分</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -76,23 +78,77 @@
 
     <!-- 3. 用户管理 -->
     <div v-else-if="tab === 'users'" class="tide-card p-5 space-y-4">
-      <h3 class="text-base font-semibold">平台用户与 RBAC 角色管理</h3>
+      <div class="flex justify-between items-center">
+        <h3 class="text-base font-semibold">平台用户与 RBAC 角色分配</h3>
+        <el-button size="small" @click="loadTab('users')">刷新</el-button>
+      </div>
       <el-table :data="users" size="small" stripe>
         <el-table-column prop="id" label="ID" width="60" />
-        <el-table-column prop="username" label="用户名" width="130" />
-        <el-table-column prop="email" label="邮箱" width="190" />
-        <el-table-column prop="tenant_name" label="所属商家" />
-        <el-table-column prop="last_login_at" label="最近登录" width="160" />
-        <el-table-column label="状态" width="90">
+        <el-table-column prop="username" label="用户名" width="125" />
+        <el-table-column prop="nickname" label="昵称" width="125" />
+        <el-table-column prop="email" label="邮箱" min-width="170" />
+        <el-table-column prop="tenant_name" label="所属商家" min-width="140" />
+        <el-table-column label="角色" min-width="140">
+          <template #default="{ row }">
+            <el-tag v-for="rn in row.role_names || []" :key="rn" size="small" class="mr-1 mb-0.5">{{ rn }}</el-tag>
+            <span v-if="!(row.role_names || []).length" class="text-xs text-[#9096A5]">未分配</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="75">
           <template #default="{ row }">
             <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="!row.is_super_admin" text size="small" type="warning" @click="toggleUserStatus(row)">
-              {{ row.status === 1 ? '禁用' : '启用' }}
-            </el-button>
+            <el-button text size="small" type="info" @click="openUserDetail(row.id)">查看</el-button>
+            <el-button text size="small" type="primary" @click="openUserEdit(row)">编辑</el-button>
+            <template v-if="!row.is_super_admin">
+              <el-button text size="small" type="warning" @click="toggleUserStatus(row)">
+                {{ row.status === 1 ? '禁用' : '启用' }}
+              </el-button>
+              <el-button text size="small" type="danger" @click="removeUser(row)">删除</el-button>
+            </template>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <!-- 3.5 角色管理 -->
+    <div v-else-if="tab === 'roles'" class="tide-card p-5 space-y-4">
+      <div class="flex justify-between items-center">
+        <div>
+          <h3 class="text-base font-semibold">RBAC 角色与权限管理</h3>
+          <p class="text-xs text-[#9096A5] mt-0.5">支持新增自定义角色、按模块细粒度勾选后台接口权限码并实时生效</p>
+        </div>
+        <div class="flex gap-2">
+          <el-button size="small" @click="loadTab('roles')">刷新</el-button>
+          <el-button size="small" type="primary" @click="openRoleCreate">+ 新增角色</el-button>
+        </div>
+      </div>
+      <el-table :data="rolesData.roles || []" size="small" stripe>
+        <el-table-column prop="id" label="ID" width="60" />
+        <el-table-column prop="code" label="角色编码" width="160" />
+        <el-table-column prop="name" label="角色名称" width="160" />
+        <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
+        <el-table-column label="类型" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.is_system ? 'info' : 'primary'">{{ row.is_system ? '内置' : '自定义' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="已授权项" width="95">
+          <template #default="{ row }">{{ (row.permission_ids || []).length }} 项</template>
+        </el-table-column>
+        <el-table-column prop="user_count" label="绑定用户" width="85" />
+        <el-table-column label="状态" width="75">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '启用' : '禁用' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="170" fixed="right">
+          <template #default="{ row }">
+            <el-button text size="small" type="primary" @click="openRoleEdit(row)">编辑 / 授权</el-button>
+            <el-button v-if="!row.is_system" text size="small" type="danger" @click="removeRole(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -282,7 +338,7 @@
             <el-tag v-if="row.is_default" size="small" type="primary" class="ml-1">默认</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="110">
+        <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" plain @click="openChannelEdit(row)">配置</el-button>
           </template>
@@ -398,6 +454,157 @@
         <el-button type="primary" @click="saveChannel">加密保存渠道配置</el-button>
       </template>
     </el-dialog>
+
+    <!-- 商家详情抽屉 -->
+    <el-drawer v-model="tenantDetailDrawer" title="商家租户详情" size="520px">
+      <div v-if="tenantDetailData" class="space-y-4 text-sm">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="租户编码">{{ tenantDetailData.tenant_code }}</el-descriptions-item>
+          <el-descriptions-item label="商家名称">{{ tenantDetailData.name }}</el-descriptions-item>
+          <el-descriptions-item label="联系人">{{ tenantDetailData.contact_name || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="联系电话">{{ tenantDetailData.contact_phone || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="联系邮箱">{{ tenantDetailData.contact_email || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="主营类目">{{ tenantDetailData.industry || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="当前套餐">{{ tenantDetailData.plan_name || '免费体验版' }}</el-descriptions-item>
+          <el-descriptions-item label="审核状态">{{ tenantDetailData.audit_status }}</el-descriptions-item>
+          <el-descriptions-item label="可用 / 冻结积分">{{ tenantDetailData.available_credits || 0 }} / {{ tenantDetailData.frozen_credits || 0 }}</el-descriptions-item>
+          <el-descriptions-item label="累计消费积分">{{ tenantDetailData.total_consumed || 0 }}</el-descriptions-item>
+          <el-descriptions-item label="成员数 / 上限">{{ tenantDetailData.member_count || 0 }} / {{ tenantDetailData.max_members }}</el-descriptions-item>
+          <el-descriptions-item label="任务数 / 素材数">{{ tenantDetailData.task_count || 0 }} / {{ tenantDetailData.asset_count || 0 }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="space-y-2">
+          <div class="font-semibold text-xs text-[#20232B]">租户成员列表</div>
+          <el-table :data="tenantDetailData.members || []" size="small" border>
+            <el-table-column prop="username" label="账号" />
+            <el-table-column prop="nickname" label="昵称" />
+            <el-table-column prop="member_role" label="角色" width="90" />
+            <el-table-column label="状态" width="75">
+              <template #default="{ row }">{{ row.status === 1 ? '正常' : '禁用' }}</template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </div>
+    </el-drawer>
+
+    <!-- 商家编辑弹窗 -->
+    <el-dialog v-model="tenantEditDialog" title="编辑商家信息与配额" width="540px">
+      <el-form :model="tenantForm" label-position="top">
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="商家名称"><el-input v-model="tenantForm.name" /></el-form-item>
+          <el-form-item label="主营类目"><el-input v-model="tenantForm.industry" /></el-form-item>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <el-form-item label="联系人"><el-input v-model="tenantForm.contact_name" /></el-form-item>
+          <el-form-item label="联系电话"><el-input v-model="tenantForm.contact_phone" /></el-form-item>
+          <el-form-item label="联系邮箱"><el-input v-model="tenantForm.contact_email" /></el-form-item>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <el-form-item label="审核状态">
+            <el-select v-model="tenantForm.audit_status" class="w-full">
+              <el-option label="已通过 (approved)" value="approved" />
+              <el-option label="待审核 (pending)" value="pending" />
+              <el-option label="已拒绝 (rejected)" value="rejected" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="最大并发数"><el-input-number v-model="tenantForm.max_concurrency" :min="1" :max="100" class="!w-full" /></el-form-item>
+          <el-form-item label="最大成员数"><el-input-number v-model="tenantForm.max_members" :min="1" :max="500" class="!w-full" /></el-form-item>
+        </div>
+        <el-form-item label="商家状态">
+          <el-switch v-model="tenantForm.status" :active-value="1" :inactive-value="0" active-text="正常" inactive-text="禁用" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="tenantEditDialog = false">取消</el-button>
+        <el-button type="primary" @click="saveTenantEdit">保存商家修改</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 用户详情抽屉 -->
+    <el-drawer v-model="userDetailDrawer" title="用户账号详情" size="500px">
+      <div v-if="userDetailData" class="space-y-4 text-sm">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="用户名">{{ userDetailData.username }}</el-descriptions-item>
+          <el-descriptions-item label="昵称">{{ userDetailData.nickname }}</el-descriptions-item>
+          <el-descriptions-item label="邮箱">{{ userDetailData.email }}</el-descriptions-item>
+          <el-descriptions-item label="手机号">{{ userDetailData.phone || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="所属商家">{{ userDetailData.tenant_name || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="在线会话数">{{ userDetailData.active_sessions || 0 }}</el-descriptions-item>
+          <el-descriptions-item label="最近登录">{{ userDetailData.last_login_at || '暂无' }}</el-descriptions-item>
+          <el-descriptions-item label="登录 IP">{{ userDetailData.last_login_ip || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="分配角色" :span="2">
+            <el-tag v-for="r in userDetailData.roles || []" :key="r.id" size="small" class="mr-1">{{ r.name }} ({{ r.code }})</el-tag>
+          </el-descriptions-item>
+        </el-descriptions>
+        <div class="space-y-2">
+          <div class="font-semibold text-xs text-[#20232B]">最近登录日志</div>
+          <el-table :data="userDetailData.login_logs || []" size="small" border>
+            <el-table-column prop="ip" label="IP" width="115" />
+            <el-table-column prop="status" label="结果" width="75" />
+            <el-table-column prop="fail_reason" label="说明" show-overflow-tooltip />
+            <el-table-column prop="created_at" label="时间" width="150" />
+          </el-table>
+        </div>
+      </div>
+    </el-drawer>
+
+    <!-- 用户编辑弹窗 -->
+    <el-dialog v-model="userEditDialog" title="编辑用户信息与角色" width="480px">
+      <el-form :model="userForm" label-position="top">
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="昵称"><el-input v-model="userForm.nickname" /></el-form-item>
+          <el-form-item label="手机号"><el-input v-model="userForm.phone" /></el-form-item>
+        </div>
+        <el-form-item label="邮箱"><el-input v-model="userForm.email" /></el-form-item>
+        <el-form-item label="RBAC 角色（支持多选）">
+          <el-select v-model="userForm.role_ids" multiple class="w-full" placeholder="选择角色">
+            <el-option v-for="r in availableRoles" :key="r.id" :label="`${r.name} (${r.code})`" :value="r.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="重置密码（留空则不修改，至少 8 位）">
+          <el-input v-model="userForm.password" type="password" show-password placeholder="留空不修改密码" />
+        </el-form-item>
+        <el-form-item v-if="!userForm.is_super_admin" label="账号状态">
+          <el-switch v-model="userForm.status" :active-value="1" :inactive-value="0" active-text="正常" inactive-text="禁用" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="userEditDialog = false">取消</el-button>
+        <el-button type="primary" @click="saveUserEdit">保存修改</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 角色新增/编辑授权弹窗 -->
+    <el-dialog v-model="roleDialog" :title="roleForm.id ? `编辑角色权限 - ${roleForm.name}` : '新增自定义角色'" width="600px">
+      <el-form :model="roleForm" label-position="top">
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="角色编码">
+            <el-input v-model="roleForm.code" :disabled="roleForm.id > 0" placeholder="例如：finance_auditor" />
+          </el-form-item>
+          <el-form-item label="角色名称">
+            <el-input v-model="roleForm.name" placeholder="例如：财务审计员" />
+          </el-form-item>
+        </div>
+        <el-form-item label="角色描述">
+          <el-input v-model="roleForm.description" placeholder="说明该角色职责范围" />
+        </el-form-item>
+        <el-form-item label="权限授权（按模块勾选）">
+          <div class="max-h-60 overflow-y-auto border border-[#E8EAF0] rounded-xl p-3 w-full space-y-3">
+            <div v-for="(perms, mod) in groupedPermissions" :key="mod" class="space-y-1">
+              <div class="text-xs font-semibold text-[#405CFF] uppercase">{{ mod }}</div>
+              <el-checkbox-group v-model="roleForm.permission_ids" class="grid grid-cols-2 gap-1">
+                <el-checkbox v-for="p in perms" :key="p.id" :value="p.id">
+                  <span class="text-xs">{{ p.name }} ({{ p.code }})</span>
+                </el-checkbox>
+              </el-checkbox-group>
+            </div>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="roleDialog = false">取消</el-button>
+        <el-button type="primary" @click="saveRole">保存角色权限</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -414,6 +621,7 @@ const sectionTitleMap: Record<string, string> = {
   dashboard: '控制台',
   tenants: '商家管理',
   users: '用户管理',
+  roles: '角色管理',
   models: '模型管理',
   tasks: '任务监控',
   credits: '积分管理',
@@ -426,6 +634,30 @@ const trendChartRef = ref<HTMLElement>()
 const stats = ref<any>({ summary: {}, daily_trend: [], model_costs: [] })
 const tenants = ref<any[]>([])
 const users = ref<any[]>([])
+const availableRoles = ref<any[]>([])
+const rolesData = ref<any>({ roles: [], permissions: [] })
+const groupedPermissions = computed(() => {
+  const map: Record<string, any[]> = {}
+  for (const p of rolesData.value.permissions || []) {
+    const m = p.module || 'general'
+    if (!map[m]) map[m] = []
+    map[m].push(p)
+  }
+  return map
+})
+
+const tenantDetailDrawer = ref(false)
+const tenantDetailData = ref<any>(null)
+const tenantEditDialog = ref(false)
+const tenantForm = reactive<any>({ id: 0, name: '', contact_name: '', contact_phone: '', contact_email: '', industry: '', audit_status: 'approved', max_concurrency: 5, max_members: 5, status: 1 })
+
+const userDetailDrawer = ref(false)
+const userDetailData = ref<any>(null)
+const userEditDialog = ref(false)
+const userForm = reactive<any>({ id: 0, nickname: '', email: '', phone: '', role_ids: [], password: '', status: 1, is_super_admin: 0 })
+
+const roleDialog = ref(false)
+const roleForm = reactive<any>({ id: 0, code: '', name: '', description: '', status: 1, permission_ids: [] as number[] })
 const modelsData = ref<any>({ providers: [], models: [], call_logs: [] })
 const platformTasks = ref<any[]>([])
 const queueMonitor = ref<any>({ pending_in_redis: 0, dead_letter_size: 0, workers: [] })
@@ -458,7 +690,7 @@ const kpis = computed(() => {
   return [
     { label: '注册商家数 / 7日活跃用户', value: `${s.total_tenants || 0} / ${s.active_users_7d || 0}`, sub: `总用户 ${s.total_users || 0}` },
     { label: '今日生成图片 / 视频', value: `${s.today_images || 0} / ${s.today_videos || 0}`, sub: `今日任务 ${s.today_tasks || 0} · 成功率 ${s.success_rate || 100}%`, accent: 'text-[#405CFF]' },
-    { label: '充值收入 / 平台毛利', value: `¥${s.recharge_revenue || 0}`, sub: `AI 成本 ¥${s.ai_total_cost || 0} · 毛利 ¥${s.gross_profit || 0}`, accent: 'text-emerald-600' },
+    { label: '已收款 / 预估差额', value: `¥${s.recharge_revenue || 0}`, sub: `预估AI成本 ¥${s.ai_total_cost || 0} · 差额 ¥${s.gross_profit || 0}`, accent: 'text-emerald-600' },
     { label: '累计消费积分 / 模型调用', value: `${s.credits_consumed || 0}`, sub: `模型调用 ${s.ai_call_count || 0} 次` },
   ]
 })
@@ -493,6 +725,9 @@ async function loadTab(name: string | number) {
   } else if (t === 'users') {
     const res = await adminApi.users()
     users.value = res.items || []
+    availableRoles.value = res.roles || []
+  } else if (t === 'roles') {
+    rolesData.value = await adminApi.roles()
   } else if (t === 'models') {
     modelsData.value = await adminApi.models()
   } else if (t === 'tasks') {
@@ -522,6 +757,121 @@ async function toggleUserStatus(row: any) {
   await adminApi.updateUser(row.id, { status: row.status === 1 ? 0 : 1 })
   ElMessage.success('用户状态已更新')
   loadTab('users')
+}
+
+async function openTenantDetail(id: number) {
+  tenantDetailData.value = await adminApi.tenantDetail(id)
+  tenantDetailDrawer.value = true
+}
+
+function openTenantEdit(row: any) {
+  Object.assign(tenantForm, {
+    id: row.id,
+    name: row.name || '',
+    contact_name: row.contact_name || '',
+    contact_phone: row.contact_phone || '',
+    contact_email: row.contact_email || '',
+    industry: row.industry || '',
+    audit_status: row.audit_status || 'approved',
+    max_concurrency: row.max_concurrency || 3,
+    max_members: row.max_members || 5,
+    status: row.status === 1 ? 1 : 0,
+  })
+  tenantEditDialog.value = true
+}
+
+async function saveTenantEdit() {
+  await adminApi.updateTenant(tenantForm.id, { ...tenantForm })
+  ElMessage.success('商家信息已更新')
+  tenantEditDialog.value = false
+  loadTab('tenants')
+}
+
+async function openUserDetail(id: number) {
+  userDetailData.value = await adminApi.userDetail(id)
+  userDetailDrawer.value = true
+}
+
+function openUserEdit(row: any) {
+  Object.assign(userForm, {
+    id: row.id,
+    nickname: row.nickname || '',
+    email: row.email || '',
+    phone: row.phone || '',
+    role_ids: [...(row.role_ids || [])],
+    password: '',
+    status: row.status === 1 ? 1 : 0,
+    is_super_admin: row.is_super_admin ? 1 : 0,
+  })
+  userEditDialog.value = true
+}
+
+async function saveUserEdit() {
+  const payload: any = {
+    nickname: userForm.nickname,
+    email: userForm.email,
+    phone: userForm.phone,
+    role_ids: userForm.role_ids,
+    status: userForm.status,
+  }
+  if (userForm.password) payload.password = userForm.password
+  await adminApi.updateUser(userForm.id, payload)
+  ElMessage.success('用户信息已更新')
+  userEditDialog.value = false
+  loadTab('users')
+}
+
+async function removeUser(row: any) {
+  await ElMessageBox.confirm(`确认删除用户 ${row.username}？删除后将立即吊销该用户所有登录会话。`, '删除确认', { type: 'warning' })
+  await adminApi.deleteUser(row.id)
+  ElMessage.success('用户已删除')
+  loadTab('users')
+}
+
+function openRoleCreate() {
+  Object.assign(roleForm, { id: 0, code: '', name: '', description: '', status: 1, permission_ids: [] })
+  roleDialog.value = true
+}
+
+function openRoleEdit(row: any) {
+  Object.assign(roleForm, {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    description: row.description || '',
+    status: row.status === 1 ? 1 : 0,
+    permission_ids: [...(row.permission_ids || [])],
+  })
+  roleDialog.value = true
+}
+
+async function saveRole() {
+  if (roleForm.id > 0) {
+    await adminApi.updateRole(roleForm.id, {
+      name: roleForm.name,
+      description: roleForm.description,
+      status: roleForm.status,
+      permission_ids: roleForm.permission_ids,
+    })
+    ElMessage.success('角色权限已更新')
+  } else {
+    await adminApi.createRole({
+      code: roleForm.code,
+      name: roleForm.name,
+      description: roleForm.description,
+      permission_ids: roleForm.permission_ids,
+    })
+    ElMessage.success('自定义角色已创建')
+  }
+  roleDialog.value = false
+  loadTab('roles')
+}
+
+async function removeRole(row: any) {
+  await ElMessageBox.confirm(`确认删除自定义角色 ${row.name} (${row.code})？`, '删除确认', { type: 'warning' })
+  await adminApi.deleteRole(row.id)
+  ElMessage.success('角色已删除')
+  loadTab('roles')
 }
 
 function openProviderEdit(row: any) {

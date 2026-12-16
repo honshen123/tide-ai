@@ -39,7 +39,7 @@
           <div>
             <h2 class="text-2xl font-bold text-[#20232B]">{{ mode === 'login' ? '欢迎回来' : '注册商家工作空间' }}</h2>
             <p class="text-xs text-[#9096A5] mt-1">
-              {{ mode === 'login' ? '登录 TIDE 潮汐 AI 电商内容工作台' : '注册即赠 200 体验积分，立即开始 AI 商品视觉创作' }}
+              {{ mode === 'login' ? '登录 TIDE 潮汐 AI 电商内容工作台' : '注册商家空间，立即开始 AI 商品视觉创作' }}
             </p>
           </div>
         </div>
@@ -59,14 +59,8 @@
           <el-button type="primary" size="large" class="w-full !rounded-xl !h-11 font-semibold" :loading="submitting" @click="submitLogin">
             立即登录工作台
           </el-button>
+          <router-link to="/welcome" class="mt-4 block text-center text-sm text-[#405CFF]">了解产品与套餐</router-link>
 
-          <div class="mt-5 p-3.5 rounded-xl bg-[#F5F6F9] border border-[#E8EAF0] text-xs space-y-2">
-            <div class="font-medium text-[#20232B]">演示与验收账号（点击快速填充）：</div>
-            <div class="flex flex-wrap gap-2">
-              <el-button size="small" plain @click="fillDemo('merchant', 'Merchant@123456')">商家体验号 (merchant)</el-button>
-              <el-button size="small" type="primary" plain @click="fillDemo('admin', 'Admin@123456')">平台管理员 (admin)</el-button>
-            </div>
-          </div>
         </el-form>
 
         <el-form v-else ref="regRef" :model="regForm" :rules="regRules" label-position="top" @submit.prevent="submitRegister">
@@ -131,10 +125,7 @@ const regRules = {
   password: [{ required: true, min: 8, message: '密码至少 8 位', trigger: 'blur' }],
 }
 
-function fillDemo(username: string, password: string) {
-  loginForm.username = username
-  loginForm.password = password
-}
+
 
 async function submitLogin() {
   if (!loginRef.value) return
@@ -157,7 +148,7 @@ async function submitRegister() {
   try {
     const res = await authApi.register(regForm)
     authStore.setAuth(res.access_token, res.profile)
-    ElMessage.success('商家空间注册成功，已赠送 200 体验积分！')
+    ElMessage.success('商家空间注册成功！')
     router.push('/home')
   } finally {
     submitting.value = false

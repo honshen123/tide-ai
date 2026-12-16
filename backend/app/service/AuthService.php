@@ -114,7 +114,7 @@ class AuthService
                 'name'                => $companyName,
                 'contact_name'        => $nickname,
                 'contact_email'       => $email,
-                'audit_status'        => 'approved',
+                'audit_status'        => \app\common\SecurityConfig::isProduction() ? 'pending' : 'approved',
                 'plan_id'             => $planId,
                 'plan_expire_at'      => date('Y-m-d H:i:s', strtotime('+30 days')),
                 'storage_quota_bytes' => $storageQuota,
@@ -159,7 +159,7 @@ class AuthService
 
             // 创建积分账户并按规则发放新用户注册赠送积分
             $giftRule = Db::name('credit_rule')->where('rule_code', 'register_gift')->where('status', 1)->find();
-            $giftCredits = $giftRule ? (int)$giftRule['credits_amount'] : 200;
+            $giftCredits = \app\common\SecurityConfig::isProduction() ? 0 : ($giftRule ? (int)$giftRule['credits_amount'] : 0);
 
             Db::name('credit_account')->insert([
                 'tenant_id'         => $tenantId,
@@ -262,8 +262,38 @@ class AuthService
         }
     }
 
+    public function revokeAllUserSessions(int $userId): void
+    {
+        $now = date('Y-m-d H:i:s');
+        $sessions = Db::name('sys_user_session')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->select()
+            ->toArray();
+        if (empty($sessions)) {
+            return;
+        }
+        Db::name('sys_user_session')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->update(['revoked_at' => $now]);
+        foreach ($sessions as $s) {
+            $jti = (string)($s['jti'] ?? '');
+            if ($jti === '') {
+                continue;
+            }
+            $exp = !empty($s['expires_at']) ? strtotime((string)$s['expires_at']) : (time() + 3600);
+            $ttl = max(60, (int)$exp - time());
+            try {
+                RedisClient::instance()->setex("tide:jwt:blacklist:{$jti}", $ttl, '1');
+            } catch (Throwable) {
+            }
+        }
+    }
+
     public function dailyCheckin(int $tenantId, int $userId): array
     {
+        if (\app\common\SecurityConfig::isProduction()) { throw new BizException('生产环境暂不开放签到赠送，待风控验收', 40346, 403); }
         $today = date('Y-m-d');
         $user = Db::name('sys_user')->where('id', $userId)->find();
         if (!$user) {
@@ -274,7 +304,8 @@ class AuthService
         }
 
         $rule = Db::name('credit_rule')->where('rule_code', 'daily_checkin')->where('status', 1)->find();
-        $amount = $rule ? (int)$rule['credits_amount'] : 20;
+        $amount = $rule ? (int)$rule['credits_amount'] : 0;
+        if ($amount <= 0) { throw new BizException('签到奖励已关闭', 40346, 403); }
 
         $creditService = new CreditService();
         $res = $creditService->grantCredits(
@@ -347,6 +378,8 @@ class AuthService
             'permissions'    => array_values(array_unique($permissions)),
             'unread_notices' => $unreadNotices,
             'checked_in_today' => ($user['last_checkin_date'] ?? '') === date('Y-m-d'),
+            'password_change_required' => \app\common\SecurityConfig::isProduction() && (int)($user['must_change_password'] ?? 0) === 1,
+            'checkin_enabled' => !\app\common\SecurityConfig::isProduction(),
         ];
     }
 

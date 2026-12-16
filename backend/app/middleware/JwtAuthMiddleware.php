@@ -58,6 +58,12 @@ class JwtAuthMiddleware
             throw new BizException('账号不存在或已被禁用', 40103, 401);
         }
 
+        if (\app\common\SecurityConfig::isProduction() && (int)($user['must_change_password'] ?? 0) === 1) {
+            $path = trim($request->pathinfo(), '/');
+            if (!in_array($path, ['api/v1/user/profile', 'api/v1/auth/logout'], true)) {
+                throw new BizException('首次登录须先修改密码', 40347, 403);
+            }
+        }
         $tenantId = (int)$user['tenant_id'];
         $tenant = Db::name('sys_tenant')->where('id', $tenantId)->whereNull('deleted_at')->find();
         if (!$tenant || (int)$tenant['status'] !== 1) {

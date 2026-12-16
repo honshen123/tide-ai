@@ -44,7 +44,8 @@ class CreditController
         $quantity = (int)($request->get('quantity') ?? $request->post('quantity') ?? 1);
 
         $svc = new CreditService();
-        $est = $svc->estimate($modelId, $taskType, $resolution, $quantity);
+        $duration = (int)($request->get('duration') ?? $request->post('duration') ?? 5);
+        $est = $svc->estimate($modelId, $taskType, $resolution, $quantity, $duration);
         $account = $svc->getAccount((int)$request->tenantId);
         $est['available_credits'] = $account['available_credits'];
         $est['sufficient'] = $account['available_credits'] >= $est['total_credits'];

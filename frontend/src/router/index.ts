@@ -4,6 +4,8 @@ import { useAuthStore } from '@/stores/auth'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/change-password', name: 'ChangePassword', component: () => import('@/views/auth/ChangePasswordView.vue'), meta: { title: '修改密码' } },
+    { path: '/welcome', name: 'Welcome', component: () => import('@/views/public/WelcomeView.vue'), meta: { public: true, title: '产品与价格' } },
     {
       path: '/login',
       name: 'Login',
@@ -28,6 +30,7 @@ const router = createRouter({
         { path: 'admin/dashboard', name: 'AdminDashboard', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '控制台', requiresAdmin: true, adminTab: 'dashboard' } },
         { path: 'admin/tenants', name: 'AdminTenants', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '商家管理', requiresAdmin: true, adminTab: 'tenants' } },
         { path: 'admin/users', name: 'AdminUsers', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '用户管理', requiresAdmin: true, adminTab: 'users' } },
+        { path: 'admin/roles', name: 'AdminRoles', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '角色管理', requiresAdmin: true, adminTab: 'roles' } },
         { path: 'admin/models', name: 'AdminModels', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '模型管理', requiresAdmin: true, adminTab: 'models' } },
         { path: 'admin/tasks', name: 'AdminTasks', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '任务监控', requiresAdmin: true, adminTab: 'tasks' } },
         { path: 'admin/credits', name: 'AdminCredits', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '积分管理', requiresAdmin: true, adminTab: 'credits' } },
@@ -58,6 +61,7 @@ router.beforeEach(async (to) => {
       return '/login'
     }
   }
+  if (authStore.profile?.password_change_required && to.path !== '/change-password') return '/change-password'
   if (to.meta.requiresAdmin && !authStore.isAdmin) {
     return '/home'
   }
