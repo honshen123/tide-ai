@@ -566,7 +566,7 @@
           <h3 class="text-base font-semibold">系统全局参数配置</h3>
           <el-button type="primary" size="small" @click="saveConfigs">保存配置</el-button>
         </div>
-        <el-table :data="configsPager.paged.value" size="small" border>
+        <el-table :data="settingsData.configs || []" size="small" border>
           <el-table-column prop="config_group" label="分组" width="110" />
           <el-table-column prop="config_key" label="配置键" width="210" />
           <el-table-column prop="description" label="说明" width="240" />
@@ -574,24 +574,26 @@
             <template #default="{ row }"><el-input v-model="row.config_value" size="small" /></template>
           </el-table-column>
         </el-table>
-        <div class="flex justify-end pt-1">
-          <el-pagination
-            v-model:current-page="configsPager.page.value"
-            v-model:page-size="configsPager.pageSize.value"
-            :page-sizes="[10, 20, 50]"
-            :total="configsPager.total.value"
-            layout="total, sizes, prev, pager, next"
-            small
-          />
-        </div>
       </div>
+    </div>
 
+    <!-- 10. 日志管理（独立页面：操作审计日志 + 内容安全拦截审计日志） -->
+    <div v-else-if="tab === 'logs'" class="space-y-5">
       <div class="tide-card p-5 space-y-3">
-        <h3 class="text-sm font-semibold">最近操作审计日志</h3>
-        <el-table :data="opLogsPager.paged.value" size="small">
-          <el-table-column prop="module" label="模块" width="110" />
-          <el-table-column prop="action" label="动作" width="240" show-overflow-tooltip />
-          <el-table-column prop="ip" label="IP" width="120" />
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold">操作审计日志</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">记录全平台关键业务请求、管理后台操作与响应耗时</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-input v-model="logKeyword" size="small" clearable placeholder="按模块 / 动作 / IP 筛选" style="width: 210px" />
+            <el-button size="small" @click="loadTab('logs')">刷新</el-button>
+          </div>
+        </div>
+        <el-table :data="opLogsPager.paged.value" size="small" stripe>
+          <el-table-column prop="module" label="模块" width="120" />
+          <el-table-column prop="action" label="动作" min-width="240" show-overflow-tooltip />
+          <el-table-column prop="ip" label="IP" width="125" />
           <el-table-column prop="response_code" label="HTTP" width="75" />
           <el-table-column prop="duration_ms" label="耗时(ms)" width="90" />
           <el-table-column prop="created_at" label="时间" width="165" />
@@ -602,6 +604,28 @@
             v-model:page-size="opLogsPager.pageSize.value"
             :page-sizes="[10, 20, 50]"
             :total="opLogsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
+      </div>
+
+      <div class="tide-card p-5 space-y-3">
+        <h3 class="text-sm font-semibold">内容安全拦截审计日志</h3>
+        <el-table :data="safetyLogsPager.paged.value" size="small" border empty-text="暂无违规拦截记录">
+          <el-table-column prop="created_at" label="拦截时间" width="165" />
+          <el-table-column prop="tenant_name" label="商家" width="130" />
+          <el-table-column prop="username" label="操作用户" width="110" />
+          <el-table-column prop="scene" label="场景" width="100" />
+          <el-table-column prop="matched_rule" label="命中规则" width="170" />
+          <el-table-column prop="content_excerpt" label="拦截内容摘要" show-overflow-tooltip />
+        </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="safetyLogsPager.page.value"
+            v-model:page-size="safetyLogsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="safetyLogsPager.total.value"
             layout="total, sizes, prev, pager, next"
             small
           />
@@ -862,6 +886,7 @@ const sectionTitleMap: Record<string, string> = {
   orders: '订单管理',
   payments: '支付配置',
   settings: '系统设置',
+  logs: '日志管理',
 }
 const sectionTitle = computed(() => sectionTitleMap[tab.value] || '平台管理')
 const trendChartRef = ref<HTMLElement>()
@@ -910,6 +935,19 @@ const adminInvoices = ref<any[]>([])
 const settingsData = ref<any>({ configs: [], operation_logs: [] })
 const alertsData = ref<any>(null)
 const testingAlert = ref(false)
+const logKeyword = ref('')
+
+const filteredOpLogs = computed(() => {
+  const rows = settingsData.value.operation_logs || []
+  const kw = logKeyword.value.trim().toLowerCase()
+  if (!kw) return rows
+  return rows.filter(
+    (r: any) =>
+      String(r.module || '').toLowerCase().includes(kw) ||
+      String(r.action || '').toLowerCase().includes(kw) ||
+      String(r.ip || '').toLowerCase().includes(kw)
+  )
+})
 
 const rolesPager = useClientPager(() => rolesData.value.roles || [], 10)
 const callLogsPager = useClientPager(() => modelsData.value.call_logs || [], 10)
@@ -917,9 +955,8 @@ const creditAccountsPager = useClientPager(() => creditsData.value.accounts || [
 const creditTxPager = useClientPager(() => creditsData.value.transactions || [], 10)
 const paymentsPager = useClientPager(() => ordersData.value.payments || [], 10)
 const invoicesPager = useClientPager(() => adminInvoices.value || [], 10)
-const safetyLogsPager = useClientPager(() => alertsData.value?.safety_audit_logs || [], 5)
-const configsPager = useClientPager(() => settingsData.value.configs || [], 10)
-const opLogsPager = useClientPager(() => settingsData.value.operation_logs || [], 10)
+const safetyLogsPager = useClientPager(() => alertsData.value?.safety_audit_logs || [], 10)
+const opLogsPager = useClientPager(() => filteredOpLogs.value, 10)
 const paymentChannels = ref<any[]>([])
 const testingModelId = ref<number | null>(null)
 const channelDialog = ref(false)
@@ -1001,7 +1038,7 @@ async function loadTab(name: string | number) {
     adminInvoices.value = invs || []
   } else if (t === 'payments') {
     paymentChannels.value = await adminApi.paymentChannels()
-  } else if (t === 'settings') {
+  } else if (t === 'settings' || t === 'logs') {
     const [cfg, al] = await Promise.all([adminApi.settings(), adminApi.alerts()])
     settingsData.value = cfg
     alertsData.value = al

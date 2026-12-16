@@ -197,6 +197,7 @@ import {
   Cpu,
   CreditCard,
   DataAnalysis,
+  Document,
   FolderOpened,
   HomeFilled,
   Key,
@@ -250,6 +251,7 @@ const adminNav = [
   { path: '/admin/orders', label: '订单管理', icon: Tickets },
   { path: '/admin/payments', label: '支付配置', icon: Wallet },
   { path: '/admin/settings', label: '系统设置', icon: Setting },
+  { path: '/admin/logs', label: '日志管理', icon: Document },
 ]
 
 const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创作')

@@ -37,6 +37,7 @@ const router = createRouter({
         { path: 'admin/orders', name: 'AdminOrders', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '订单管理', requiresAdmin: true, adminTab: 'orders' } },
         { path: 'admin/payments', name: 'AdminPayments', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '支付配置', requiresAdmin: true, adminTab: 'payments' } },
         { path: 'admin/settings', name: 'AdminSettings', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '系统设置', requiresAdmin: true, adminTab: 'settings' } },
+        { path: 'admin/logs', name: 'AdminLogs', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '日志管理', requiresAdmin: true, adminTab: 'logs' } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/home' },
