@@ -102,6 +102,12 @@ final class ProductionReadinessTest extends TestCase
         $this->assertStringContainsString('X-Amz-SignedHeaders=host', $url);
         $this->assertStringContainsString('X-Amz-Signature=', $url);
         $this->assertStringContainsString('response-content-disposition=', $url);
+
+        // 内联预览模式不附加 attachment Content-Disposition
+        $inlinePreviewUrl = $svc->generatePresignedGetUrl('tenant_1/202612/thumb.jpg', 300);
+        $this->assertStringStartsWith('https://cdn.tide.example.com/tide-assets/tenant_1/202612/thumb.jpg?', $inlinePreviewUrl);
+        $this->assertStringNotContainsString('response-content-disposition=', $inlinePreviewUrl);
+        $this->assertStringContainsString('X-Amz-Expires=300', $inlinePreviewUrl);
     }
 
     public function testHttpsNginxConfigHasMandatorySecurityHardening(): void

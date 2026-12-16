@@ -389,6 +389,34 @@ class AssetController
             default => throw new BizException('不支持的预览规格', 42297, 422),
         };
         $storage = new StorageService();
+        if ($storage->shouldUsePresignedDownload($asset)) {
+            $tenantPrefix = 'tenant_' . $tenantId . '/';
+            foreach ($keys as $key) {
+                $cleanKey = ltrim((string)$key, '/');
+                if ($cleanKey === '' || !str_starts_with($cleanKey, $tenantPrefix)) {
+                    continue;
+                }
+                $presignedUrl = $storage->generatePresignedGetUrl($cleanKey, 300);
+                if ($presignedUrl === '') {
+                    continue;
+                }
+                $accept = strtolower((string)$request->header('accept', ''));
+                if ($request->get('mode') === 'json' || str_contains($accept, 'application/json')) {
+                    return ApiResponse::success([
+                        'url'        => $presignedUrl,
+                        'expires_in' => 300,
+                        'direct'     => true,
+                    ]);
+                }
+                return Response::create('', 'html', 302)->header([
+                    'Location'               => $presignedUrl,
+                    'Cache-Control'          => 'private, max-age=60',
+                    'Referrer-Policy'        => 'no-referrer',
+                    'X-Content-Type-Options' => 'nosniff',
+                ]);
+            }
+        }
+
         $root = realpath($storage->getLocalRoot());
         $tenantRoot = $root ? $root . DIRECTORY_SEPARATOR . 'tenant_' . $tenantId : false;
         foreach ($keys as $key) {
