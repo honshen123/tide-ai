@@ -1,32 +1,39 @@
 <template>
-  <div class="min-h-screen bg-white text-[#0F172A] selection:bg-[#405CFF]/15 selection:text-[#405CFF]">
-    <!-- 顶部毛玻璃导航栏 -->
-    <header class="sticky top-0 z-40 border-b border-slate-200/70 bg-white/85 backdrop-blur-md">
+  <div class="welcome-root min-h-screen bg-white text-[#0F172A] selection:bg-[#405CFF]/15 selection:text-[#405CFF]">
+    <!-- 顶部毛玻璃导航栏 + 2px 品牌蓝阅读进度条 -->
+    <header class="sticky top-0 z-40 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl">
       <div class="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
-        <router-link to="/" class="flex items-center gap-2.5">
-          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B44E7] to-[#5B74FF] text-base font-black text-white shadow-md shadow-[#405CFF]/25">
+        <router-link to="/" class="flex items-center gap-2.5 group">
+          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B44E7] via-[#405CFF] to-[#0EA5E9] text-base font-black text-white shadow-md shadow-[#405CFF]/30 transition group-hover:scale-105">
             T
           </div>
           <div class="leading-tight">
             <span class="text-lg font-extrabold tracking-tight text-[#0F172A]">TIDE 潮汐 AI</span>
-            <span class="ml-1.5 hidden rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-semibold text-[#405CFF] sm:inline-block">电商内容工作台</span>
+            <span class="ml-1.5 hidden rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-semibold text-[#405CFF] sm:inline-block">商业视觉引擎</span>
           </div>
         </router-link>
 
         <nav class="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
-          <a href="#cases" class="transition hover:text-[#405CFF]">出图案例</a>
-          <a href="#solutions" class="transition hover:text-[#405CFF]">卖家方案</a>
-          <a href="#features" class="transition hover:text-[#405CFF]">核心能力</a>
-          <a href="#roi" class="transition hover:text-[#405CFF]">ROI 省钱测算</a>
-          <a href="#plans" class="transition hover:text-[#405CFF]">套餐价格</a>
-          <a href="#faq" class="transition hover:text-[#405CFF]">常见问题</a>
+          <a
+            v-for="nav in navItems"
+            :key="nav.id"
+            :href="`#${nav.id}`"
+            class="relative py-1 transition hover:text-[#405CFF]"
+            :class="activeSection === nav.id ? 'font-bold text-[#405CFF]' : ''"
+          >
+            {{ nav.label }}
+            <span
+              v-if="activeSection === nav.id"
+              class="absolute inset-x-0 -bottom-0.5 h-0.5 rounded-full bg-gradient-to-r from-[#405CFF] to-[#0EA5E9]"
+            />
+          </a>
         </nav>
 
         <div class="flex items-center gap-2.5">
           <template v-if="authStore.isAuthenticated">
             <router-link
               to="/home"
-              class="inline-flex items-center gap-1.5 rounded-xl bg-[#405CFF] px-4 py-2 text-sm font-semibold text-white shadow-md shadow-[#405CFF]/25 transition hover:bg-[#314CE0]"
+              class="btn-shimmer inline-flex items-center gap-1.5 rounded-xl bg-[#405CFF] px-4 py-2 text-sm font-semibold text-white shadow-md shadow-[#405CFF]/25 transition hover:bg-[#314CE0]"
             >
               <span>进入工作台</span>
               <el-icon :size="14"><ArrowRight /></el-icon>
@@ -41,7 +48,7 @@
             </router-link>
             <router-link
               to="/login"
-              class="inline-flex items-center gap-1.5 rounded-xl bg-[#405CFF] px-4 py-2 text-sm font-semibold text-white shadow-md shadow-[#405CFF]/25 transition hover:bg-[#314CE0]"
+              class="btn-shimmer inline-flex items-center gap-1.5 rounded-xl bg-[#405CFF] px-4 py-2 text-sm font-semibold text-white shadow-md shadow-[#405CFF]/25 transition hover:bg-[#314CE0]"
             >
               <span>免费试用</span>
               <el-icon :size="14"><ArrowRight /></el-icon>
@@ -49,69 +56,96 @@
           </template>
         </div>
       </div>
+
+      <!-- 2px 顶部阅读进度条 -->
+      <div class="h-[2px] w-full bg-transparent">
+        <div
+          class="h-full bg-gradient-to-r from-[#2B44E7] via-[#405CFF] to-[#0EA5E9] transition-[width] duration-150"
+          :style="{ width: `${scrollProgress}%` }"
+        />
+      </div>
     </header>
 
-    <!-- Hero 主视觉首屏（含交互式 Before/After 拖拽对比滑块） -->
-    <section class="relative overflow-hidden bg-gradient-to-b from-[#F4F7FF] via-white to-white pt-14 pb-20 lg:pt-20 lg:pb-24">
-      <div class="pointer-events-none absolute -top-24 left-1/2 h-[480px] w-[880px] -translate-x-1/2 rounded-full bg-gradient-to-r from-[#405CFF]/15 via-[#818CF8]/15 to-[#38BDF8]/15 blur-3xl" />
+    <!-- 1. Hero 主视觉首屏（极光点阵背景 + 3D 悬浮微玻璃气泡 + 自动演示拖拽对比滑块） -->
+    <section class="hero-dot-grid relative overflow-hidden bg-gradient-to-b from-[#F4F7FF] via-white to-white pt-16 pb-20 lg:pt-24 lg:pb-28">
+      <!-- 动态呼吸双色环境光晕 -->
+      <div class="aurora-orb pointer-events-none absolute -top-28 left-1/3 h-[520px] w-[620px] -translate-x-1/2 rounded-full bg-gradient-to-r from-[#405CFF]/20 via-[#6366F1]/15 to-transparent blur-3xl" />
+      <div class="aurora-orb-delayed pointer-events-none absolute top-12 right-0 h-[440px] w-[520px] rounded-full bg-gradient-to-l from-[#0EA5E9]/15 via-[#818CF8]/12 to-transparent blur-3xl" />
 
       <div class="relative mx-auto max-w-7xl px-5 lg:px-8">
-        <div class="grid items-center gap-12 lg:grid-cols-12">
+        <div class="grid items-center gap-14 lg:grid-cols-12">
           <!-- 左侧价值主张 -->
-          <div class="lg:col-span-6 space-y-6">
-            <div class="inline-flex items-center gap-2 rounded-full border border-[#405CFF]/20 bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-[#405CFF] shadow-xs">
-              <span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>面向淘宝 · 天猫 · 抖音 · TikTok Shop · Shopee · Lazada 商家</span>
+          <div class="lg:col-span-6 space-y-7">
+            <div class="inline-flex items-center gap-2 rounded-full border border-[#405CFF]/25 bg-white/90 px-4 py-1.5 text-xs font-semibold text-[#314CE0] shadow-sm backdrop-blur">
+              <span class="relative flex h-2 w-2">
+                <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span class="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+              <span>新一代商业级 AI 电商视觉生产线 · 支持国内外 7 大平台</span>
             </div>
 
-            <h1 class="text-4xl font-black tracking-tight text-[#0F172A] sm:text-5xl lg:text-[50px] lg:leading-[1.15]">
+            <h1 class="text-4xl font-black tracking-[-0.03em] text-[#0F172A] sm:text-5xl lg:text-[54px] lg:leading-[1.12]">
               一张商品实拍图<br />
               <span class="bg-gradient-to-r from-[#2B44E7] via-[#405CFF] to-[#0EA5E9] bg-clip-text text-transparent">
                 5 分钟出齐整套高转化视觉
               </span>
             </h1>
 
-            <p class="max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">
-              AI 出大片 + 在线矢量文字排版零乱码 + 失败自动全额退积分。上传手机实拍图，一键生成电商主图、跨境多语言套图、详情长图与 Excel 批量 SKU 图，让上新测款成本直降 90%。
+            <p class="max-w-xl text-base leading-[1.75] text-slate-600 sm:text-lg">
+              AI 棚拍级大片 + 在线矢量文字排版零乱码 + 生成失败自动全额退积分。告别高昂寄样棚拍与漫长美工排期，让新品测款与跨境上架速度提升 20 倍。
             </p>
 
-            <div class="flex flex-wrap items-center gap-3.5 pt-1">
+            <div class="flex flex-wrap items-center gap-4 pt-1">
               <router-link
                 to="/login"
-                class="inline-flex items-center gap-2 rounded-2xl bg-[#405CFF] px-7 py-3.5 text-base font-semibold text-white shadow-lg shadow-[#405CFF]/30 transition hover:-translate-y-0.5 hover:bg-[#314CE0]"
+                class="btn-shimmer inline-flex items-center gap-2 rounded-2xl bg-[#405CFF] px-8 py-4 text-base font-semibold text-white shadow-xl shadow-[#405CFF]/30 transition hover:-translate-y-0.5 hover:bg-[#314CE0] active:scale-[0.98]"
               >
                 <span>免费注册测自家商品</span>
                 <el-icon :size="16"><ArrowRight /></el-icon>
               </router-link>
               <a
                 href="#roi"
-                class="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-7 py-3.5 text-base font-semibold text-slate-700 shadow-xs transition hover:border-[#405CFF]/40 hover:text-[#405CFF]"
+                class="inline-flex items-center gap-2 rounded-2xl border border-slate-200/90 bg-white/90 px-7 py-4 text-base font-semibold text-slate-700 shadow-xs backdrop-blur transition hover:-translate-y-0.5 hover:border-[#405CFF]/40 hover:text-[#405CFF]"
               >
                 <el-icon :size="16"><DataAnalysis /></el-icon>
-                <span>测算每月能省多少钱</span>
+                <span>算算每月能省多少钱</span>
               </a>
             </div>
 
-            <!-- 信任与核心指标条 -->
-            <div class="grid grid-cols-3 gap-4 border-t border-slate-200/80 pt-6">
+            <!-- 核心量化指标条（等宽数字） -->
+            <div class="grid grid-cols-3 gap-5 border-t border-slate-200/80 pt-7">
               <div>
-                <div class="text-2xl font-black text-[#0F172A]">90%<span class="text-[#405CFF]">+</span></div>
-                <div class="mt-0.5 text-xs text-slate-500">单套视觉制作成本直降</div>
+                <div class="text-2xl sm:text-3xl font-black tracking-tight tabular-nums text-[#0F172A]">90%<span class="text-[#405CFF]">+</span></div>
+                <div class="mt-1 text-xs text-slate-500">单套视觉外包成本直降</div>
               </div>
               <div>
-                <div class="text-2xl font-black text-[#0F172A]">7 大<span class="text-[#405CFF]">平台</span></div>
-                <div class="mt-0.5 text-xs text-slate-500">国内 + 东南亚 + 欧美适配</div>
+                <div class="text-2xl sm:text-3xl font-black tracking-tight tabular-nums text-[#0F172A]">20<span class="text-[#405CFF]">×</span></div>
+                <div class="mt-1 text-xs text-slate-500">新品上新测款效率提速</div>
               </div>
               <div>
-                <div class="text-2xl font-black text-[#0F172A]">100<span class="text-[#405CFF]">%</span></div>
-                <div class="mt-0.5 text-xs text-slate-500">生成失败自动全额退积分</div>
+                <div class="text-2xl sm:text-3xl font-black tracking-tight tabular-nums text-[#0F172A]">100<span class="text-[#405CFF]">%</span></div>
+                <div class="mt-1 text-xs text-slate-500">失败任务自动全额退积分</div>
               </div>
             </div>
           </div>
 
-          <!-- 右侧：交互式拖拽 Before / After 对比滑块 -->
-          <div class="lg:col-span-6">
-            <div class="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-2xl shadow-slate-900/10">
+          <!-- 右侧：3D 质感交互对比卡片 + 悬浮微玻璃气泡 -->
+          <div class="lg:col-span-6 relative">
+            <!-- 悬浮微玻璃气泡 1（左上） -->
+            <div class="float-slow pointer-events-none absolute -top-5 -left-3 z-20 hidden items-center gap-2 rounded-2xl border border-white/80 bg-white/90 px-3.5 py-2 text-xs font-bold text-slate-800 shadow-xl shadow-slate-900/10 backdrop-blur-md sm:flex">
+              <span class="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-600">
+                <el-icon :size="14"><CircleCheckFilled /></el-icon>
+              </span>
+              <span>主体一致性锁定 <strong class="tabular-nums text-emerald-600">98.6%</strong></span>
+            </div>
+
+            <!-- 悬浮微玻璃气泡 2（右下） -->
+            <div class="float-delayed pointer-events-none absolute -bottom-5 -right-2 z-20 hidden items-center gap-2 rounded-2xl border border-white/80 bg-slate-900/90 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl shadow-slate-900/25 backdrop-blur-md sm:flex">
+              <span class="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
+              <span class="tabular-nums">4K 出图耗时 18.4s · 失败自动退积分</span>
+            </div>
+
+            <div class="rounded-[28px] border border-slate-200/90 bg-white/95 p-5 shadow-[0_24px_70px_-20px_rgba(15,23,42,0.18)] backdrop-blur">
               <div class="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div class="flex items-center gap-1.5">
                   <span class="h-2.5 w-2.5 rounded-full bg-rose-400" />
@@ -119,10 +153,7 @@
                   <span class="h-2.5 w-2.5 rounded-full bg-emerald-400" />
                   <span class="ml-2 text-xs font-semibold text-slate-500">左右拖动滑块 · 实时对比实拍与 AI 商业大片</span>
                 </div>
-                <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                  <el-icon :size="12"><CircleCheckFilled /></el-icon>
-                  主体保真
-                </span>
+                <span class="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-bold text-[#405CFF]">4K 商业棚拍</span>
               </div>
 
               <!-- 品类切换胶囊 -->
@@ -132,7 +163,7 @@
                     v-for="sc in showcaseTabs"
                     :key="sc.key"
                     class="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition"
-                    :class="activeShowcase === sc.key ? 'bg-[#405CFF] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+                    :class="activeShowcase === sc.key ? 'bg-[#405CFF] text-white shadow-sm shadow-[#405CFF]/25' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
                     @click="selectShowcase(sc.key)"
                   >
                     <el-icon :size="13"><component :is="sc.icon" /></el-icon>
@@ -151,14 +182,11 @@
                 @pointerup="endSplitDrag"
                 @pointercancel="endSplitDrag"
               >
-                <!-- 底层：After AI 商业成图 -->
                 <img
                   :src="currentShowcase.aiImage"
                   :alt="`${currentShowcase.product} AI 商业成图`"
                   class="h-full w-full object-cover pointer-events-none"
                 />
-
-                <!-- 顶层裁剪：Before 手机实拍原图 -->
                 <img
                   :src="currentShowcase.rawImage"
                   :alt="`${currentShowcase.product} 实拍原图`"
@@ -166,62 +194,73 @@
                   :style="{ clipPath: `inset(0 ${100 - splitPos}% 0 0)` }"
                 />
 
-                <!-- 角标标签 -->
                 <span class="pointer-events-none absolute top-3 left-3 rounded-lg bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
                   Before · 手机实拍原图
                 </span>
                 <span class="pointer-events-none absolute top-3 right-3 rounded-lg bg-[#405CFF]/90 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
-                  After · TIDE AI 商业棚拍
+                  After · TIDE AI 商业大片
                 </span>
 
-                <!-- 分割线与拖动圆柄 -->
                 <div
-                  class="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_12px_rgba(0,0,0,0.45)]"
+                  class="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_16px_rgba(0,0,0,0.5)]"
                   :style="{ left: `${splitPos}%` }"
                 >
-                  <div class="absolute top-1/2 left-1/2 flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-[#405CFF] text-white shadow-lg">
+                  <div class="absolute top-1/2 left-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-[#405CFF] text-white shadow-xl ring-4 ring-[#405CFF]/20">
                     <el-icon :size="16"><DCaret class="rotate-90" /></el-icon>
                   </div>
                 </div>
               </div>
 
-              <!-- 底部滑块精调 + 交付信息 -->
-              <div class="mt-3 flex items-center justify-between gap-3 rounded-xl bg-slate-900 px-3.5 py-2.5 text-[11px] text-white">
+              <div class="mt-3 flex items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-100 px-3.5 py-2.5 text-[11px] text-slate-600">
                 <div class="flex items-center gap-2 min-w-0">
-                  <el-icon :size="14" class="shrink-0 text-sky-400"><EditPen /></el-icon>
-                  <span class="truncate">{{ currentShowcase.product }} · {{ currentShowcase.outputs[0].desc }}</span>
+                  <el-icon :size="14" class="shrink-0 text-[#405CFF]"><EditPen /></el-icon>
+                  <span class="truncate font-medium">{{ currentShowcase.product }} · {{ currentShowcase.outputs[0].desc }}</span>
                 </div>
-                <span class="shrink-0 font-semibold text-sky-300">支持在线文字排版 &amp; ZIP 导出</span>
+                <span class="shrink-0 font-bold text-[#405CFF]">在线文字排版 · ZIP</span>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- 适配电商平台横幅 -->
-        <div class="mt-16 border-t border-slate-200/70 pt-8">
-          <p class="text-center text-xs font-semibold uppercase tracking-widest text-slate-400">
-            全面适配国内外主流电商与跨境平台视觉规范
+        <!-- 2. 无缝双排滚动跑马灯（电商平台 + 多语言与交付规格） -->
+        <div class="mt-20 space-y-3 border-t border-slate-200/70 pt-10">
+          <p class="text-center text-xs font-bold uppercase tracking-[0.2em] text-slate-400">
+            FULL-CHANNEL E-COMMERCE ECOSYSTEM
           </p>
-          <div class="mt-5 flex flex-wrap items-center justify-center gap-3 sm:gap-4">
-            <span
-              v-for="plat in supportedPlatforms"
-              :key="plat"
-              class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-4 py-2 text-sm font-bold text-slate-700 shadow-2xs"
-            >
-              <el-icon :size="14" class="text-[#405CFF]"><Shop /></el-icon>
-              <span>{{ plat }}</span>
-            </span>
+          <div class="marquee-mask relative overflow-hidden py-1.5">
+            <div class="marquee-track flex w-max gap-3">
+              <span
+                v-for="(plat, idx) in [...supportedPlatforms, ...supportedPlatforms]"
+                :key="`p-${idx}`"
+                class="inline-flex items-center gap-2 rounded-2xl border border-slate-200/80 bg-white px-5 py-2.5 text-sm font-bold text-slate-700 shadow-2xs"
+              >
+                <el-icon :size="15" class="text-[#405CFF]"><Shop /></el-icon>
+                <span>{{ plat }}</span>
+              </span>
+            </div>
+          </div>
+          <div class="marquee-mask relative overflow-hidden py-1">
+            <div class="marquee-track-reverse flex w-max gap-3">
+              <span
+                v-for="(cap, idx) in [...capabilityPills, ...capabilityPills]"
+                :key="`c-${idx}`"
+                class="inline-flex items-center gap-1.5 rounded-full border border-slate-200/70 bg-slate-50 px-4 py-1.5 text-xs font-semibold text-slate-600"
+              >
+                <span class="h-1.5 w-1.5 rounded-full bg-[#405CFF]" />
+                <span>{{ cap }}</span>
+              </span>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 精选出图案例画廊（Before → After 真实视觉展示） -->
-    <section id="cases" class="bg-[#F8FAFC] py-20 lg:py-24 border-y border-slate-200/70">
+    <!-- 3. 精选出图案例画廊（Before → After 真实视觉对比） -->
+    <section id="cases" class="reveal-block bg-[#F8FAFC] py-24 border-y border-slate-200/70">
       <div class="mx-auto max-w-7xl px-5 lg:px-8">
         <div class="mx-auto max-w-2xl text-center">
-          <span class="text-xs font-bold uppercase tracking-widest text-[#405CFF]">VISUAL SHOWCASE</span>
-          <h2 class="mt-2 text-3xl font-black tracking-tight text-[#0F172A] sm:text-4xl">
+          <span class="inline-block rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest text-[#405CFF]">VISUAL SHOWCASE</span>
+          <h2 class="mt-3 text-3xl font-black tracking-[-0.025em] text-[#0F172A] sm:text-4xl">
             手机随手拍 → 商业棚拍级电商视觉对比
           </h2>
           <p class="mt-3 text-base text-slate-600">
@@ -229,13 +268,13 @@
           </p>
         </div>
 
-        <div class="mt-12 grid gap-6 lg:grid-cols-3">
+        <div class="mt-14 grid gap-7 lg:grid-cols-3">
           <article
             v-for="item in caseGallery"
             :key="item.key"
-            class="overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-xl hover:shadow-slate-900/8"
+            class="bento-card overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-sm"
           >
-            <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1.5">
+            <div class="grid grid-cols-2 gap-1.5 bg-slate-100/90 p-2">
               <div class="relative overflow-hidden rounded-2xl bg-white aspect-square">
                 <el-image
                   :src="item.rawImage"
@@ -244,7 +283,7 @@
                   class="h-full w-full"
                 />
                 <span class="pointer-events-none absolute top-2 left-2 rounded-lg bg-slate-900/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur">
-                  Before · 实拍原图
+                  Before · 原图
                 </span>
               </div>
               <div class="relative overflow-hidden rounded-2xl bg-white aspect-square">
@@ -255,19 +294,19 @@
                   class="h-full w-full"
                 />
                 <span class="pointer-events-none absolute top-2 left-2 rounded-lg bg-[#405CFF]/90 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur">
-                  After · AI 商业成图
+                  After · AI 成图
                 </span>
               </div>
             </div>
-            <div class="p-5">
+            <div class="p-6">
               <div class="flex items-center justify-between gap-2">
                 <h3 class="text-base font-bold text-[#0F172A]">{{ item.title }}</h3>
                 <span class="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#405CFF]">{{ item.platform }}</span>
               </div>
-              <p class="mt-2 text-xs leading-relaxed text-slate-600">{{ item.summary }}</p>
-              <div class="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
-                <span class="font-medium text-emerald-600">{{ item.metric }}</span>
-                <router-link to="/login" class="inline-flex items-center gap-1 font-semibold text-[#405CFF] hover:underline">
+              <p class="mt-2.5 text-xs leading-[1.7] text-slate-600">{{ item.summary }}</p>
+              <div class="mt-4 flex items-center justify-between border-t border-slate-100 pt-3.5 text-xs">
+                <span class="font-semibold text-emerald-600">{{ item.metric }}</span>
+                <router-link to="/login" class="inline-flex items-center gap-1 font-bold text-[#405CFF] hover:underline">
                   <span>生成同款</span>
                   <el-icon :size="12"><ArrowRight /></el-icon>
                 </router-link>
@@ -278,12 +317,122 @@
       </div>
     </section>
 
-    <!-- 升级 3：4 类核心电商角色解决方案 Tab -->
-    <section id="solutions" class="py-20 lg:py-24">
+    <!-- 4. Apple 风格不对称 Bento Grid 核心能力矩阵 -->
+    <section id="features" class="reveal-block py-24">
       <div class="mx-auto max-w-7xl px-5 lg:px-8">
         <div class="mx-auto max-w-2xl text-center">
-          <span class="text-xs font-bold uppercase tracking-widest text-[#405CFF]">SOLUTIONS BY ROLE</span>
-          <h2 class="mt-2 text-3xl font-black tracking-tight text-[#0F172A] sm:text-4xl">
+          <span class="inline-block rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest text-[#405CFF]">CORE CAPABILITIES</span>
+          <h2 class="mt-3 text-3xl font-black tracking-[-0.025em] text-[#0F172A] sm:text-4xl">
+            专为电商转化而生的全链路 AI 视觉引擎
+          </h2>
+          <p class="mt-3 text-base text-slate-600">
+            不只是“画一张好看的图”，而是从单品测款、多语言套图到详情排版与团队协作的完整商业闭环。
+          </p>
+        </div>
+
+        <!-- Bento Grid：上排 2 张旗舰大卡（各占 6 列），下排 4 张精炼小卡（各占 3 列） -->
+        <div class="mt-14 grid gap-6 lg:grid-cols-12">
+          <!-- 旗舰大卡 1：详情长图 + 在线文字图层编辑器（带迷你排版 UI 示意） -->
+          <article class="bento-card lg:col-span-6 rounded-3xl border border-slate-200/90 bg-gradient-to-br from-[#F6F9FF] via-white to-white p-7 flex flex-col justify-between">
+            <div class="grid gap-5 sm:grid-cols-12 items-center">
+              <div class="sm:col-span-7 space-y-3">
+                <div class="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#10B981] to-[#059669] text-white shadow-md">
+                  <el-icon :size="20"><EditPen /></el-icon>
+                </div>
+                <div class="flex items-center gap-2">
+                  <h3 class="text-xl font-black text-[#0F172A]">详情长图 + 在线文字图层编辑</h3>
+                </div>
+                <p class="text-sm leading-relaxed text-slate-600">
+                  AI 专注生成干净高级的无字视觉底图，中文主标题、卖点副标与大促价格贴纸通过矢量图层自由拖拽叠加，<strong>100% 杜绝 AI 汉字乱码</strong>。
+                </p>
+                <div class="flex flex-wrap gap-1.5 pt-1">
+                  <span class="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">自由拖拽排版</span>
+                  <span class="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">无损 PNG 直存资产库</span>
+                </div>
+              </div>
+              <!-- 迷你可视化排版示意图 -->
+              <div class="sm:col-span-5">
+                <div class="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 p-2.5 shadow-lg">
+                  <img src="/images/welcome/beauty-ai.jpg" alt="底图排版示意" class="h-44 w-full rounded-xl object-cover opacity-90" />
+                  <span class="absolute top-4 left-4 rounded-full bg-rose-500 px-2.5 py-0.5 text-[10px] font-bold text-white shadow">大促直降</span>
+                  <div class="absolute inset-x-4 top-12 rounded-lg border border-dashed border-[#405CFF] bg-slate-900/65 px-2.5 py-1.5 text-center backdrop-blur-xs">
+                    <div class="text-xs font-black text-white">深层补水 · 晶透焕亮</div>
+                    <div class="text-[9px] text-sky-200">矢量文字图层 · 可随时改字</div>
+                  </div>
+                  <span class="absolute bottom-4 right-4 rounded-xl bg-[#405CFF] px-2.5 py-1 text-xs font-black text-white shadow-lg">到手价 ¥169</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- 旗舰大卡 2：Canvas 局部重绘蒙版 + SKU Excel 批量流水线 -->
+          <article class="bento-card lg:col-span-6 rounded-3xl border border-slate-200/90 bg-gradient-to-br from-[#F8F5FF] via-white to-white p-7 flex flex-col justify-between">
+            <div class="grid gap-5 sm:grid-cols-12 items-center">
+              <div class="sm:col-span-7 space-y-3">
+                <div class="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#3E5BFF] to-[#7C3AED] text-white shadow-md">
+                  <el-icon :size="20"><Brush /></el-icon>
+                </div>
+                <h3 class="text-xl font-black text-[#0F172A]">Canvas 蒙版精修 &amp; SKU 批量生产</h3>
+                <p class="text-sm leading-relaxed text-slate-600">
+                  画笔涂抹、橡皮擦、20 步撤销与一键反选保护主体换背景；支持 Excel 导入百款多色 SKU，自动锁定商品外观一致性并打包下载。
+                </p>
+                <div class="flex flex-wrap gap-1.5 pt-1">
+                  <span class="rounded-lg bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-semibold text-[#405CFF]">自然分辨率黑白蒙版</span>
+                  <span class="rounded-lg bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-700">Excel 校验定位</span>
+                </div>
+              </div>
+              <!-- 迷你 SKU 流水线示意 -->
+              <div class="sm:col-span-5">
+                <div class="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-md space-y-2">
+                  <div class="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                    <span>SKU 批量任务进度</span>
+                    <span class="text-emerald-600 tabular-nums">5/5 完成</span>
+                  </div>
+                  <div v-for="sku in ['SKU-01 藏青 500ml', 'SKU-02 象牙白 500ml', 'SKU-03 雾霾蓝 500ml']" :key="sku" class="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px]">
+                    <span class="font-medium text-slate-700 truncate">{{ sku }}</span>
+                    <span class="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">✓ 已入库</span>
+                  </div>
+                  <div class="rounded-lg bg-[#EEF2FF] px-2.5 py-1.5 text-center text-[11px] font-bold text-[#405CFF]">
+                    按 SKU 自动命名 · 一键 ZIP 导出
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- 下排 4 张精炼小卡 -->
+          <article
+            v-for="item in compactFeatures"
+            :key="item.title"
+            class="bento-card lg:col-span-3 rounded-3xl border border-slate-200/90 bg-white p-6 flex flex-col justify-between"
+          >
+            <div>
+              <div class="flex items-center justify-between">
+                <div class="flex h-11 w-11 items-center justify-center rounded-2xl text-white shadow-sm" :class="item.iconBg">
+                  <el-icon :size="20"><component :is="item.icon" /></el-icon>
+                </div>
+                <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600">{{ item.tag }}</span>
+              </div>
+              <h3 class="mt-4 text-base font-bold text-[#0F172A]">{{ item.title }}</h3>
+              <p class="mt-2 text-xs leading-[1.7] text-slate-600">{{ item.desc }}</p>
+            </div>
+            <ul class="mt-4 space-y-1.5 border-t border-slate-100 pt-3.5 text-[11px] text-slate-500">
+              <li v-for="pt in item.points" :key="pt" class="flex items-center gap-1.5">
+                <el-icon :size="12" class="shrink-0 text-[#405CFF]"><Select /></el-icon>
+                <span>{{ pt }}</span>
+              </li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 4 类核心电商角色解决方案 Tab -->
+    <section id="solutions" class="reveal-block bg-[#F8FAFC] py-24 border-y border-slate-200/70">
+      <div class="mx-auto max-w-7xl px-5 lg:px-8">
+        <div class="mx-auto max-w-2xl text-center">
+          <span class="inline-block rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest text-[#405CFF]">SOLUTIONS BY ROLE</span>
+          <h2 class="mt-3 text-3xl font-black tracking-[-0.025em] text-[#0F172A] sm:text-4xl">
             无论你是哪种电商团队，都有专属提效方案
           </h2>
           <p class="mt-3 text-base text-slate-600">
@@ -291,7 +440,6 @@
           </p>
         </div>
 
-        <!-- 4 类角色切换按钮 -->
         <div class="mt-10 flex flex-wrap justify-center gap-2.5">
           <button
             v-for="role in roleSolutions"
@@ -309,8 +457,7 @@
           </button>
         </div>
 
-        <!-- 当前选中角色方案详情卡 -->
-        <div class="mt-8 grid items-stretch gap-6 rounded-3xl border border-slate-200 bg-gradient-to-br from-[#F8FAFF] via-white to-white p-7 shadow-lg shadow-slate-900/5 lg:grid-cols-12 lg:p-10">
+        <div class="mt-8 grid items-stretch gap-6 rounded-3xl border border-slate-200 bg-white p-7 shadow-xl shadow-slate-900/5 lg:grid-cols-12 lg:p-10">
           <div class="lg:col-span-7 space-y-5 flex flex-col justify-between">
             <div class="space-y-4">
               <div class="inline-flex items-center gap-2 rounded-full bg-[#EEF2FF] px-3 py-1 text-xs font-bold text-[#405CFF]">
@@ -324,7 +471,7 @@
                 <div
                   v-for="feat in currentRole.combo"
                   :key="feat.name"
-                  class="rounded-2xl border border-slate-200/80 bg-white p-4"
+                  class="rounded-2xl border border-slate-200/80 bg-[#FAFBFD] p-4"
                 >
                   <div class="flex items-center gap-2 text-sm font-bold text-[#0F172A]">
                     <el-icon :size="15" class="text-[#405CFF]"><Select /></el-icon>
@@ -338,7 +485,7 @@
             <div class="pt-2">
               <router-link
                 to="/login"
-                class="inline-flex items-center gap-2 rounded-2xl bg-[#405CFF] px-6 py-3 text-sm font-semibold text-white shadow-md shadow-[#405CFF]/25 transition hover:bg-[#314CE0]"
+                class="btn-shimmer inline-flex items-center gap-2 rounded-2xl bg-[#405CFF] px-6 py-3 text-sm font-semibold text-white shadow-md shadow-[#405CFF]/25 transition hover:bg-[#314CE0]"
               >
                 <span>立即启用「{{ currentRole.label }}」工作流</span>
                 <el-icon :size="14"><ArrowRight /></el-icon>
@@ -346,8 +493,7 @@
             </div>
           </div>
 
-          <!-- 右侧预期经营成果卡片 -->
-          <div class="lg:col-span-5 rounded-2xl bg-[#0F172A] p-6 text-white flex flex-col justify-between">
+          <div class="lg:col-span-5 rounded-2xl bg-[#070B14] p-6 text-white flex flex-col justify-between border border-white/10">
             <div>
               <div class="text-xs font-semibold uppercase tracking-wider text-sky-400">典型业务提效参考</div>
               <div class="mt-5 space-y-4">
@@ -357,7 +503,7 @@
                   class="rounded-2xl border border-white/10 bg-white/5 p-4"
                 >
                   <div class="text-xs text-slate-300">{{ m.label }}</div>
-                  <div class="mt-1 text-2xl font-black text-white">{{ m.value }}</div>
+                  <div class="mt-1 text-2xl font-black tabular-nums text-white">{{ m.value }}</div>
                 </div>
               </div>
             </div>
@@ -369,65 +515,67 @@
       </div>
     </section>
 
-    <!-- 升级 2：电商视觉 ROI 省钱计算器 + 降本对比 -->
-    <section id="roi" class="bg-[#F8FAFC] py-20 lg:py-24 border-y border-slate-200/70">
-      <div class="mx-auto max-w-7xl px-5 lg:px-8">
+    <!-- 6. 深空暗色旗舰区：ROI 省钱计算器 + 典型商业场景成果墙（强烈明暗节奏对比） -->
+    <section id="roi" class="reveal-block relative overflow-hidden bg-[#070B14] py-24 text-white">
+      <div class="pointer-events-none absolute top-0 left-1/2 h-[420px] w-[780px] -translate-x-1/2 rounded-full bg-gradient-to-b from-[#405CFF]/25 via-[#6366F1]/10 to-transparent blur-3xl" />
+
+      <div class="relative mx-auto max-w-7xl px-5 lg:px-8">
         <div class="mx-auto max-w-2xl text-center">
-          <span class="text-xs font-bold uppercase tracking-widest text-[#405CFF]">ROI CALCULATOR</span>
-          <h2 class="mt-2 text-3xl font-black tracking-tight text-[#0F172A] sm:text-4xl">
+          <span class="inline-block rounded-full border border-sky-400/30 bg-sky-500/10 px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest text-sky-300">ROI CALCULATOR &amp; IMPACT</span>
+          <h2 class="mt-3 text-3xl font-black tracking-[-0.025em] sm:text-4xl">
             算一笔明白账：用 TIDE 每月能省多少钱？
           </h2>
-          <p class="mt-3 text-base text-slate-600">
+          <p class="mt-3 text-sm sm:text-base text-slate-400">
             拖动下方滑块输入你的月度上新规模，实时测算视觉外包节省成本与排期提速。
           </p>
         </div>
 
-        <!-- 交互式 ROI 计算器卡片 -->
-        <div class="mt-10 grid items-center gap-8 rounded-3xl border border-slate-200 bg-white p-7 shadow-xl shadow-slate-900/5 lg:grid-cols-12 lg:p-10">
+        <!-- 深空玻璃态 ROI 计算器 -->
+        <div class="mt-12 grid items-center gap-8 rounded-3xl border border-white/10 bg-white/[0.04] p-7 shadow-2xl backdrop-blur-md lg:grid-cols-12 lg:p-10">
           <div class="lg:col-span-7 space-y-7">
             <div>
-              <div class="flex items-center justify-between text-sm font-bold text-[#0F172A]">
+              <div class="flex items-center justify-between text-sm font-bold text-white">
                 <span>每月上新商品 / SKU 数量</span>
-                <span class="rounded-lg bg-[#EEF2FF] px-3 py-1 font-mono text-base text-[#405CFF]">{{ roiSkuCount }} 款 / 月</span>
+                <span class="rounded-lg border border-sky-400/30 bg-sky-500/15 px-3 py-1 font-mono text-base tabular-nums text-sky-300">{{ roiSkuCount }} 款 / 月</span>
               </div>
               <el-slider v-model="roiSkuCount" :min="5" :max="200" :step="5" class="mt-3" />
               <div class="flex justify-between text-[11px] text-slate-400"><span>5 款（个人店）</span><span>50 款（成长店）</span><span>200 款（代运营/大卖）</span></div>
             </div>
 
             <div>
-              <div class="flex items-center justify-between text-sm font-bold text-[#0F172A]">
+              <div class="flex items-center justify-between text-sm font-bold text-white">
                 <span>传统单款拍摄 + 精修美工成本</span>
-                <span class="rounded-lg bg-slate-100 px-3 py-1 font-mono text-base text-slate-800">¥{{ roiCostPerSku.toLocaleString() }} / 款</span>
+                <span class="rounded-lg border border-white/15 bg-white/10 px-3 py-1 font-mono text-base tabular-nums text-white">¥{{ roiCostPerSku.toLocaleString() }} / 款</span>
               </div>
               <el-slider v-model="roiCostPerSku" :min="500" :max="5000" :step="100" class="mt-3" />
               <div class="flex justify-between text-[11px] text-slate-400"><span>¥500（基础平拍）</span><span>¥2,000（标准棚拍套图）</span><span>¥5,000（模特外景精修）</span></div>
             </div>
 
             <div class="grid grid-cols-2 gap-3 pt-1 text-xs">
-              <div class="rounded-2xl border border-slate-200/80 bg-slate-50 p-3.5">
-                <div class="text-slate-500">传统月度外包预算</div>
-                <div class="mt-1 text-xl font-black text-slate-700 line-through decoration-rose-400">¥{{ roiTraditionalCost.toLocaleString() }}</div>
+              <div class="rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div class="text-slate-400">传统月度外包预算</div>
+                <div class="mt-1 text-xl font-black tabular-nums text-slate-300 line-through decoration-rose-400">¥{{ roiTraditionalCost.toLocaleString() }}</div>
               </div>
-              <div class="rounded-2xl border border-[#405CFF]/25 bg-[#F4F7FF] p-3.5">
-                <div class="text-[#405CFF] font-medium">TIDE AI 预估月度投入（{{ roiRecommendedPlan }}）</div>
-                <div class="mt-1 text-xl font-black text-[#405CFF]">¥{{ roiTideCost.toLocaleString() }}</div>
+              <div class="rounded-2xl border border-sky-400/30 bg-sky-500/10 p-4">
+                <div class="text-sky-300 font-medium">TIDE AI 预估投入（{{ roiRecommendedPlan }}）</div>
+                <div class="mt-1 text-xl font-black tabular-nums text-white">¥{{ roiTideCost.toLocaleString() }}</div>
               </div>
             </div>
           </div>
 
-          <div class="lg:col-span-5 rounded-3xl bg-gradient-to-br from-[#1E3A8A] via-[#3B5BFF] to-[#2563EB] p-7 text-white shadow-xl shadow-[#405CFF]/25">
-            <div class="text-xs font-semibold uppercase tracking-wider text-sky-200">预计每月为您净省视觉成本</div>
-            <div class="mt-2 text-4xl font-black tracking-tight sm:text-5xl">
+          <div class="lg:col-span-5 rounded-3xl border border-white/20 bg-gradient-to-br from-[#2B44E7] via-[#405CFF] to-[#0EA5E9] p-7 text-white shadow-2xl shadow-[#405CFF]/30">
+            <div class="text-xs font-semibold uppercase tracking-wider text-white/80">预计每月为您净省视觉成本</div>
+            <div class="mt-2 text-4xl font-black tracking-tight tabular-nums sm:text-5xl">
               ¥{{ roiMonthlySavings.toLocaleString() }}
             </div>
-            <div class="mt-4 grid grid-cols-2 gap-3 border-t border-white/15 pt-4 text-xs">
+            <div class="mt-5 grid grid-cols-2 gap-3 border-t border-white/20 pt-4 text-xs">
               <div>
-                <div class="text-white/70">年度累计可节省</div>
-                <div class="mt-0.5 text-lg font-extrabold text-amber-300">¥{{ (roiMonthlySavings * 12).toLocaleString() }}</div>
+                <div class="text-white/75">年度累计可节省</div>
+                <div class="mt-0.5 text-lg font-extrabold tabular-nums text-amber-300">¥{{ (roiMonthlySavings * 12).toLocaleString() }}</div>
               </div>
               <div>
-                <div class="text-white/70">上新周期预计提速</div>
-                <div class="mt-0.5 text-lg font-extrabold text-emerald-300">省 {{ roiSavedDays }} 天/月</div>
+                <div class="text-white/75">上新周期预计提速</div>
+                <div class="mt-0.5 text-lg font-extrabold tabular-nums text-emerald-300">省 {{ roiSavedDays }} 天/月</div>
               </div>
             </div>
             <router-link
@@ -440,105 +588,19 @@
           </div>
         </div>
 
-        <!-- 传统方式 vs TIDE 详细对比 -->
-        <div class="mt-10 grid gap-6 lg:grid-cols-2">
-          <div class="rounded-3xl border border-slate-200 bg-white p-7">
-            <div class="flex items-center justify-between">
-              <h3 class="text-base font-bold text-slate-700">传统摄影棚拍 + 外包美工</h3>
-              <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-500">高成本 · 慢交付</span>
-            </div>
-            <ul class="mt-5 space-y-3.5 text-sm text-slate-600">
-              <li v-for="row in traditionalPains" :key="row.title" class="flex items-start gap-3">
-                <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-rose-50 text-rose-500">
-                  <el-icon :size="12"><Close /></el-icon>
-                </span>
-                <div><strong>{{ row.title }}</strong>：{{ row.desc }}</div>
-              </li>
-            </ul>
-          </div>
-
-          <div class="rounded-3xl border-2 border-[#405CFF] bg-gradient-to-br from-[#F4F7FF] via-white to-white p-7 shadow-lg shadow-[#405CFF]/8">
-            <div class="flex items-center justify-between">
-              <h3 class="text-base font-bold text-[#0F172A]">TIDE 潮汐 AI 电商内容工作台</h3>
-              <span class="rounded-full bg-[#405CFF] px-3 py-1 text-xs font-semibold text-white">快 20 倍 · 省 90%</span>
-            </div>
-            <ul class="mt-5 space-y-3.5 text-sm text-slate-700">
-              <li v-for="row in tideAdvantages" :key="row.title" class="flex items-start gap-3">
-                <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                  <el-icon :size="12"><Check /></el-icon>
-                </span>
-                <div><strong>{{ row.title }}</strong>：{{ row.desc }}</div>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 核心能力矩阵（6 大商业卖点） -->
-    <section id="features" class="py-20 lg:py-24">
-      <div class="mx-auto max-w-7xl px-5 lg:px-8">
-        <div class="mx-auto max-w-2xl text-center">
-          <span class="text-xs font-bold uppercase tracking-widest text-[#405CFF]">CORE CAPABILITIES</span>
-          <h2 class="mt-2 text-3xl font-black tracking-tight text-[#0F172A] sm:text-4xl">
-            专为电商转化而生的全链路 AI 视觉引擎
-          </h2>
-          <p class="mt-3 text-base text-slate-600">
-            不只是“画一张好看的图”，而是从单品测款、多语言套图到详情排版与团队协作的完整商业闭环。
-          </p>
-        </div>
-
-        <div class="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          <article
-            v-for="item in coreFeatures"
-            :key="item.title"
-            class="group rounded-3xl border border-slate-200/90 bg-white p-7 transition hover:-translate-y-1 hover:border-[#405CFF]/40 hover:shadow-xl hover:shadow-[#405CFF]/8"
-          >
-            <div
-              class="flex h-12 w-12 items-center justify-center rounded-2xl text-white shadow-md transition group-hover:scale-105"
-              :class="item.iconBg"
-            >
-              <el-icon :size="22"><component :is="item.icon" /></el-icon>
-            </div>
-            <div class="mt-5 flex items-center justify-between gap-2">
-              <h3 class="text-lg font-bold text-[#0F172A]">{{ item.title }}</h3>
-              <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">{{ item.tag }}</span>
-            </div>
-            <p class="mt-2.5 text-sm leading-relaxed text-slate-600">{{ item.desc }}</p>
-            <ul class="mt-4 space-y-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
-              <li v-for="pt in item.points" :key="pt" class="flex items-center gap-2">
-                <el-icon :size="14" class="shrink-0 text-[#405CFF]"><Select /></el-icon>
-                <span>{{ pt }}</span>
-              </li>
-            </ul>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- 升级 4：典型应用场景成果墙 -->
-    <section class="bg-[#0F172A] py-20 text-white">
-      <div class="mx-auto max-w-7xl px-5 lg:px-8">
-        <div class="mx-auto max-w-2xl text-center">
-          <span class="text-xs font-bold uppercase tracking-widest text-sky-400">BUSINESS IMPACT</span>
-          <h2 class="mt-2 text-3xl font-black tracking-tight sm:text-4xl">
-            真实商业场景下的视觉提效表现
-          </h2>
-          <p class="mt-2 text-xs text-slate-400">以下为典型电商类目应用场景参考数据，帮助您评估团队导入预期收益</p>
-        </div>
-
-        <div class="mt-12 grid gap-6 lg:grid-cols-3">
+        <!-- 典型商业场景成果墙（同在暗色区，形成视觉高潮） -->
+        <div class="mt-14 grid gap-6 lg:grid-cols-3">
           <div
             v-for="story in customerStories"
             :key="story.team"
-            class="rounded-3xl border border-white/10 bg-white/5 p-7 flex flex-col justify-between backdrop-blur"
+            class="rounded-3xl border border-white/10 bg-white/[0.04] p-7 flex flex-col justify-between backdrop-blur transition hover:border-sky-400/40 hover:bg-white/[0.07]"
           >
             <div>
               <div class="flex items-center justify-between">
                 <span class="rounded-full bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-300">{{ story.industry }}</span>
-                <span class="text-xs font-bold text-emerald-400">{{ story.highlight }}</span>
+                <span class="text-xs font-bold tabular-nums text-emerald-400">{{ story.highlight }}</span>
               </div>
-              <p class="mt-4 text-sm leading-relaxed text-slate-200">“{{ story.quote }}”</p>
+              <p class="mt-4 text-sm leading-[1.75] text-slate-200">“{{ story.quote }}”</p>
             </div>
             <div class="mt-6 flex items-center justify-between border-t border-white/10 pt-4 text-xs">
               <div>
@@ -552,10 +614,9 @@
       </div>
     </section>
 
-    <!-- 实时套餐价格 + 4 大商业保障徽章条 -->
-    <section id="plans" class="bg-[#F8FAFC] py-20 lg:py-24 border-b border-slate-200/70">
+    <!-- 7. 实时套餐价格 + 4 大商业保障徽章条 -->
+    <section id="plans" class="reveal-block bg-[#F8FAFC] py-24 border-b border-slate-200/70">
       <div class="mx-auto max-w-7xl px-5 lg:px-8">
-        <!-- 4 大商业信任保障徽章条 -->
         <div class="mb-14 grid gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-xs sm:grid-cols-2 lg:grid-cols-4">
           <div v-for="badge in trustBadges" :key="badge.title" class="flex items-center gap-3.5 px-2 py-1">
             <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#405CFF]">
@@ -570,8 +631,8 @@
 
         <div class="flex flex-col items-center justify-between gap-4 md:flex-row">
           <div>
-            <span class="text-xs font-bold uppercase tracking-widest text-[#405CFF]">PRICING</span>
-            <h2 class="mt-1 text-3xl font-black tracking-tight text-[#0F172A] sm:text-4xl">透明灵活的商家订阅套餐</h2>
+            <span class="inline-block rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-3 py-0.5 text-[11px] font-bold uppercase tracking-widest text-[#405CFF]">PRICING</span>
+            <h2 class="mt-2 text-3xl font-black tracking-[-0.025em] text-[#0F172A] sm:text-4xl">透明灵活的商家订阅套餐</h2>
             <p class="mt-2 text-sm text-slate-500">支持按月/按年订阅与积分加油包，已支付订单支持在线申请企业增值税电子发票。</p>
           </div>
           <div class="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs">
@@ -604,16 +665,16 @@
           <article
             v-for="plan in plans"
             :key="plan.id"
-            class="relative flex flex-col rounded-3xl p-6 transition"
+            class="bento-card relative flex flex-col rounded-3xl p-6"
             :class="
               plan.code === 'pro'
                 ? 'border-2 border-[#405CFF] bg-white shadow-2xl shadow-[#405CFF]/12'
-                : 'border border-slate-200 bg-white hover:border-slate-300'
+                : 'border border-slate-200 bg-white'
             "
           >
             <span
               v-if="plan.code === 'pro'"
-              class="absolute -top-3 right-6 rounded-full bg-[#405CFF] px-3 py-1 text-[11px] font-bold text-white shadow-sm"
+              class="absolute -top-3 right-6 rounded-full bg-gradient-to-r from-[#2B44E7] to-[#0EA5E9] px-3 py-1 text-[11px] font-bold text-white shadow-md"
             >
               跨境商家首选
             </span>
@@ -622,7 +683,7 @@
               <h3 class="text-lg font-bold text-[#0F172A]">{{ plan.name }}</h3>
               <p class="mt-1.5 text-xs text-slate-500 min-h-[32px]">{{ plan.description }}</p>
               <div class="mt-5 flex items-baseline gap-1">
-                <span class="text-4xl font-black text-[#0F172A]">
+                <span class="text-4xl font-black tabular-nums text-[#0F172A]">
                   ¥{{ Number(billingCycle === 'yearly' ? plan.price_yearly : plan.price_monthly).toFixed(0) }}
                 </span>
                 <span class="text-xs text-slate-500">/ {{ billingCycle === 'yearly' ? '年' : '月' }}</span>
@@ -632,19 +693,19 @@
             <ul class="mt-6 grow space-y-2.5 border-t border-slate-100 pt-5 text-xs text-slate-600">
               <li class="flex items-center gap-2">
                 <el-icon :size="14" class="text-[#405CFF]"><Select /></el-icon>
-                <span>每月含 <strong>{{ plan.monthly_credits }}</strong> 积分额度</span>
+                <span>每月含 <strong class="tabular-nums">{{ plan.monthly_credits }}</strong> 积分额度</span>
               </li>
               <li class="flex items-center gap-2">
                 <el-icon :size="14" class="text-[#405CFF]"><Select /></el-icon>
-                <span>最大并发任务 <strong>{{ plan.max_concurrency }}</strong> 路</span>
+                <span>最大并发任务 <strong class="tabular-nums">{{ plan.max_concurrency }}</strong> 路</span>
               </li>
               <li class="flex items-center gap-2">
                 <el-icon :size="14" class="text-[#405CFF]"><Select /></el-icon>
-                <span>团队协作席位 <strong>{{ plan.max_team_members }}</strong> 人</span>
+                <span>团队协作席位 <strong class="tabular-nums">{{ plan.max_team_members }}</strong> 人</span>
               </li>
               <li class="flex items-center gap-2">
                 <el-icon :size="14" class="text-[#405CFF]"><Select /></el-icon>
-                <span>专属私有资产库 <strong>{{ plan.storage_quota_gb }} GB</strong></span>
+                <span>专属私有资产库 <strong class="tabular-nums">{{ plan.storage_quota_gb }} GB</strong></span>
               </li>
               <li v-for="(feat, i) in (plan.features || []).slice(0, 3)" :key="i" class="flex items-center gap-2">
                 <el-icon :size="14" class="text-[#405CFF]"><Select /></el-icon>
@@ -657,7 +718,7 @@
               class="mt-6 block rounded-2xl py-3 text-center text-sm font-semibold transition"
               :class="
                 plan.code === 'pro'
-                  ? 'bg-[#405CFF] text-white shadow-md shadow-[#405CFF]/25 hover:bg-[#314CE0]'
+                  ? 'btn-shimmer bg-[#405CFF] text-white shadow-md shadow-[#405CFF]/25 hover:bg-[#314CE0]'
                   : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
               "
             >
@@ -675,22 +736,22 @@
       </div>
     </section>
 
-    <!-- 常见问题 FAQ -->
-    <section id="faq" class="py-20 lg:py-24">
+    <!-- 8. 常见问题 FAQ -->
+    <section id="faq" class="reveal-block py-24">
       <div class="mx-auto max-w-4xl px-5 lg:px-8">
         <div class="text-center">
-          <span class="text-xs font-bold uppercase tracking-widest text-[#405CFF]">FAQ</span>
-          <h2 class="mt-2 text-3xl font-black tracking-tight text-[#0F172A]">商家常见问题解答</h2>
+          <span class="inline-block rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest text-[#405CFF]">FAQ</span>
+          <h2 class="mt-3 text-3xl font-black tracking-[-0.025em] text-[#0F172A]">商家常见问题解答</h2>
         </div>
 
         <div class="mt-10 space-y-3">
           <div
             v-for="(item, idx) in faqs"
             :key="item.q"
-            class="rounded-2xl border border-slate-200 bg-white overflow-hidden transition"
+            class="rounded-2xl border border-slate-200 bg-white overflow-hidden transition hover:border-[#405CFF]/35"
           >
             <button
-              class="flex w-full items-center justify-between px-6 py-4 text-left text-sm font-bold text-[#0F172A] hover:bg-slate-50"
+              class="flex w-full items-center justify-between px-6 py-4.5 text-left text-sm font-bold text-[#0F172A] hover:bg-slate-50/80"
               @click="openFaq = openFaq === idx ? -1 : idx"
             >
               <span>{{ item.q }}</span>
@@ -699,7 +760,7 @@
                 <Plus v-else />
               </el-icon>
             </button>
-            <div v-if="openFaq === idx" class="border-t border-slate-100 px-6 py-4 text-sm leading-relaxed text-slate-600">
+            <div v-if="openFaq === idx" class="border-t border-slate-100 px-6 py-4 text-sm leading-[1.75] text-slate-600">
               {{ item.a }}
             </div>
           </div>
@@ -707,23 +768,24 @@
       </div>
     </section>
 
-    <!-- 底部强转化 CTA Banner -->
-    <section class="mx-auto max-w-7xl px-5 pb-20 lg:px-8">
-      <div class="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#1E3A8A] via-[#3B5BFF] to-[#2563EB] px-8 py-14 text-center text-white shadow-2xl shadow-[#405CFF]/25 sm:px-14">
-        <h2 class="text-3xl font-black tracking-tight sm:text-4xl">准备好升级你的电商视觉生产线了吗？</h2>
-        <p class="mx-auto mt-3 max-w-xl text-sm text-white/85 sm:text-base">
+    <!-- 9. 底部强转化 CTA Banner -->
+    <section class="reveal-block mx-auto max-w-7xl px-5 pb-24 lg:px-8">
+      <div class="relative overflow-hidden rounded-[32px] bg-gradient-to-r from-[#0F172A] via-[#2B44E7] to-[#0EA5E9] px-8 py-16 text-center text-white shadow-2xl shadow-[#405CFF]/25 sm:px-14">
+        <div class="pointer-events-none absolute -top-24 -right-24 h-72 w-72 rounded-full bg-white/15 blur-3xl" />
+        <h2 class="relative text-3xl font-black tracking-[-0.02em] sm:text-4xl">准备好升级你的电商视觉生产线了吗？</h2>
+        <p class="relative mx-auto mt-3 max-w-xl text-sm text-white/85 sm:text-base">
           立即注册 TIDE 潮汐 AI 工作台，上传你的第一张商品实拍图，5 分钟体验 AI 主图、套图与在线文字排版。
         </p>
-        <div class="mt-8 flex flex-wrap justify-center gap-3.5">
+        <div class="relative mt-8 flex flex-wrap justify-center gap-4">
           <router-link
             to="/login"
-            class="inline-flex items-center gap-2 rounded-2xl bg-white px-8 py-3.5 text-sm font-bold text-[#2B44E7] shadow-lg transition hover:bg-slate-50"
+            class="inline-flex items-center gap-2 rounded-2xl bg-white px-8 py-4 text-sm font-bold text-[#2B44E7] shadow-xl transition hover:-translate-y-0.5 hover:bg-slate-50"
           >
             <span>免费开通商家空间</span>
             <el-icon :size="15"><ArrowRight /></el-icon>
           </router-link>
           <button
-            class="rounded-2xl border border-white/30 bg-white/10 px-8 py-3.5 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/20"
+            class="rounded-2xl border border-white/30 bg-white/10 px-8 py-4 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/20"
             @click="openLeadDialog('预约 1v1 产品演示')"
           >
             预约企业 1v1 演示
@@ -743,7 +805,9 @@
         <div class="flex items-center gap-5">
           <button class="hover:text-[#405CFF]" @click="openLegal('terms')">用户服务协议</button>
           <button class="hover:text-[#405CFF]" @click="openLegal('privacy')">隐私保护政策</button>
-          <router-link to="/login" class="font-semibold text-[#405CFF] hover:underline">进入商家工作台</router-link>
+          <router-link :to="authStore.isAuthenticated ? '/home' : '/login'" class="font-semibold text-[#405CFF] hover:underline">
+            进入商家工作台
+          </router-link>
         </div>
       </div>
     </footer>
@@ -800,15 +864,15 @@
       </template>
     </el-dialog>
 
-    <!-- 底部滚动轻量化转化浮条（滚过首屏后自动浮现，可随时关闭） -->
+    <!-- 底部滚动轻量化转化浮条 -->
     <transition name="el-fade-in-linear">
       <div
         v-if="showStickyBar && !stickyDismissed"
         class="fixed inset-x-0 bottom-4 z-40 mx-auto max-w-4xl px-4"
       >
-        <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white/95 px-5 py-3 shadow-2xl shadow-slate-900/15 backdrop-blur-md">
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white/95 px-5 py-3 shadow-2xl shadow-slate-900/15 backdrop-blur-xl">
           <div class="flex items-center gap-3">
-            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#405CFF] text-xs font-black text-white">T</span>
+            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B44E7] to-[#0EA5E9] text-xs font-black text-white">T</span>
             <div class="text-xs sm:text-sm">
               <span class="font-bold text-[#0F172A]">上传你的商品原图，5 分钟免费体验高转化套图</span>
               <span class="ml-2 hidden text-xs text-slate-500 md:inline">失败自动退积分 · 支持企业专票</span>
@@ -822,10 +886,10 @@
               企业咨询
             </button>
             <router-link
-              to="/login"
-              class="inline-flex items-center gap-1 rounded-xl bg-[#405CFF] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#314CE0]"
+              :to="authStore.isAuthenticated ? '/home' : '/login'"
+              class="btn-shimmer inline-flex items-center gap-1 rounded-xl bg-[#405CFF] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#314CE0]"
             >
-              <span>立即免费体验</span>
+              <span>{{ authStore.isAuthenticated ? '进入工作台' : '立即免费体验' }}</span>
               <el-icon :size="12"><ArrowRight /></el-icon>
             </router-link>
             <button
@@ -848,7 +912,6 @@ import { ElMessage } from 'element-plus'
 import {
   ArrowRight,
   Brush,
-  Check,
   CircleCheckFilled,
   Close,
   Cpu,
@@ -874,15 +937,28 @@ import { useAuthStore } from '@/stores/auth'
 
 const authStore = useAuthStore()
 
+const navItems = [
+  { id: 'cases', label: '出图案例' },
+  { id: 'features', label: '核心能力' },
+  { id: 'solutions', label: '卖家方案' },
+  { id: 'roi', label: 'ROI 测算' },
+  { id: 'plans', label: '套餐价格' },
+  { id: 'faq', label: '常见问题' },
+]
+const activeSection = ref('cases')
+const scrollProgress = ref(0)
+
 const billingCycle = ref<'monthly' | 'yearly'>('monthly')
 const activeShowcase = ref<'apparel' | 'beauty' | 'home'>('apparel')
 const activeRole = ref<'crossborder' | 'factory' | 'brand' | 'agency'>('crossborder')
 const openFaq = ref<number>(0)
 
-// Hero Before/After 交互式拖拽滑块状态
+// Hero Before/After 交互式拖拽滑块 + 首次入场丝滑演示动画
 const splitPos = ref(46)
 const sliderContainerRef = ref<HTMLElement | null>(null)
 let draggingSplit = false
+let userInteractedSplit = false
+let demoRafId: number | null = null
 
 function updateSplitFromClientX(clientX: number) {
   const el = sliderContainerRef.value
@@ -893,6 +969,8 @@ function updateSplitFromClientX(clientX: number) {
 }
 
 function startSplitDrag(e: PointerEvent) {
+  userInteractedSplit = true
+  if (demoRafId) cancelAnimationFrame(demoRafId)
   draggingSplit = true
   updateSplitFromClientX(e.clientX)
 }
@@ -907,8 +985,27 @@ function endSplitDrag() {
 }
 
 function selectShowcase(key: 'apparel' | 'beauty' | 'home') {
+  userInteractedSplit = true
   activeShowcase.value = key
   splitPos.value = 46
+}
+
+function runIntroSplitDemo() {
+  const start = performance.now()
+  const duration = 2200
+  const tick = (now: number) => {
+    if (userInteractedSplit) return
+    const t = Math.min(1, (now - start) / duration)
+    // 46% -> 66% -> 34% -> 48% 轻柔引导一次
+    const wave = Math.sin(t * Math.PI * 2) * (1 - t * 0.4) * 18
+    splitPos.value = Math.round(48 + wave)
+    if (t < 1) {
+      demoRafId = requestAnimationFrame(tick)
+    } else {
+      splitPos.value = 48
+    }
+  }
+  demoRafId = requestAnimationFrame(tick)
 }
 
 // ROI 省钱计算器
@@ -929,6 +1026,16 @@ const roiMonthlySavings = computed(() => Math.max(0, roiTraditionalCost.value - 
 const roiSavedDays = computed(() => Math.max(2, Math.min(28, Math.round(roiSkuCount.value * 0.45))))
 
 const supportedPlatforms = ['淘宝 / 天猫', '抖音电商', '拼多多', '京东', 'TikTok Shop', 'Shopee', 'Lazada']
+const capabilityPills = [
+  '中文 / 英文 / 印尼语 / 泰语 / 越南语 / 马来语',
+  '1K / 2K / 4K 超清商业出图',
+  'Canvas 局部重绘黑白蒙版',
+  '详情页矢量文字图层零乱码',
+  'SKU Excel 批量导入与 ZIP 打包',
+  '多租户私有素材强隔离',
+  '生成失败 100% 自动退积分',
+  '企业增值税电子专票/普票',
+]
 
 const showcaseTabs = [
   { key: 'apparel' as const, label: '女装跨境套图', icon: Goods },
@@ -1001,6 +1108,41 @@ const caseGallery = [
     aiImage: '/images/welcome/home-ai.jpg',
     summary: '一键置入北欧清晨暖光实木办公场景，并可配合 Excel 批量生成多色 SKU 规格图。',
     metric: '5 色 SKU 同步交付 · 支持 ZIP 打包',
+  },
+]
+
+const compactFeatures = [
+  {
+    icon: Grid,
+    iconBg: 'bg-gradient-to-br from-[#0EA5E9] to-[#2563EB]',
+    title: '多平台跨境套图',
+    tag: '出海利器',
+    desc: '一键切换中/英/印尼/泰/越/马来语卖点与本土化场景分镜。',
+    points: ['智能配置 + 自定义排序', '单张重绘不浪费整套积分'],
+  },
+  {
+    icon: Cpu,
+    iconBg: 'bg-gradient-to-br from-[#8B5CF6] to-[#6D28D9]',
+    title: 'AI Agent & 爆款复刻',
+    tag: '智能编排',
+    desc: '自然语言描述需求自动拆解任务参数，支持合规原创风格重绘。',
+    points: ['8 大电商提示词优化技能', '内容安全审核零违规'],
+  },
+  {
+    icon: Lock,
+    iconBg: 'bg-gradient-to-br from-[#334155] to-[#0F172A]',
+    title: '私有素材强隔离',
+    tag: '商业安全',
+    desc: '未发布新品原图默认私有存储，短时一次性下载凭证防泄密。',
+    points: ['多租户数据完全隔离', '团队成员与设备会话管理'],
+  },
+  {
+    icon: Tickets,
+    iconBg: 'bg-gradient-to-br from-[#F59E0B] to-[#EA580C]',
+    title: '透明账本与专票',
+    tag: '财务合规',
+    desc: '提交冻结、按成功结算、失败自动退积分，支持支付宝/微信/专票。',
+    points: ['不可篡改积分对账流水', '已付订单在线申请电子发票'],
   },
 ]
 
@@ -1085,57 +1227,6 @@ const roleSolutions = [
 
 const currentRole = computed(() => roleSolutions.find((r) => r.key === activeRole.value) || roleSolutions[0])
 
-const coreFeatures = [
-  {
-    icon: Brush,
-    iconBg: 'bg-gradient-to-br from-[#3E5BFF] to-[#6366F1]',
-    title: 'AI 主图与 Canvas 局部重绘',
-    tag: '高频刚需',
-    desc: '支持 1K/2K/4K 多比例主图生成，内置画笔涂抹、橡皮擦、20 步撤销与反选蒙版，精准替换背景或修补局部细节。',
-    points: ['自然分辨率标准黑白蒙版导出', '一键反选保护商品主体换背景', '多图并排对比与历史版本回溯'],
-  },
-  {
-    icon: Grid,
-    iconBg: 'bg-gradient-to-br from-[#0EA5E9] to-[#2563EB]',
-    title: '多平台跨境商品套图',
-    tag: '出海利器',
-    desc: '一键选择目标平台、国家市场与文案语言，AI 自动规划主图、卖点图、场景图、模特图与促销图整套分镜。',
-    points: ['覆盖中/英/印尼/泰/越/马来语', '智能配置 + 自定义分镜排序', '支持单张局部重绘不浪费整套积分'],
-  },
-  {
-    icon: EditPen,
-    iconBg: 'bg-gradient-to-br from-[#10B981] to-[#059669]',
-    title: '详情长图 + 在线文字图层编辑器',
-    tag: '杜绝乱码',
-    desc: 'AI 专注生成干净高级的无字视觉底图，主标题、卖点副标、促销角标与价格贴纸通过前端 Canvas 矢量图层自由拖拽叠加。',
-    points: ['支持字体大小、描边、投影与圆角底框', '一键套用首屏海报与大促直降排版', '无损 PNG 下载或直存素材资产库'],
-  },
-  {
-    icon: PriceTag,
-    iconBg: 'bg-gradient-to-br from-[#F59E0B] to-[#EA580C]',
-    title: 'SKU 批量图 Excel 流水线',
-    tag: '效率倍增',
-    desc: '下载标准 Excel 模板，批量导入 SKU 编号、颜色、尺码与规格，自动校验错误行并按 SKU 编号批量生成与打包下载。',
-    points: ['严格锁定商品外观与颜色一致性', '错误行精准定位与错误清单导出', '按 SKU 编号自动命名 ZIP 打包'],
-  },
-  {
-    icon: Cpu,
-    iconBg: 'bg-gradient-to-br from-[#8B5CF6] to-[#6D28D9]',
-    title: 'AI Agent 编排与爆款复刻',
-    tag: '智能提效',
-    desc: '用自然语言描述带货需求，AI Agent 自动拆解商品卖点与任务参数；支持参考爆款结构分析与原创风格重绘。',
-    points: ['自动识别目标平台、受众与视觉风格', '内置 8 大电商提示词优化与卖点帮写技能', '合规安全审核拦截，拒绝侵权与去水印'],
-  },
-  {
-    icon: Lock,
-    iconBg: 'bg-gradient-to-br from-[#334155] to-[#0F172A]',
-    title: '企业级多租户与透明积分账本',
-    tag: '商业保障',
-    desc: '私有素材租户级强隔离，任务提交前精准估价冻结，生成失败自动全额退还积分；支持团队协作、设备管理与企业开票。',
-    points: ['不可篡改积分流水与多轮重试一致结算', '支持支付宝 / 微信支付 / Stripe 动态配置', '已支付订单在线申请普票/专票电子发票'],
-  },
-]
-
 const customerStories = [
   {
     industry: '女装跨境 · TikTok Shop',
@@ -1168,20 +1259,6 @@ const trustBadges = [
   { icon: Refresh, title: '失败 100% 自动退积分', desc: '事务账本保障，绝不冤枉扣费' },
   { icon: CreditCard, title: '多渠道安全收银台', desc: '支持支付宝 / 微信支付 / Stripe' },
   { icon: Tickets, title: '支持企业电子专票/普票', desc: '已支付订单在线一键申请开票' },
-]
-
-const traditionalPains = [
-  { title: '周期长达 5–10 天', desc: '寄样、预约模特摄影师、精修排期，错过爆款窗口期。' },
-  { title: '单套成本 ¥1,500 – ¥5,000', desc: '新品测款风险极高，动辄上万元沉没成本。' },
-  { title: '跨境多语言改图痛苦', desc: '印尼语、泰语、英文版详情页需要美工逐张重做。' },
-  { title: 'SKU 多色拍摄繁琐', desc: '每多一个颜色/规格就要重新布光、拍摄与抠图。' },
-]
-
-const tideAdvantages = [
-  { title: '5 分钟出齐整套商品图', desc: '上传原图即可并发生成主图、场景图、卖点图与详情长图。' },
-  { title: '单张低至几角至数元', desc: '按真实积分透明计费，生成失败自动全额退还积分。' },
-  { title: 'AI 出干净底图 + 在线文字图层编辑', desc: '自由拖拽标题/卖点/价格贴纸，彻底告别 AI 中文乱码。' },
-  { title: 'Excel 一键批量生产 SKU 图', desc: '导入颜色尺码表格自动批量出图、命名与 ZIP 打包下载。' },
 ]
 
 const faqs = [
@@ -1225,8 +1302,21 @@ const leadForm = reactive({
   requirements: '',
 })
 
+let revealObserver: IntersectionObserver | null = null
+
 function onWindowScroll() {
-  showStickyBar.value = window.scrollY > 520
+  const scrollTop = window.scrollY
+  const docHeight = document.documentElement.scrollHeight - window.innerHeight
+  scrollProgress.value = docHeight > 0 ? Math.min(100, Math.round((scrollTop / docHeight) * 100)) : 0
+  showStickyBar.value = scrollTop > 520
+
+  for (let i = navItems.length - 1; i >= 0; i--) {
+    const el = document.getElementById(navItems[i].id)
+    if (el && el.getBoundingClientRect().top <= 140) {
+      activeSection.value = navItems[i].id
+      break
+    }
+  }
 }
 
 function openLeadDialog(title: string) {
@@ -1293,9 +1383,120 @@ async function loadPlans() {
 onMounted(() => {
   loadPlans()
   window.addEventListener('scroll', onWindowScroll, { passive: true })
+  setTimeout(runIntroSplitDemo, 650)
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    revealObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible')
+            revealObserver?.unobserve(entry.target)
+          }
+        })
+      },
+      { threshold: 0.08 }
+    )
+    document.querySelectorAll('.reveal-block').forEach((el) => revealObserver?.observe(el))
+  } else {
+    document.querySelectorAll('.reveal-block').forEach((el) => el.classList.add('is-visible'))
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', onWindowScroll)
+  if (demoRafId) cancelAnimationFrame(demoRafId)
+  revealObserver?.disconnect()
 })
 </script>
+
+<style scoped>
+.welcome-root {
+  scroll-behavior: smooth;
+}
+
+.hero-dot-grid {
+  background-image: radial-gradient(rgba(64, 92, 255, 0.12) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+
+@keyframes auroraBreath {
+  0%, 100% { transform: translate(-50%, 0) scale(1); opacity: 0.85; }
+  50% { transform: translate(-48%, 12px) scale(1.06); opacity: 1; }
+}
+.aurora-orb {
+  animation: auroraBreath 9s ease-in-out infinite;
+}
+.aurora-orb-delayed {
+  animation: auroraBreath 11s ease-in-out 2s infinite;
+}
+
+@keyframes floatGentle {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+.float-slow {
+  animation: floatGentle 4.8s ease-in-out infinite;
+}
+.float-delayed {
+  animation: floatGentle 5.4s ease-in-out 1.2s infinite;
+}
+
+@keyframes marqueeLeft {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+@keyframes marqueeRight {
+  0% { transform: translateX(-50%); }
+  100% { transform: translateX(0); }
+}
+.marquee-mask {
+  mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
+}
+.marquee-track {
+  animation: marqueeLeft 28s linear infinite;
+}
+.marquee-track:hover,
+.marquee-track-reverse:hover {
+  animation-play-state: paused;
+}
+.marquee-track-reverse {
+  animation: marqueeRight 36s linear infinite;
+}
+
+.bento-card {
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.3s ease;
+}
+.bento-card:hover {
+  transform: translateY(-4px);
+  border-color: rgba(64, 92, 255, 0.38);
+  box-shadow: 0 20px 44px -16px rgba(64, 92, 255, 0.16);
+}
+
+.btn-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.btn-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-120%) skewX(-20deg);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  transition: transform 0.65s ease;
+}
+.btn-shimmer:hover::after {
+  transform: translateX(130%) skewX(-20deg);
+}
+
+.reveal-block {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 0.65s cubic-bezier(0.16, 1, 0.3, 1), transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.reveal-block.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+</style>
