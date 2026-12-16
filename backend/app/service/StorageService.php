@@ -301,6 +301,48 @@ class StorageService
     }
 
     /**
+     * 上传品牌 Logo（自动打通系统设置中的对象存储配置：本地 / S3-MinIO / 阿里云 OSS / 腾讯云 COS）
+     *
+     * @return array{logo_url:string,filename:string,storage_driver:string,storage_key:string}
+     */
+    public function uploadBrandLogo(string $tmpPath, string $mime, string $ext): array
+    {
+        $brandDir = $this->getLocalRoot() . DIRECTORY_SEPARATOR . 'brand';
+        if (!is_dir($brandDir)) {
+            mkdir($brandDir, 0775, true);
+        }
+
+        $filename = sprintf('logo_%s_%s.%s', date('YmdHis'), bin2hex(random_bytes(4)), $ext);
+        $destPath = $brandDir . DIRECTORY_SEPARATOR . $filename;
+        if (!@copy($tmpPath, $destPath)) {
+            throw new BizException('保存 Logo 文件失败', 50021, 500);
+        }
+
+        $storageKey = 'brand/' . $filename;
+        $logoUrl = '/api/v1/brand/logo/' . $filename;
+        $usedDriver = 'local';
+
+        $cfg = $this->resolveStorageConfig();
+        if ($this->isCloudDriver($cfg['driver'])) {
+            $body = file_get_contents($destPath);
+            if ($body !== false) {
+                $cloudUrl = $this->uploadToCloud($storageKey, $body, $mime, $cfg);
+                if ($cloudUrl !== '') {
+                    $logoUrl = $cloudUrl;
+                    $usedDriver = $cfg['driver'];
+                }
+            }
+        }
+
+        return [
+            'logo_url'       => $logoUrl,
+            'filename'       => $filename,
+            'storage_driver' => $usedDriver,
+            'storage_key'    => $storageKey,
+        ];
+    }
+
+    /**
      * 解析当前生效的对象存储配置（system_config 优先于 .env）
      */
     public function resolveStorageConfig(): array

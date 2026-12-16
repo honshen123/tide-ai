@@ -832,26 +832,17 @@ class AdminController
         }
 
         $storage = new \app\service\StorageService();
-        $brandDir = $storage->getLocalRoot() . DIRECTORY_SEPARATOR . 'brand';
-        if (!is_dir($brandDir)) {
-            mkdir($brandDir, 0775, true);
-        }
+        $saved = $storage->uploadBrandLogo($tmpPath, $mime, $extMap[$mime]);
 
-        $filename = sprintf('logo_%s_%s.%s', date('YmdHis'), bin2hex(random_bytes(4)), $extMap[$mime]);
-        $destPath = $brandDir . DIRECTORY_SEPARATOR . $filename;
-        if (!@copy($tmpPath, $destPath)) {
-            throw new BizException('保存 Logo 文件失败', 50021, 500);
-        }
-
-        $logoUrl = '/api/v1/brand/logo/' . $filename;
         Db::name('system_config')->where('config_key', 'site_logo')->update([
-            'config_value' => $logoUrl,
+            'config_value' => $saved['logo_url'],
             'updated_at'   => date('Y-m-d H:i:s'),
         ]);
 
         return ApiResponse::success([
-            'logo_url' => $logoUrl,
-            'filename' => $filename,
+            'logo_url'       => $saved['logo_url'],
+            'filename'       => $saved['filename'],
+            'storage_driver' => $saved['storage_driver'],
         ], '品牌 Logo 已上传并更新');
     }
 

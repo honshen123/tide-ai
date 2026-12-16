@@ -146,6 +146,32 @@ final class ProductionReadinessTest extends TestCase
         $this->assertStringContainsString('X-Amz-Signature=', $cosUrl);
     }
 
+    public function testBrandLogoUploadIntegratesWithStorageConfig(): void
+    {
+        $tmpRoot = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tide_logo_test_' . bin2hex(random_bytes(4));
+        mkdir($tmpRoot, 0775, true);
+        $tmpFile = $tmpRoot . DIRECTORY_SEPARATOR . 'sample.png';
+        file_put_contents($tmpFile, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
+
+        $this->setEnv('STORAGE_DRIVER', 'local');
+        $this->setEnv('STORAGE_LOCAL_ROOT', $tmpRoot);
+
+        try {
+            $svc = new StorageService();
+            $res = $svc->uploadBrandLogo($tmpFile, 'image/png', 'png');
+            $this->assertSame('local', $res['storage_driver']);
+            $this->assertMatchesRegularExpression('#^/api/v1/brand/logo/logo_[0-9]{14}_[a-f0-9]{8}\.png$#', $res['logo_url']);
+            $this->assertFileExists($tmpRoot . DIRECTORY_SEPARATOR . 'brand' . DIRECTORY_SEPARATOR . $res['filename']);
+        } finally {
+            @unlink($tmpFile);
+            foreach (glob($tmpRoot . DIRECTORY_SEPARATOR . 'brand' . DIRECTORY_SEPARATOR . '*') ?: [] as $f) {
+                @unlink($f);
+            }
+            @rmdir($tmpRoot . DIRECTORY_SEPARATOR . 'brand');
+            @rmdir($tmpRoot);
+        }
+    }
+
     public function testHttpsNginxConfigHasMandatorySecurityHardening(): void
     {
         $conf = (string)file_get_contents(dirname(__DIR__, 2) . '/deploy/nginx/default-https.conf');
