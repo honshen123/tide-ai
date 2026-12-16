@@ -69,34 +69,62 @@
     <!-- 右侧长图连贯预览与切片下载 -->
     <div class="lg:col-span-7 tide-card p-5 flex flex-col">
       <div class="flex items-center justify-between mb-3">
-        <h3 class="text-base font-semibold">详情长图预览（支持切片打包导出）</h3>
-        <el-button v-if="activeTask?.results?.length" type="primary" size="small" @click="downloadZip(activeTask.task_no)">
-          长图切片 ZIP 下载
-        </el-button>
+        <h3 class="text-base font-semibold">详情长图预览（支持在线文字排版与切片导出）</h3>
+        <div class="flex items-center gap-2">
+          <el-button size="small" plain @click="openBlankTextEditor">在线图文编辑器</el-button>
+          <el-button v-if="activeTask?.results?.length" type="primary" size="small" @click="downloadZip(activeTask.task_no)">
+            长图切片 ZIP 下载
+          </el-button>
+        </div>
       </div>
 
       <div v-if="activeTask" class="space-y-3">
         <el-progress v-if="['queued', 'processing'].includes(activeTask.status)" :percentage="activeTask.progress || 15" />
-        <div class="max-h-[680px] overflow-y-auto rounded-xl border border-[#E8EAF0] bg-[#F5F6F9] p-4 flex flex-col items-center">
-          <div v-for="r in activeTask.results" :key="r.id" class="w-full max-w-[460px] bg-white shadow-xs">
+        <div class="max-h-[680px] overflow-y-auto rounded-xl border border-[#E8EAF0] bg-[#F5F6F9] p-4 flex flex-col items-center gap-3">
+          <div v-for="(r, idx) in activeTask.results" :key="r.id" class="w-full max-w-[460px] bg-white rounded-lg overflow-hidden shadow-xs border border-[#E8EAF0]">
             <img :src="r.preview_url || r.file_url" class="w-full block" />
+            <div class="px-3 py-2 bg-[#FAFBFD] border-t border-[#E8EAF0] flex items-center justify-between text-xs">
+              <span class="text-[#5B6275] font-medium">第 {{ Number(idx) + 1 }} 屏 · {{ r.slot_label || '详情切片' }}</span>
+              <div class="flex items-center gap-3">
+                <button class="text-[#3E5BFF] font-medium hover:underline" @click="openSliceTextEditor(r)">编辑文字图层</button>
+                <button class="text-amber-600 hover:underline" @click="openSliceInpaint(r)">局部重绘</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-      <el-empty v-else description="自定义左侧详情模块顺序与尺寸，一键生成连贯商品详情长图" class="my-auto" />
+      <el-empty v-else description="自定义左侧详情模块顺序与尺寸，一键生成连贯商品详情长图，或点击右上角「在线图文编辑器」直接排版" class="my-auto" />
     </div>
 
     <AssetPickerDialog v-model="pickerVisible" :max-select="4" @confirm="(l: any[]) => (refAssets = l)" />
+    <DetailTextLayerEditor
+      v-model="textEditorVisible"
+      :asset-id="textEditorTarget?.asset_file_id"
+      :image-url="textEditorTarget?.preview_url || textEditorTarget?.file_url"
+      :default-title="textEditorTitle"
+      :default-subtitle="textEditorSubtitle"
+      :default-width="form.width"
+      :default-height="form.section_height"
+    />
+    <CanvasInpaintMaskEditor
+      v-model="inpaintVisible"
+      :asset-id="inpaintTarget?.asset_file_id"
+      :image-url="inpaintTarget?.preview_url || inpaintTarget?.file_url"
+      :submitting="submittingInpaint"
+      @submit="submitSliceInpaint"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { generationApi, taskApi } from '@/api'
+import { assetApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
+import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
+import CanvasInpaintMaskEditor from '@/components/CanvasInpaintMaskEditor.vue'
 
 const props = defineProps<{ models: any[] }>()
 const authStore = useAuthStore()
@@ -105,6 +133,13 @@ const pickerVisible = ref(false)
 const refAssets = ref<any[]>([])
 const submitting = ref(false)
 const activeTask = ref<any>(null)
+const textEditorVisible = ref(false)
+const textEditorTarget = ref<any>(null)
+const textEditorTitle = ref('')
+const textEditorSubtitle = ref('')
+const inpaintVisible = ref(false)
+const inpaintTarget = ref<any>(null)
+const submittingInpaint = ref(false)
 let timer: any = null
 
 const form = reactive({
@@ -180,6 +215,49 @@ async function submitDetailPage() {
 
 function downloadZip(taskNo: string) {
   openSignedTaskZip(taskNo)
+}
+
+function openBlankTextEditor() {
+  const firstRef = refAssets.value[0]
+  textEditorTarget.value = firstRef ? { asset_file_id: firstRef.id, preview_url: firstRef.preview_url || firstRef.file_url } : null
+  textEditorTitle.value = form.product_name || '高转化商品首屏标题'
+  textEditorSubtitle.value = sections.value[0]?.label || '核心卖点与品质保障'
+  textEditorVisible.value = true
+}
+
+function openSliceTextEditor(r: any) {
+  textEditorTarget.value = r
+  textEditorTitle.value = form.product_name || r.slot_label || ''
+  textEditorSubtitle.value = r.slot_label || ''
+  textEditorVisible.value = true
+}
+
+function openSliceInpaint(r: any) {
+  inpaintTarget.value = r
+  inpaintVisible.value = true
+}
+
+async function submitSliceInpaint(payload: { maskFile: File; prompt: string }) {
+  submittingInpaint.value = true
+  try {
+    const uploadedMask = await assetApi.upload(payload.maskFile, 'upload')
+    await generationApi.image({
+      model_id: form.model_id,
+      title: `[详情局部重绘] ${payload.prompt.slice(0, 24)}`,
+      prompt: `基于详情页原图进行局部重绘，仅修改指定蒙版区域：${payload.prompt}，保持未涂抹区域商品主体与构图一致`,
+      input_asset_ids: inpaintTarget.value?.asset_file_id ? [inpaintTarget.value.asset_file_id] : [],
+      mask_asset_id: uploadedMask.id,
+      resolution: form.resolution,
+      aspect_ratio: '3:4',
+      count: 1,
+      inpaint_mode: true,
+    })
+    inpaintVisible.value = false
+    ElMessage.success('详情页局部重绘任务已提交至任务中心')
+    await authStore.fetchProfile()
+  } finally {
+    submittingInpaint.value = false
+  }
 }
 
 onBeforeUnmount(() => {

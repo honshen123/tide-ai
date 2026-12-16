@@ -102,7 +102,10 @@
           <div class="grid grid-cols-3 gap-2.5">
             <div v-for="r in detail.results" :key="r.id" class="rounded-lg border overflow-hidden">
               <el-image :src="r.thumbnail_url || r.file_url" :preview-src-list="detail.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-32" />
-              <div class="p-1.5 text-[11px] truncate text-center">{{ r.slot_label }}</div>
+              <div class="p-1.5 text-[11px] flex items-center justify-between gap-1">
+                <span class="truncate">{{ r.slot_label }}</span>
+                <button class="text-[#3E5BFF] hover:underline shrink-0" @click="openTextEditor(r)">排版</button>
+              </div>
             </div>
           </div>
         </div>
@@ -128,6 +131,12 @@
         </div>
       </div>
     </el-drawer>
+
+    <DetailTextLayerEditor
+      v-model="textEditorVisible"
+      :asset-id="textEditorTarget?.asset_file_id"
+      :image-url="textEditorTarget?.preview_url || textEditorTarget?.file_url"
+    />
   </div>
 </template>
 
@@ -138,6 +147,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -149,7 +159,14 @@ const page = ref(1)
 const selectedNos = ref<string[]>([])
 const detailVisible = ref(false)
 const detail = ref<any>(null)
+const textEditorVisible = ref(false)
+const textEditorTarget = ref<any>(null)
 const sseConnected = ref(false)
+
+function openTextEditor(r: any) {
+  textEditorTarget.value = r
+  textEditorVisible.value = true
+}
 let es: EventSource | null = null
 
 const filter = reactive({ keyword: '', task_type: '', status: '' })

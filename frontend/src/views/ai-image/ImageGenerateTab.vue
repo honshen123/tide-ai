@@ -198,6 +198,7 @@
             <div class="p-2.5 flex items-center justify-between text-xs gap-2">
               <span class="text-[#5B6275] truncate">{{ res.width }}×{{ res.height }}</span>
               <div class="flex items-center gap-2 shrink-0">
+                <button class="text-emerald-600 hover:underline" @click="openTextEditor(res)">文字排版</button>
                 <button class="text-[#3E5BFF] hover:underline" @click="openInpaint(res)">局部重绘</button>
                 <button class="text-amber-600 hover:underline" @click="regenSingleImage(res)">单张重绘</button>
                 <a :href="res.file_url" target="_blank" download class="text-[#3E5BFF] font-medium">下载</a>
@@ -296,36 +297,21 @@
       </div>
     </el-dialog>
 
-    <!-- 交互式 Canvas 局部重绘弹窗 -->
-    <el-dialog v-model="inpaintVisible" title="局部重绘（涂抹需要重绘的区域）" width="660px" destroy-on-close>
-      <div class="space-y-3">
-        <div class="flex items-center justify-between text-xs">
-          <div class="flex items-center gap-2">
-            <span>画笔大小：</span>
-            <el-slider v-model="brushSize" :min="8" :max="50" style="width: 140px" />
-          </div>
-          <el-button size="small" plain @click="clearMask">清空蒙版</el-button>
-        </div>
-        <div class="relative border rounded-xl overflow-hidden bg-[#F5F6F9] flex justify-center">
-          <img v-if="inpaintTarget" :src="inpaintTarget.preview_url || inpaintTarget.file_url" class="max-h-[360px] block select-none pointer-events-none" />
-          <canvas
-            ref="maskCanvasRef"
-            width="480"
-            height="360"
-            class="absolute inset-0 m-auto cursor-crosshair"
-            @mousedown="startDraw"
-            @mousemove="onDraw"
-            @mouseup="drawingMask = false"
-            @mouseleave="drawingMask = false"
-          />
-        </div>
-        <el-input v-model="inpaintPrompt" placeholder="描述涂抹区域要替换为的新内容（例如：将背景替换为柔和阳光大理石展台）" />
-      </div>
-      <template #footer>
-        <el-button @click="inpaintVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submittingInpaint" @click="submitInpaint">提交局部重绘任务</el-button>
-      </template>
-    </el-dialog>
+    <!-- 交互式 Canvas 局部重绘组件（支持画笔/橡皮擦/撤销/反选/自然分辨率黑白蒙版导出） -->
+    <CanvasInpaintMaskEditor
+      v-model="inpaintVisible"
+      :asset-id="inpaintTarget?.asset_file_id"
+      :image-url="inpaintTarget?.preview_url || inpaintTarget?.file_url"
+      :submitting="submittingInpaint"
+      @submit="submitInpaint"
+    />
+
+    <!-- 在线文字图层排版编辑器 -->
+    <DetailTextLayerEditor
+      v-model="textEditorVisible"
+      :asset-id="textEditorTarget?.asset_file_id"
+      :image-url="textEditorTarget?.preview_url || textEditorTarget?.file_url"
+    />
 
     <!-- 历史版本抽屉（支持版本回溯恢复与跨版本对比） -->
     <el-drawer v-model="versionDrawer" title="创作历史版本记录" size="420px">
@@ -371,6 +357,8 @@ import { assetApi, creditApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
+import CanvasInpaintMaskEditor from '@/components/CanvasInpaintMaskEditor.vue'
+import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
 
 const props = defineProps<{ models: any[] }>()
 const authStore = useAuthStore()
@@ -392,11 +380,9 @@ const compareVisible = ref(false)
 const versionDrawer = ref(false)
 const inpaintVisible = ref(false)
 const inpaintTarget = ref<any>(null)
-const inpaintPrompt = ref('')
-const brushSize = ref(24)
-const drawingMask = ref(false)
 const submittingInpaint = ref(false)
-const maskCanvasRef = ref<HTMLCanvasElement>()
+const textEditorVisible = ref(false)
+const textEditorTarget = ref<any>(null)
 let pollTimer: any = null
 
 const form = reactive({
@@ -561,56 +547,24 @@ async function regenSingleImage(resItem: any) {
 
 function openInpaint(resItem: any) {
   inpaintTarget.value = resItem
-  inpaintPrompt.value = ''
   inpaintVisible.value = true
 }
 
-function startDraw(e: MouseEvent) {
-  drawingMask.value = true
-  onDraw(e)
+function openTextEditor(resItem: any) {
+  textEditorTarget.value = resItem
+  textEditorVisible.value = true
 }
 
-function onDraw(e: MouseEvent) {
-  if (!drawingMask.value || !maskCanvasRef.value) return
-  const ctx = maskCanvasRef.value.getContext('2d')
-  if (!ctx) return
-  const rect = maskCanvasRef.value.getBoundingClientRect()
-  const x = e.clientX - rect.left
-  const y = e.clientY - rect.top
-  ctx.fillStyle = 'rgba(255, 64, 92, 0.45)'
-  ctx.beginPath()
-  ctx.arc(x, y, brushSize.value / 2, 0, Math.PI * 2)
-  ctx.fill()
-}
-
-function clearMask() {
-  const ctx = maskCanvasRef.value?.getContext('2d')
-  if (ctx && maskCanvasRef.value) ctx.clearRect(0, 0, maskCanvasRef.value.width, maskCanvasRef.value.height)
-}
-
-async function submitInpaint() {
-  if (!inpaintPrompt.value.trim()) {
-    ElMessage.warning('请描述涂抹区域的局部重绘内容')
-    return
-  }
+async function submitInpaint(payload: { maskFile: File; prompt: string }) {
   submittingInpaint.value = true
   try {
-    // 将 Canvas 涂抹蒙版真实导出为 PNG 并上传至租户资产库
-    let maskAssetId: number | undefined
-    if (maskCanvasRef.value) {
-      const blob = await new Promise<Blob | null>((resolve) => maskCanvasRef.value!.toBlob(resolve, 'image/png'))
-      if (blob) {
-        const maskFile = new File([blob], `inpaint_mask_${Date.now()}.png`, { type: 'image/png' })
-        const uploadedMask = await assetApi.upload(maskFile, 'upload')
-        maskAssetId = uploadedMask.id
-      }
-    }
+    const uploadedMask = await assetApi.upload(payload.maskFile, 'upload')
     const res = await generationApi.image({
       model_id: form.model_id,
-      title: `[局部重绘] ${inpaintPrompt.value.slice(0, 24)}`,
-      prompt: `基于原图进行局部重绘，仅修改指定蒙版区域：${inpaintPrompt.value}，保持未涂抹区域商品主体完全一致`,
+      title: `[局部重绘] ${payload.prompt.slice(0, 24)}`,
+      prompt: `基于原图进行局部重绘，仅修改指定蒙版区域：${payload.prompt}，保持未涂抹区域商品主体完全一致`,
       input_asset_ids: inpaintTarget.value?.asset_file_id ? [inpaintTarget.value.asset_file_id] : [],
-      mask_asset_id: maskAssetId,
+      mask_asset_id: uploadedMask.id,
       resolution: form.resolution,
       aspect_ratio: form.aspect_ratio,
       count: 1,
@@ -619,7 +573,7 @@ async function submitInpaint() {
     inpaintVisible.value = false
     activeTask.value = res.task
     startPolling(res.task.task_no)
-    ElMessage.success('局部重绘任务（含蒙版文件）已提交队列')
+    ElMessage.success('局部重绘任务（含高清蒙版文件）已提交队列')
     await authStore.fetchProfile()
   } finally {
     submittingInpaint.value = false
