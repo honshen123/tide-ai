@@ -818,4 +818,16 @@ class AdminController
         $res = (new \app\service\BillingService())->updateAdminChannel($id, $request->post());
         return ApiResponse::success($res, '支付渠道配置已更新');
     }
+
+    public function invoices(Request $request): Response
+    {
+        $status = $request->get('status') ? (string)$request->get('status') : null;
+        return ApiResponse::success((new \app\service\InvoiceService())->adminListInvoices($status));
+    }
+
+    public function reviewInvoice(Request $request, int $id): Response
+    {
+        $res = (new \app\service\InvoiceService())->adminReviewInvoice((int)$request->userId, $id, $request->post());
+        return ApiResponse::success($res, '开票申请处理完成');
+    }
 }

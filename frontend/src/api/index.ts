@@ -2,8 +2,13 @@ import { http, makeIdempotencyKey } from './http'
 
 export const authApi = {
   login: (data: { username: string; password: string }) => http.post('/auth/login', data) as Promise<any>,
-  register: (data: { username: string; email: string; password: string; company_name?: string; nickname?: string }) =>
+  register: (data: { username: string; email: string; password: string; company_name?: string; nickname?: string; invite_code?: string; verify_code?: string; agree_terms?: boolean }) =>
     http.post('/auth/register', data) as Promise<any>,
+  sendCode: (data: { email: string; purpose: 'register' | 'reset_password' }) =>
+    http.post('/auth/send-code', data) as Promise<any>,
+  resetPassword: (data: { email: string; verify_code: string; new_password: string }) =>
+    http.post('/auth/reset-password', data) as Promise<any>,
+  legalDocuments: () => http.get('/legal/documents') as Promise<any>,
   logout: () => http.post('/auth/logout') as Promise<any>,
   profile: () => http.get('/user/profile') as Promise<any>,
   updateProfile: (data: any) => http.put('/user/profile', data) as Promise<any>,
@@ -122,6 +127,8 @@ export const billingApi = {
   createRechargeOrder: (packageCode: string, channel?: string) =>
     http.post('/billing/recharge-orders', { package_code: packageCode, channel }) as Promise<any>,
   orders: () => http.get('/billing/orders') as Promise<any>,
+  invoices: () => http.get('/billing/invoices') as Promise<any[]>,
+  createInvoice: (data: any) => http.post('/billing/invoices', data) as Promise<any>,
   confirmSandbox: (orderNo: string) => http.post('/billing/sandbox-confirm', { order_no: orderNo }) as Promise<any>,
 }
 
@@ -151,6 +158,9 @@ export const adminApi = {
   savePlan: (data: any) => http.post('/admin/plans', data) as Promise<any>,
   orders: () => http.get('/admin/orders') as Promise<any>,
   refundOrder: (orderNo: string, reason: string) => http.post(`/admin/orders/${orderNo}/refund`, { reason }) as Promise<any>,
+  invoices: (status?: string) => http.get('/admin/invoices', { params: status ? { status } : {} }) as Promise<any[]>,
+  reviewInvoice: (id: number, data: { status: 'issued' | 'rejected'; invoice_code?: string; reject_reason?: string }) =>
+    http.put(`/admin/invoices/${id}`, data) as Promise<any>,
   assets: (params?: any) => http.get('/admin/assets', { params }) as Promise<any>,
   markViolation: (id: number, isViolation: number, reason: string) =>
     http.post(`/admin/assets/${id}/violation`, { is_violation: isViolation, violation_reason: reason }) as Promise<any>,

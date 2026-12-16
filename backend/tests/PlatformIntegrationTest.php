@@ -864,6 +864,175 @@ class PlatformIntegrationTest extends TestCase
         $this->assertSame('paid', $wxVerified['status']);
     }
 
+    public function testVerificationCodeRegisterResetPasswordLegalAndInvoices(): void
+    {
+        // 1. 公开服务协议与隐私政策接口
+        $legal = $this->jsonReq('GET', '/api/v1/legal/documents');
+        $this->assertSame(200, $legal['status']);
+        $this->assertNotEmpty($legal['body']['data']['terms']['content']);
+        $this->assertNotEmpty($legal['body']['data']['privacy']['content']);
+
+        // 2. 邮箱验证码注册（含冷却防刷、协议必选、错误码拦截、成功注册）
+        $suffix = substr(bin2hex(random_bytes(4)), 0, 8);
+        $email = "verify_{$suffix}@tide.test";
+        $username = "verify_{$suffix}";
+
+        $codeResp = $this->jsonReq('POST', '/api/v1/auth/send-code', [
+            'email'   => $email,
+            'purpose' => 'register',
+        ]);
+        $this->assertSame(200, $codeResp['status'], json_encode($codeResp['body']));
+        $code = (string)($codeResp['body']['data']['dev_preview_code'] ?? '');
+        $this->assertMatchesRegularExpression('/^\d{6}$/', $code);
+
+        // 60 秒冷却期内禁止重复发送
+        $cooldownResp = $this->jsonReq('POST', '/api/v1/auth/send-code', [
+            'email'   => $email,
+            'purpose' => 'register',
+        ]);
+        $this->assertSame(429, $cooldownResp['status']);
+
+        // 未同意服务协议拒绝注册
+        $noAgree = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'     => $username,
+            'email'        => $email,
+            'password'     => 'VerifyPass@123',
+            'company_name' => '验证码测试商家',
+            'verify_code'  => $code,
+            'agree_terms'  => false,
+        ]);
+        $this->assertSame(422, $noAgree['status']);
+
+        // 错误验证码拒绝注册
+        $badCode = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'     => $username,
+            'email'        => $email,
+            'password'     => 'VerifyPass@123',
+            'company_name' => '验证码测试商家',
+            'verify_code'  => '000000',
+            'agree_terms'  => true,
+        ]);
+        $this->assertSame(422, $badCode['status']);
+
+        // 正确验证码 + 同意协议注册成功
+        $regOk = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'     => $username,
+            'email'        => $email,
+            'password'     => 'VerifyPass@123',
+            'company_name' => '验证码测试商家',
+            'verify_code'  => $code,
+            'agree_terms'  => true,
+        ]);
+        $this->assertSame(201, $regOk['status'], json_encode($regOk['body']));
+        $oldToken = (string)$regOk['body']['data']['access_token'];
+
+        // 3. 忘记密码重置（强制注销旧会话 + 新密码可登录）
+        $resetCodeResp = $this->jsonReq('POST', '/api/v1/auth/send-code', [
+            'email'   => $email,
+            'purpose' => 'reset_password',
+        ]);
+        $this->assertSame(200, $resetCodeResp['status'], json_encode($resetCodeResp['body']));
+        $resetCode = (string)($resetCodeResp['body']['data']['dev_preview_code'] ?? '');
+        $this->assertMatchesRegularExpression('/^\d{6}$/', $resetCode);
+
+        $resetOk = $this->jsonReq('POST', '/api/v1/auth/reset-password', [
+            'email'        => $email,
+            'verify_code'  => $resetCode,
+            'new_password' => 'NewResetPass@456',
+        ]);
+        $this->assertSame(200, $resetOk['status'], json_encode($resetOk['body']));
+
+        // 旧 JWT 必须立即失效
+        $oldProfile = $this->jsonReq('GET', '/api/v1/user/profile', [], $oldToken);
+        $this->assertSame(401, $oldProfile['status']);
+
+        // 新密码登录成功
+        $relogin = $this->jsonReq('POST', '/api/v1/auth/login', [
+            'username' => $email,
+            'password' => 'NewResetPass@456',
+        ]);
+        $this->assertSame(200, $relogin['status']);
+
+        // 4. 商家电子发票申请（未支付拦截、跨租户隔离、防重复申请、管理员审核开票）
+        $ordResp = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', [
+            'package_code' => 'pack_500',
+            'channel'      => 'sandbox',
+        ], $this->merchantAToken);
+        $this->assertSame(201, $ordResp['status'], json_encode($ordResp['body']));
+        $orderNo = (string)$ordResp['body']['data']['order_no'];
+
+        // 未支付订单禁止开票
+        $unpaidInv = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'normal',
+            'title'          => '测试电商有限公司',
+            'receiver_email' => 'finance@tide.test',
+        ], $this->merchantAToken);
+        $this->assertSame(422, $unpaidInv['status']);
+
+        // 完成沙箱支付后申请开票
+        $payResp = $this->jsonReq('POST', '/api/v1/billing/sandbox-confirm', ['order_no' => $orderNo], $this->merchantAToken);
+        $this->assertSame(200, $payResp['status']);
+
+        // 商家 B 越权为商家 A 订单开票必须被拒绝
+        $crossInv = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'normal',
+            'title'          => '非法跨租户抬头',
+            'receiver_email' => 'bad@tide.test',
+        ], $this->merchantBToken);
+        $this->assertSame(404, $crossInv['status']);
+
+        // 商家 A 正常提交专票校验（缺税号与开户行被拦截）
+        $badSpecial = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'special',
+            'title'          => '星海跨境电商有限公司',
+            'receiver_email' => 'finance@tide.test',
+        ], $this->merchantAToken);
+        $this->assertSame(422, $badSpecial['status']);
+
+        // 商家 A 正常提交普票申请成功
+        $invOk = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'normal',
+            'title'          => '星海跨境电商有限公司',
+            'tax_id'         => '91440300MA5D00001X',
+            'receiver_email' => 'finance@tide.test',
+        ], $this->merchantAToken);
+        $this->assertSame(201, $invOk['status'], json_encode($invOk['body']));
+        $invoiceId = (int)$invOk['body']['data']['id'];
+        $this->assertSame('pending', $invOk['body']['data']['status']);
+
+        // 同一订单禁止重复提交开票
+        $dupInv = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'normal',
+            'title'          => '星海跨境电商有限公司',
+            'receiver_email' => 'finance@tide.test',
+        ], $this->merchantAToken);
+        $this->assertSame(409, $dupInv['status']);
+
+        // 管理员审核开票
+        $adminList = $this->jsonReq('GET', '/api/v1/admin/invoices?status=pending', [], $this->adminToken);
+        $this->assertSame(200, $adminList['status']);
+
+        $issued = $this->jsonReq('PUT', "/api/v1/admin/invoices/{$invoiceId}", [
+            'status'       => 'issued',
+            'invoice_code' => 'FP-20261216-0001',
+        ], $this->adminToken);
+        $this->assertSame(200, $issued['status'], json_encode($issued['body']));
+        $this->assertSame('issued', $issued['body']['data']['status']);
+        $this->assertSame('FP-20261216-0001', $issued['body']['data']['invoice_code']);
+
+        // 商家 A 查看开票列表可见已开票结果
+        $myInvs = $this->jsonReq('GET', '/api/v1/billing/invoices', [], $this->merchantAToken);
+        $this->assertSame(200, $myInvs['status']);
+        $found = array_values(array_filter($myInvs['body']['data'], fn($r) => (int)$r['id'] === $invoiceId));
+        $this->assertCount(1, $found);
+        $this->assertSame('issued', $found[0]['status']);
+    }
+
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
         for ($i = 0; $i < 25; $i++) {

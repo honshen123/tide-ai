@@ -298,23 +298,63 @@
       </div>
     </div>
 
-    <!-- 7. 套餐与支付订单 -->
-    <div v-else-if="tab === 'orders'" class="tide-card p-5 space-y-3">
-      <h3 class="text-base font-semibold">全平台支付交易与退款管理</h3>
-      <el-table :data="ordersData.payments || []" size="small" stripe>
-        <el-table-column prop="order_no" label="订单号" width="220" />
-        <el-table-column prop="tenant_name" label="商家" width="160" />
-        <el-table-column prop="order_type" label="类型" width="100" />
-        <el-table-column prop="amount" label="金额(¥)" width="100" />
-        <el-table-column prop="channel" label="渠道" width="90" />
-        <el-table-column prop="status" label="状态" width="100" />
-        <el-table-column prop="paid_at" label="支付时间" width="160" />
-        <el-table-column label="操作" width="110">
-          <template #default="{ row }">
-            <el-button v-if="row.status === 'succeeded'" text type="danger" size="small" @click="refundOrder(row.order_no)">退款</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+    <!-- 7. 套餐与支付订单 + 电子发票审核 -->
+    <div v-else-if="tab === 'orders'" class="space-y-4">
+      <div class="tide-card p-5 space-y-3">
+        <h3 class="text-base font-semibold">全平台支付交易与退款管理</h3>
+        <el-table :data="ordersData.payments || []" size="small" stripe>
+          <el-table-column prop="order_no" label="订单号" width="220" />
+          <el-table-column prop="tenant_name" label="商家" width="160" />
+          <el-table-column prop="order_type" label="类型" width="100" />
+          <el-table-column prop="amount" label="金额(¥)" width="100" />
+          <el-table-column prop="channel" label="渠道" width="90" />
+          <el-table-column prop="status" label="状态" width="100" />
+          <el-table-column prop="paid_at" label="支付时间" width="160" />
+          <el-table-column label="操作" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-button v-if="row.status === 'succeeded'" text type="danger" size="small" @click="refundOrder(row.order_no)">退款</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-base font-semibold">商家电子发票审核</h3>
+            <p class="text-xs text-[#9096A5]">审核通过后将自动发送站内通知并记录发票号码/链接</p>
+          </div>
+          <el-button size="small" @click="loadTab('orders')">刷新</el-button>
+        </div>
+        <el-table :data="adminInvoices" size="small" stripe empty-text="暂无商家开票申请">
+          <el-table-column prop="invoice_no" label="申请编号" width="190" />
+          <el-table-column prop="tenant_name" label="商家" width="140" />
+          <el-table-column prop="order_no" label="关联订单" width="200" />
+          <el-table-column prop="amount" label="金额(¥)" width="90" />
+          <el-table-column label="类型" width="90">
+            <template #default="{ row }">{{ row.invoice_type === 'special' ? '专票' : '普票' }}</template>
+          </el-table-column>
+          <el-table-column prop="title" label="发票抬头" min-width="150" />
+          <el-table-column prop="tax_id" label="税号" width="160" />
+          <el-table-column prop="receiver_email" label="收票邮箱" width="160" />
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag :type="row.status === 'issued' ? 'success' : row.status === 'rejected' ? 'danger' : 'warning'" size="small">
+                {{ row.status === 'issued' ? '已开票' : row.status === 'rejected' ? '已驳回' : '待审核' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="150" fixed="right">
+            <template #default="{ row }">
+              <template v-if="row.status === 'pending'">
+                <el-button text type="primary" size="small" @click="handleReviewInvoice(row, 'issued')">开票</el-button>
+                <el-button text type="danger" size="small" @click="handleReviewInvoice(row, 'rejected')">驳回</el-button>
+              </template>
+              <span v-else class="text-xs text-[#9096A5]">{{ row.invoice_code || row.reject_reason || '已处理' }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
     </div>
 
     <!-- 8. 支付渠道配置 -->
@@ -663,6 +703,7 @@ const platformTasks = ref<any[]>([])
 const queueMonitor = ref<any>({ pending_in_redis: 0, dead_letter_size: 0, workers: [] })
 const creditsData = ref<any>({ accounts: [], transactions: [] })
 const ordersData = ref<any>({ payments: [] })
+const adminInvoices = ref<any[]>([])
 const settingsData = ref<any>({ configs: [], operation_logs: [] })
 const paymentChannels = ref<any[]>([])
 const testingModelId = ref<number | null>(null)
@@ -737,7 +778,9 @@ async function loadTab(name: string | number) {
   } else if (t === 'credits') {
     creditsData.value = await adminApi.credits()
   } else if (t === 'orders') {
-    ordersData.value = await adminApi.orders()
+    const [ord, invs] = await Promise.all([adminApi.orders(), adminApi.invoices()])
+    ordersData.value = ord
+    adminInvoices.value = invs || []
   } else if (t === 'payments') {
     paymentChannels.value = await adminApi.paymentChannels()
   } else if (t === 'settings') {
@@ -934,6 +977,19 @@ async function refundOrder(orderNo: string) {
   const { value } = await ElMessageBox.prompt('请输入退款原因', '订单退款审核')
   await adminApi.refundOrder(orderNo, value || '管理员审核退款')
   ElMessage.success('退款已完成')
+  loadTab('orders')
+}
+
+async function handleReviewInvoice(row: any, status: 'issued' | 'rejected') {
+  if (status === 'issued') {
+    const { value } = await ElMessageBox.prompt('请输入已开具的电子发票号码或下载链接', `开具发票 - ${row.invoice_no}`)
+    await adminApi.reviewInvoice(row.id, { status: 'issued', invoice_code: value })
+    ElMessage.success('已标记为已开票并通知商家')
+  } else {
+    const { value } = await ElMessageBox.prompt('请输入驳回原因（商家修正后可重新申请）', `驳回开票 - ${row.invoice_no}`)
+    await adminApi.reviewInvoice(row.id, { status: 'rejected', reject_reason: value })
+    ElMessage.success('已驳回该开票申请')
+  }
   loadTab('orders')
 }
 

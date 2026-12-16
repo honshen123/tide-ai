@@ -21,6 +21,7 @@ Route::group('api/v1', function () {
     Route::get('health', 'api.InternalController/health');
     Route::get('openapi.json', 'api.InternalController/openapi');
     Route::get('dicts', 'api.AuthController/dicts');
+    Route::get('legal/documents', 'api.AuthController/legalDocuments');
     Route::get('billing/plans', 'api.BillingController/plans');
     Route::post('payment/callback', 'api.BillingController/paymentCallback');
     Route::post('payment/stripe/webhook', 'api.BillingController/stripeCallback');
@@ -33,6 +34,10 @@ Route::group('api/v1', function () {
     Route::get('tasks/stream', 'api.TaskController/stream');
 
     // 认证接口（防暴力限流）
+    Route::post('auth/send-code', 'api.AuthController/sendCode')
+        ->middleware(RateLimitMiddleware::class, ['send_code', 8, 60]);
+    Route::post('auth/reset-password', 'api.AuthController/resetPassword')
+        ->middleware(RateLimitMiddleware::class, ['reset_password', 8, 300]);
     Route::post('auth/register', 'api.AuthController/register')
         ->middleware(RateLimitMiddleware::class, ['register', 15, 60]);
     Route::post('auth/login', 'api.AuthController/login')
@@ -130,6 +135,8 @@ Route::group('api/v1', function () {
         Route::post('billing/membership-orders', 'api.BillingController/createMembershipOrder')->middleware(RateLimitMiddleware::class, ['membership-order', 30, 60])->middleware(RbacMiddleware::class, 'workspace:billing');
         Route::post('billing/recharge-orders', 'api.BillingController/createRechargeOrder')->middleware(RateLimitMiddleware::class, ['recharge-order', 30, 60])->middleware(RbacMiddleware::class, 'workspace:billing');
         Route::get('billing/orders', 'api.BillingController/orders');
+        Route::get('billing/invoices', 'api.BillingController/invoices');
+        Route::post('billing/invoices', 'api.BillingController/createInvoice')->middleware(RbacMiddleware::class, 'workspace:billing');
         Route::post('billing/sandbox-confirm', 'api.BillingController/confirmSandbox');
 
         // AI 模型只读列表与管理员测试（精确权限 admin:model:manage）
@@ -201,6 +208,10 @@ Route::group('api/v1', function () {
                 ->middleware(RbacMiddleware::class, 'admin:order:refund');
             Route::get('orders', 'admin.AdminController/orders')
                 ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::get('invoices', 'admin.AdminController/invoices')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::put('invoices/:id', 'admin.AdminController/reviewInvoice')
+                ->middleware(RbacMiddleware::class, 'admin:order:refund');
             Route::post('orders/:orderNo/refund', 'admin.AdminController/refundOrder')
                 ->middleware(RbacMiddleware::class, 'admin:order:refund');
 

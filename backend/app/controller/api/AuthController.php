@@ -23,6 +23,34 @@ class AuthController
         return ApiResponse::success($data, '注册成功', 201);
     }
 
+    public function sendCode(Request $request): Response
+    {
+        $service = new AuthService();
+        $data = $service->sendVerificationCode(
+            (string)$request->post('email', ''),
+            (string)$request->post('purpose', 'register'),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($data, '验证码已发送');
+    }
+
+    public function resetPassword(Request $request): Response
+    {
+        $service = new AuthService();
+        $data = $service->resetPassword(
+            (string)$request->post('email', ''),
+            (string)$request->post('verify_code', ''),
+            (string)$request->post('new_password', ''),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($data, '密码已重置，请使用新密码登录');
+    }
+
+    public function legalDocuments(): Response
+    {
+        return ApiResponse::success((new AuthService())->legalDocuments());
+    }
+
     public function login(Request $request): Response
     {
         $service = new AuthService();

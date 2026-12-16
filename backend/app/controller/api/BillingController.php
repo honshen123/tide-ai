@@ -110,4 +110,20 @@ class BillingController
         $res = (new BillingService())->handlePaymentCallback($rawBody, $sig);
         return ApiResponse::success($res);
     }
+
+    public function invoices(Request $request): Response
+    {
+        $items = (new \app\service\InvoiceService())->listTenantInvoices((int)$request->tenantId);
+        return ApiResponse::success($items);
+    }
+
+    public function createInvoice(Request $request): Response
+    {
+        $item = (new \app\service\InvoiceService())->createInvoiceRequest(
+            (int)$request->tenantId,
+            (int)$request->userId,
+            $request->post()
+        );
+        return ApiResponse::success($item, '开票申请已提交，预计 1-3 个工作日内开具电子发票', 201);
+    }
 }

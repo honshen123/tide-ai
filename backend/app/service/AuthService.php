@@ -30,6 +30,9 @@ class AuthService
         if (strlen($password) < 8) {
             throw new BizException('密码长度不能少于 8 位', 42212, 422);
         }
+        if (array_key_exists('agree_terms', $input) && !$input['agree_terms']) {
+            throw new BizException('请先阅读并同意《用户服务协议》和《隐私政策》', 42218, 422);
+        }
         if ($companyName === '') {
             $companyName = $username . ' 商家工作空间';
         }
@@ -45,6 +48,15 @@ class AuthService
         }
         if (Db::name('sys_user')->where('email', $email)->find()) {
             throw new BizException('该邮箱已被注册', 40902, 409);
+        }
+
+        $verifyCode = trim((string)($input['verify_code'] ?? ''));
+        $requireVerifyCfg = (string)(Db::name('system_config')->where('config_key', 'require_register_verification')->value('config_value') ?? '0');
+        $mustVerify = \app\common\SecurityConfig::isProduction()
+            || in_array(strtolower($requireVerifyCfg), ['1', 'true', 'yes'], true)
+            || $verifyCode !== '';
+        if ($mustVerify) {
+            $this->verifyAndConsumeCode($email, 'register', $verifyCode);
         }
 
         $inviteCode = trim((string)($input['invite_code'] ?? ''));
@@ -380,6 +392,190 @@ class AuthService
             'checked_in_today' => ($user['last_checkin_date'] ?? '') === date('Y-m-d'),
             'password_change_required' => \app\common\SecurityConfig::isProduction() && (int)($user['must_change_password'] ?? 0) === 1,
             'checkin_enabled' => !\app\common\SecurityConfig::isProduction(),
+        ];
+    }
+
+    public function sendVerificationCode(string $email, string $purpose, string $ip): array
+    {
+        $email = strtolower(trim($email));
+        $purpose = trim($purpose);
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new BizException('请输入有效的邮箱地址', 42211, 422);
+        }
+        if (!in_array($purpose, ['register', 'reset_password'], true)) {
+            throw new BizException('不支持的验证码用途', 42219, 422);
+        }
+
+        $existing = Db::name('sys_user')->where('email', $email)->find();
+        if ($purpose === 'register' && $existing) {
+            throw new BizException('该邮箱已被注册，请直接登录或找回密码', 40902, 409);
+        }
+        if ($purpose === 'reset_password' && !$existing) {
+            throw new BizException('该邮箱尚未注册账号', 40405, 404);
+        }
+
+        // 60 秒发送冷却限制（基于邮箱 + 用途）
+        $recent = Db::name('auth_verification_code')
+            ->where('target', $email)
+            ->where('purpose', $purpose)
+            ->where('created_at', '>=', date('Y-m-d H:i:s', time() - 60))
+            ->order('id', 'desc')
+            ->find();
+        if ($recent) {
+            throw new BizException('验证码发送过于频繁，请 60 秒后再试', 42910, 429);
+        }
+
+        $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $secret = EnvLoader::get('JWT_SECRET', 'tide-ai-verify-secret');
+        $codeHash = hash_hmac('sha256', "{$email}|{$purpose}|{$code}", $secret);
+        $ttlSeconds = 600;
+        $now = date('Y-m-d H:i:s');
+        $expiresAt = date('Y-m-d H:i:s', time() + $ttlSeconds);
+
+        // 检查是否配置了真实邮件通道
+        $smtpHost = trim((string)EnvLoader::get('SMTP_HOST', ''));
+        $deliveryChannel = 'dev_console';
+        if ($smtpHost !== '') {
+            $deliveryChannel = 'smtp';
+            // 生产或已配置 SMTP 时尝试通过邮件通道发送
+            $subject = $purpose === 'register' ? '【TIDE 潮汐 AI】商家注册验证码' : '【TIDE 潮汐 AI】密码重置验证码';
+            $body = "您的验证码为：{$code}，10 分钟内有效，请勿泄露给他人。";
+            @mail($email, $subject, $body, 'Content-Type: text/plain; charset=UTF-8');
+        } elseif (\app\common\SecurityConfig::isProduction()) {
+            throw new BizException('生产环境尚未配置邮件发送服务（SMTP_HOST），请联系管理员配置', 50310, 503);
+        }
+
+        Db::name('auth_verification_code')->insert([
+            'target'     => $email,
+            'purpose'    => $purpose,
+            'code_hash'  => $codeHash,
+            'attempts'   => 0,
+            'ip'         => $ip,
+            'expires_at' => $expiresAt,
+            'created_at' => $now,
+        ]);
+
+        $resp = [
+            'email'            => $email,
+            'purpose'          => $purpose,
+            'expires_in'       => $ttlSeconds,
+            'cooldown_seconds' => 60,
+            'delivery_channel' => $deliveryChannel,
+        ];
+        if (!\app\common\SecurityConfig::isProduction() && $deliveryChannel === 'dev_console') {
+            $resp['dev_preview_code'] = $code;
+        }
+        return $resp;
+    }
+
+    public function verifyAndConsumeCode(string $email, string $purpose, string $code): void
+    {
+        $email = strtolower(trim($email));
+        $code = trim($code);
+        if (!preg_match('/^\d{6}$/', $code)) {
+            throw new BizException('请输入 6 位数字验证码', 42220, 422);
+        }
+
+        $record = Db::name('auth_verification_code')
+            ->where('target', $email)
+            ->where('purpose', $purpose)
+            ->whereNull('used_at')
+            ->order('id', 'desc')
+            ->find();
+
+        if (!$record) {
+            throw new BizException('验证码不存在或已失效，请重新获取', 42221, 422);
+        }
+        if (strtotime((string)$record['expires_at']) < time()) {
+            throw new BizException('验证码已过期，请重新获取', 42222, 422);
+        }
+        if ((int)$record['attempts'] >= 5) {
+            throw new BizException('验证码错误次数过多，请重新获取', 42223, 422);
+        }
+
+        $secret = EnvLoader::get('JWT_SECRET', 'tide-ai-verify-secret');
+        $expected = hash_hmac('sha256', "{$email}|{$purpose}|{$code}", $secret);
+        if (!hash_equals((string)$record['code_hash'], $expected)) {
+            Db::name('auth_verification_code')->where('id', $record['id'])->inc('attempts')->update();
+            throw new BizException('验证码不正确', 42224, 422);
+        }
+
+        $affected = Db::name('auth_verification_code')
+            ->where('id', $record['id'])
+            ->whereNull('used_at')
+            ->update(['used_at' => date('Y-m-d H:i:s')]);
+        if ($affected === 0) {
+            throw new BizException('验证码已被使用，请重新获取', 42225, 422);
+        }
+    }
+
+    public function resetPassword(string $email, string $code, string $newPassword, string $ip): array
+    {
+        $email = strtolower(trim($email));
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new BizException('请输入有效的邮箱地址', 42211, 422);
+        }
+        $minLen = \app\common\SecurityConfig::isProduction() ? 12 : 8;
+        if (strlen($newPassword) < $minLen) {
+            throw new BizException("新密码长度不能少于 {$minLen} 位", 42216, 422);
+        }
+
+        $user = Db::name('sys_user')->where('email', $email)->find();
+        if (!$user) {
+            throw new BizException('该邮箱尚未注册账号', 40405, 404);
+        }
+        if ((int)$user['status'] !== 1) {
+            throw new BizException('账号已被禁用，请联系平台管理员', 40302, 403);
+        }
+
+        $this->verifyAndConsumeCode($email, 'reset_password', $code);
+
+        $now = date('Y-m-d H:i:s');
+        Db::name('sys_user')->where('id', $user['id'])->update([
+            'password_hash'        => password_hash($newPassword, PASSWORD_BCRYPT),
+            'must_change_password' => 0,
+            'updated_at'           => $now,
+        ]);
+
+        // 密码重置后强制注销该账号所有历史在线会话
+        $this->revokeAllUserSessions((int)$user['id']);
+
+        Db::name('sys_operation_log')->insert([
+            'tenant_id'   => (int)$user['tenant_id'],
+            'user_id'     => (int)$user['id'],
+            'module'      => 'auth',
+            'action'      => 'reset_password',
+            'method'      => 'POST',
+            'path'        => '/api/v1/auth/reset-password',
+            'ip'          => $ip,
+            'params_json' => json_encode(['email' => $email], JSON_UNESCAPED_UNICODE),
+            'status_code' => 200,
+            'created_at'  => $now,
+        ]);
+
+        return ['reset' => true, 'email' => $email];
+    }
+
+    public function legalDocuments(): array
+    {
+        return [
+            'version'    => '2026.12',
+            'updated_at' => '2026-12-16',
+            'terms'      => [
+                'title'   => 'TIDE 潮汐 AI 电商内容工作台用户服务协议',
+                'content' => "1. 服务说明：TIDE 潮汐 AI 为电商商家提供基于人工智能的商品视觉素材生成、套图制作、详情长图、SKU 批量图及素材管理等 SaaS 技术服务。\n"
+                    . "2. 账号与安全：商家应使用真实有效邮箱注册并妥善保管账号密码，因账号泄露或团队成员越权操作造成的损失由商家自行承担。\n"
+                    . "3. 积分与计费：平台采用积分预冻结、任务完成后按实际成功结果结算的计费规则；生成失败的子任务对应积分自动退回可用余额。套餐与充值积分一经消耗不支持无理由现金退款，已支付订单可在【套餐与积分】中申请电子发票。\n"
+                    . "4. 内容合规与版权：商家承诺上传的商品原图及参考素材拥有合法著作权或商业授权，不得上传违法违规、侵权或未经授权的第三方品牌标识；AI 生成内容仅供合法电商经营使用，商家应在使用前人工核验商品参数与广告合规性。\n"
+                    . "5. 服务保障：平台将持续优化模型路由与队列稳定性，因上游 AI 供应商限流或不可抗力导致的任务失败，平台将按规则全额退还对应积分。",
+            ],
+            'privacy'    => [
+                'title'   => 'TIDE 潮汐 AI 隐私保护政策',
+                'content' => "1. 信息收集：为提供注册登录、安全风控、开票与账单服务，我们会收集您的用户名、邮箱、企业/店铺名称、登录 IP 与设备会话信息。\n"
+                    . "2. 商业素材隔离：平台严格实行多租户数据隔离机制，商家上传的原始商品素材默认私有存储，仅限所属租户成员通过鉴权短时凭证访问，不会向其他商家公开或共享。\n"
+                    . "3. 密码与密钥安全：用户密码采用 Bcrypt 单向加盐存储，验证码仅存储加密摘要，第三方模型与支付密钥在服务端加密管理。\n"
+                    . "4. 会话与注销：您可随时在【设备管理】查看在线终端并强制下线异常设备，或联系平台管理员导出/删除您的租户数据。",
+            ],
         ];
     }
 

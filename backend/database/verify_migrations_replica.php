@@ -68,6 +68,7 @@ try {
         "{$base}/migrations/20261218_payment_channels.sql",
         "{$base}/migrations/20261219_v12_commercial.sql",
         "{$base}/migrations/20261220_v131_visual_catalog.sql",
+        "{$base}/migrations/20261221_v132_auth_invoice.sql",
     ];
     foreach ($migrations as $mf) {
         $runSql($pdo, $mf);
