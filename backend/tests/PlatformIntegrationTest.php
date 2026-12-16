@@ -830,6 +830,90 @@ class PlatformIntegrationTest extends TestCase
         $this->assertSame(200, $this->jsonReq('DELETE', "/api/v1/admin/roles/{$roleId}", [], $this->adminToken)['status']);
     }
 
+    /** 真实支付网关协议密码学验证：Stripe-Signature / 支付宝 RSA2 下单与验签 / 微信支付 V3 RSA+AEAD_AES_256_GCM */
+    public function testRealPaymentGatewayProtocolsStripeAlipayWechat(): void
+    {
+        // 1. Stripe Webhook 官方 Stripe-Signature (t=...,v1=...) 验签与过期拦截
+        $stripeGw = new \app\service\payment\StripeCheckoutGateway();
+        $whSecret = 'whsec_test_' . bin2hex(random_bytes(8));
+        $stripeBody = json_encode([
+            'type' => 'checkout.session.completed',
+            'data' => ['object' => ['id' => 'cs_test_1', 'client_reference_id' => 'RORD_STR_01', 'payment_intent' => 'pi_123', 'payment_status' => 'paid']],
+        ]);
+        $ts = (string)time();
+        $v1 = hash_hmac('sha256', "{$ts}.{$stripeBody}", $whSecret);
+        $parsed = $stripeGw->verifyCallback($stripeBody, ['stripe-signature' => "t={$ts},v1={$v1}"], ['extra_config_json' => '{}'], $whSecret);
+        $this->assertSame('RORD_STR_01', $parsed['order_no']);
+        $this->assertSame('paid', $parsed['status']);
+
+        // 过期时间戳 (600s 前) 必须抛出 401
+        $oldTs = (string)(time() - 600);
+        $oldV1 = hash_hmac('sha256', "{$oldTs}.{$stripeBody}", $whSecret);
+        try {
+            $stripeGw->verifyCallback($stripeBody, ['stripe-signature' => "t={$oldTs},v1={$oldV1}"], ['extra_config_json' => '{}'], $whSecret);
+            $this->fail('Expired Stripe-Signature should be rejected');
+        } catch (\app\common\BizException $e) {
+            $this->assertSame(401, $e->getHttpStatus());
+        }
+
+        // 2. 支付宝 RSA2 真实非对称密钥下单签名与回调验签（兼容 Windows PHP 无默认 OPENSSL_CONF）
+        $sslArgs = ['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA];
+        $resKey = @openssl_pkey_new($sslArgs);
+        $tmpSslCfg = null;
+        if ($resKey === false) {
+            $tmpSslCfg = tempnam(sys_get_temp_dir(), 'tide_ssl_');
+            file_put_contents($tmpSslCfg, "[req]\ndistinguished_name=dn\n[dn]\n");
+            $sslArgs['config'] = $tmpSslCfg;
+            $resKey = openssl_pkey_new($sslArgs);
+        }
+        $this->assertNotFalse($resKey);
+        openssl_pkey_export($resKey, $privPem, null, $sslArgs);
+        $pubPem = openssl_pkey_get_details($resKey)['key'];
+        if ($tmpSslCfg) {
+            @unlink($tmpSslCfg);
+        }
+
+        $aliGw = new \app\service\payment\AlipayRsa2Gateway();
+        $aliCh = ['app_id' => '2026000000000001', 'public_key' => $pubPem, 'notify_url' => 'https://tide.example.com/api/v1/payment/callback/alipay', 'extra_config_json' => '{}'];
+        $checkout = $aliGw->createCheckout(['order_no' => 'RORD_ALI_01', 'amount' => 49.00, 'title' => 'TIDE 积分包'], $aliCh, $privPem);
+        $this->assertSame('redirect', $checkout['checkout_mode']);
+        $this->assertStringContainsString('openapi.alipay.com/gateway.do', $checkout['checkout_url']);
+        $this->assertStringContainsString('sign=', $checkout['checkout_url']);
+
+        $aliNotify = ['out_trade_no' => 'RORD_ALI_01', 'trade_no' => '202612162200140001', 'trade_status' => 'TRADE_SUCCESS', 'total_amount' => '49.00'];
+        $signStr = \app\service\payment\AlipayRsa2Gateway::buildSignString($aliNotify);
+        openssl_sign($signStr, $aliSigBin, $resKey, OPENSSL_ALGO_SHA256);
+        $aliNotify['sign'] = base64_encode($aliSigBin);
+        $aliNotify['sign_type'] = 'RSA2';
+        $aliVerified = $aliGw->verifyCallback(http_build_query($aliNotify), [], $aliCh, $privPem);
+        $this->assertSame('RORD_ALI_01', $aliVerified['order_no']);
+        $this->assertSame('paid', $aliVerified['status']);
+
+        // 3. 微信支付 V3 RSA 平台验签 + AEAD_AES_256_GCM 回调资源解密
+        $wxGw = new \app\service\payment\WechatV3Gateway();
+        $apiV3Key = str_repeat('K', 32); // 32 字节 APIv3 密钥
+        $nonce = '1234567890ab'; // 12 字节 GCM nonce
+        $aad = 'transaction';
+        $plainJson = json_encode(['out_trade_no' => 'RORD_WX_01', 'transaction_id' => '4200001999', 'trade_state' => 'SUCCESS']);
+        $tag = '';
+        $ct = openssl_encrypt($plainJson, 'aes-256-gcm', $apiV3Key, OPENSSL_RAW_DATA, $nonce, $tag, $aad);
+        $wxBody = json_encode([
+            'event_type' => 'TRANSACTION.SUCCESS',
+            'resource'   => ['ciphertext' => base64_encode($ct . $tag), 'nonce' => $nonce, 'associated_data' => $aad],
+        ]);
+        $wxTs = (string)time();
+        $wxNonce = 'nonce_wx_123';
+        openssl_sign("{$wxTs}\n{$wxNonce}\n{$wxBody}\n", $wxSigBin, $resKey, OPENSSL_ALGO_SHA256);
+        $wxVerified = $wxGw->verifyCallback(
+            $wxBody,
+            ['wechatpay-timestamp' => $wxTs, 'wechatpay-nonce' => $wxNonce, 'wechatpay-signature' => base64_encode($wxSigBin)],
+            ['public_key' => $pubPem],
+            $apiV3Key
+        );
+        $this->assertSame('RORD_WX_01', $wxVerified['order_no']);
+        $this->assertSame('paid', $wxVerified['status']);
+    }
+
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
         for ($i = 0; $i < 25; $i++) {

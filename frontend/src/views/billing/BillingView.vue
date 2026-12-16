@@ -135,10 +135,17 @@
           <div class="flex justify-between"><span class="text-[#9096A5]">购买项目</span><span class="font-semibold">{{ pendingOrder.title }}</span></div>
           <div class="flex justify-between"><span class="text-[#9096A5]">应付金额</span><span class="text-lg font-bold text-[#405CFF]">¥{{ pendingOrder.amount }}</span></div>
         </div>
+        <div v-if="pendingOrder.qr_code_url" class="p-3 rounded-xl bg-white border border-[#DCE3FF] text-xs space-y-1">
+          <div class="font-semibold text-[#3E5BFF]">微信支付 Native 二维码链接（code_url）：</div>
+          <div class="break-all font-mono text-[11px] text-[#20232B]">{{ pendingOrder.qr_code_url }}</div>
+        </div>
         <el-alert type="info" show-icon :closable="false" :title="pendingOrder.sandbox_note" />
       </div>
       <template #footer>
         <el-button @click="payDialogVisible = false">关闭</el-button>
+        <el-button v-if="pendingOrder?.checkout_url" type="primary" @click="openGatewayCheckout(pendingOrder.checkout_url)">
+          前往 {{ pendingOrder.channel_name }} 完成付款
+        </el-button>
         <el-button v-if="pendingOrder?.confirm_supported" type="primary" :loading="confirmingPay" @click="confirmSandboxPay">
           完成沙箱签名回调并入账
         </el-button>
@@ -201,6 +208,10 @@ async function buyPlan(plan: any) {
 async function buyRecharge(code: string) {
   pendingOrder.value = await billingApi.createRechargeOrder(code, selectedChannel.value || undefined)
   payDialogVisible.value = true
+}
+
+function openGatewayCheckout(url: string) {
+  window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 async function confirmSandboxPay() {

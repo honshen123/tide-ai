@@ -84,13 +84,20 @@ class BillingController
     }
 
     /**
-     * 外部支付渠道异步回调（HMAC-SHA256 验签，无须登录态）
+     * 外部支付渠道异步回调（支持 Stripe / 支付宝 RSA2 / 微信支付 V3 / 沙箱 HMAC 验签，无须登录态）
      */
-    public function paymentCallback(Request $request): Response
+    public function paymentCallback(Request $request, string $channel = ''): Response
     {
         $rawBody = $request->getInput();
         $sig = (string)$request->header('x-tide-signature', '');
-        $res = (new BillingService())->handlePaymentCallback($rawBody, $sig);
+        $headers = [
+            'x-tide-signature'    => $sig,
+            'stripe-signature'    => (string)$request->header('stripe-signature', ''),
+            'wechatpay-signature' => (string)$request->header('wechatpay-signature', ''),
+            'wechatpay-timestamp' => (string)$request->header('wechatpay-timestamp', ''),
+            'wechatpay-nonce'     => (string)$request->header('wechatpay-nonce', ''),
+        ];
+        $res = (new BillingService())->handlePaymentCallback($rawBody, $sig, $headers, $channel !== '' ? $channel : null);
         return ApiResponse::success($res);
     }
 }

@@ -22,6 +22,7 @@ Route::group('api/v1', function () {
     Route::get('openapi.json', 'api.InternalController/openapi');
     Route::get('dicts', 'api.AuthController/dicts');
     Route::get('billing/plans', 'api.BillingController/plans');
+    Route::post('payment/callback/:channel', 'api.BillingController/paymentCallback');
     Route::post('payment/callback', 'api.BillingController/paymentCallback');
     Route::post('internal/worker/callback', 'api.InternalController/workerCallback');
     Route::post('internal/worker/heartbeat', 'api.InternalController/workerHeartbeat');

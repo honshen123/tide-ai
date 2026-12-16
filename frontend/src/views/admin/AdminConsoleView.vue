@@ -58,7 +58,7 @@
             <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="260">
+        <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button text size="small" type="info" @click="openTenantDetail(row.id)">详情</el-button>
             <el-button text size="small" type="primary" @click="openTenantEdit(row)">编辑</el-button>
@@ -99,7 +99,7 @@
             <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '正常' : '禁用' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="230">
+        <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
             <el-button text size="small" type="info" @click="openUserDetail(row.id)">查看</el-button>
             <el-button text size="small" type="primary" @click="openUserEdit(row)">编辑</el-button>
@@ -145,7 +145,7 @@
             <el-tag size="small" :type="row.status === 1 ? 'success' : 'danger'">{{ row.status === 1 ? '启用' : '禁用' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="190">
+        <el-table-column label="操作" width="170" fixed="right">
           <template #default="{ row }">
             <el-button text size="small" type="primary" @click="openRoleEdit(row)">编辑 / 授权</el-button>
             <el-button v-if="!row.is_system" text size="small" type="danger" @click="removeRole(row)">删除</el-button>
@@ -338,7 +338,7 @@
             <el-tag v-if="row.is_default" size="small" type="primary" class="ml-1">默认</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="110">
+        <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="primary" plain @click="openChannelEdit(row)">配置</el-button>
           </template>

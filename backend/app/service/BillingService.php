@@ -7,6 +7,10 @@ use app\common\BizException;
 use app\common\Crypto;
 use app\common\EnvLoader;
 use app\common\IdGenerator;
+use app\service\payment\AlipayRsa2Gateway;
+use app\service\payment\PaymentGatewayInterface;
+use app\service\payment\StripeCheckoutGateway;
+use app\service\payment\WechatV3Gateway;
 use think\facade\Db;
 
 class BillingService
@@ -236,27 +240,53 @@ class BillingService
     }
 
     /**
-     * 验签支付异步回调（按订单对应后台支付渠道动态加载密钥进行 HMAC-SHA256 验签 + 幂等防重复到账）
+     * 验签支付异步回调（支持 Stripe-Signature / 支付宝 RSA2 / 微信支付 V3 AEAD-AES-256-GCM / 沙箱 HMAC-SHA256）
      */
-    public function handlePaymentCallback(string $rawBody, string $signature): array
+    public function handlePaymentCallback(string $rawBody, string $signature, array $headers = [], ?string $channelHint = null): array
     {
-        $payload = json_decode($rawBody, true);
-        if (!is_array($payload) || empty($payload['order_no'])) {
-            throw new BizException('支付回调参数无效', 42295, 422);
+        $normHeaders = [];
+        foreach ($headers as $k => $v) {
+            $normHeaders[strtolower((string)$k)] = is_array($v) ? (string)($v[0] ?? '') : (string)$v;
+        }
+        if ($signature !== '' && empty($normHeaders['x-tide-signature'])) {
+            $normHeaders['x-tide-signature'] = $signature;
         }
 
-        $orderNo = (string)$payload['order_no'];
-        $paymentPre = Db::name('payment_transaction')->where('order_no', $orderNo)->find();
-        if (!$paymentPre) {
-            throw new BizException("支付订单 {$orderNo} 不存在", 40445, 404);
+        $channelCode = $channelHint ? strtolower(trim($channelHint)) : '';
+        $parsedPre = json_decode($rawBody, true);
+        if ($channelCode === '' && is_array($parsedPre) && !empty($parsedPre['order_no'])) {
+            $pRow = Db::name('payment_transaction')->where('order_no', (string)$parsedPre['order_no'])->find();
+            if (!$pRow) {
+                throw new BizException("支付订单 {$parsedPre['order_no']} 不存在", 40445, 404);
+            }
+            $channelCode = (string)$pRow['channel'];
+        }
+        if ($channelCode === '') {
+            $channelCode = 'sandbox';
         }
 
-        $secret = $this->resolveChannelSecret((string)$paymentPre['channel']);
-        if (!Crypto::verifyHmac($rawBody, $signature, $secret)) {
-            throw new BizException('支付回调签名验证失败，拒绝入账', 40195, 401);
+        $channel = Db::name('payment_channel')->where('code', $channelCode)->find();
+        $secret = $this->resolveChannelSecret($channelCode);
+        $gateway = $this->resolveGateway((string)($channel['driver'] ?? 'sandbox'));
+
+        if ($gateway !== null && $channel !== null) {
+            $verified = $gateway->verifyCallback($rawBody, $normHeaders, $channel, $secret);
+            $orderNo = $verified['order_no'];
+            $channelTradeNo = $verified['channel_trade_no'];
+            $cbStatus = $verified['status'];
+            $payload = $verified['raw_payload'];
+        } else {
+            if (!Crypto::verifyHmac($rawBody, (string)($normHeaders['x-tide-signature'] ?? ''), $secret)) {
+                throw new BizException('支付回调签名验证失败，拒绝入账', 40195, 401);
+            }
+            if (!is_array($parsedPre) || empty($parsedPre['order_no'])) {
+                throw new BizException('支付回调参数无效', 42295, 422);
+            }
+            $orderNo = (string)$parsedPre['order_no'];
+            $channelTradeNo = (string)($parsedPre['channel_trade_no'] ?? ('SBX_' . bin2hex(random_bytes(6))));
+            $cbStatus = strtolower(trim((string)($parsedPre['status'] ?? 'paid')));
+            $payload = $parsedPre;
         }
-        $channelTradeNo = (string)($payload['channel_trade_no'] ?? ('SBX_' . bin2hex(random_bytes(6))));
-        $cbStatus = strtolower(trim((string)($payload['status'] ?? 'paid')));
 
         return Db::transaction(function () use ($orderNo, $channelTradeNo, $payload, $cbStatus) {
             $payment = Db::name('payment_transaction')->where('order_no', $orderNo)->lock(true)->find();
@@ -411,10 +441,20 @@ class BillingService
         throw new BizException("支付渠道 [{$channelCode}] 尚未配置回调验签密钥", 50341, 503);
     }
 
+    private function resolveGateway(string $driver): ?PaymentGatewayInterface
+    {
+        return match ($driver) {
+            'stripe_checkout' => new StripeCheckoutGateway(),
+            'alipay_rsa2'     => new AlipayRsa2Gateway(),
+            'wechat_v3'       => new WechatV3Gateway(),
+            default           => null,
+        };
+    }
+
     private function buildCheckoutResponse(string $orderNo, string $paymentNo, string $orderType, float $amount, string $title, array $channel): array
     {
         $isSandbox = (int)$channel['is_sandbox'] === 1;
-        return [
+        $base = [
             'order_no'          => $orderNo,
             'payment_no'        => $paymentNo,
             'order_type'        => $orderType,
@@ -425,11 +465,25 @@ class BillingService
             'driver'            => (string)$channel['driver'],
             'is_sandbox'        => $isSandbox,
             'confirm_supported' => $isSandbox,
+            'checkout_mode'     => $isSandbox ? 'sandbox' : 'pending_gateway_config',
+            'checkout_url'      => null,
+            'qr_code_url'       => null,
             'notify_url'        => (string)($channel['notify_url'] ?? '/api/v1/payment/callback'),
             'status'            => 'pending',
-            'sandbox_note'      => $isSandbox
-                ? '当前选择后台启用的沙箱验签渠道，可在测试环境下模拟完成回调'
-                : "已匹配后台配置的 [{$channel['name']}] 渠道，请等待支付网关异步回调通知至 {$channel['notify_url']}",
+            'sandbox_note'      => '当前选择后台启用的沙箱验签渠道，可在测试环境下模拟完成回调',
         ];
+
+        if (!$isSandbox) {
+            $gateway = $this->resolveGateway((string)$channel['driver']);
+            if ($gateway !== null) {
+                $secret = $this->resolveChannelSecret((string)$channel['code']);
+                $gwData = $gateway->createCheckout($base, $channel, $secret);
+                $base['checkout_mode'] = (string)($gwData['checkout_mode'] ?? 'redirect');
+                $base['checkout_url'] = $gwData['checkout_url'] ?? null;
+                $base['qr_code_url'] = $gwData['qr_code_url'] ?? null;
+                $base['sandbox_note'] = (string)($gwData['note'] ?? "已接入 [{$channel['name']}] 支付网关");
+            }
+        }
+        return $base;
     }
 }
