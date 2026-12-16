@@ -4,6 +4,8 @@ import { useAuthStore } from '@/stores/auth'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/change-password', name: 'ChangePassword', component: () => import('@/views/auth/ChangePasswordView.vue'), meta: { title: '修改密码' } },
+    { path: '/welcome', name: 'Welcome', component: () => import('@/views/public/WelcomeView.vue'), meta: { public: true, title: '产品与价格' } },
     {
       path: '/login',
       name: 'Login',
@@ -58,6 +60,7 @@ router.beforeEach(async (to) => {
       return '/login'
     }
   }
+  if (authStore.profile?.password_change_required && to.path !== '/change-password') return '/change-password'
   if (to.meta.requiresAdmin && !authStore.isAdmin) {
     return '/home'
   }

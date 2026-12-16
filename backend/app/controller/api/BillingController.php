@@ -17,6 +17,10 @@ class BillingController
         foreach ($plans as &$p) {
             $p['allowed_models'] = json_decode((string)($p['allowed_models_json'] ?? '[]'), true) ?: [];
             $p['features'] = json_decode((string)($p['features_json'] ?? '[]'), true) ?: [];
+            if (\app\common\SecurityConfig::isProduction() && $p['code'] === 'free') {
+                $p['monthly_credits'] = 0;
+                $p['features'] = ['工作台和素材空间体验', '生成任务须经审核及购买积分'];
+            }
         }
         unset($p);
         return ApiResponse::success([
@@ -32,6 +36,9 @@ class BillingController
 
     public function createMembershipOrder(Request $request): Response
     {
+        if (\app\common\SecurityConfig::isProduction() && ($request->authTenant['audit_status'] ?? '') !== 'approved') {
+            throw new \app\common\BizException('商家审核通过后才可购买', 40348, 403);
+        }
         $res = (new BillingService())->createMembershipOrder(
             (int)$request->tenantId,
             (int)$request->userId,
@@ -44,6 +51,9 @@ class BillingController
 
     public function createRechargeOrder(Request $request): Response
     {
+        if (\app\common\SecurityConfig::isProduction() && ($request->authTenant['audit_status'] ?? '') !== 'approved') {
+            throw new \app\common\BizException('商家审核通过后才可购买', 40348, 403);
+        }
         $res = (new BillingService())->createRechargeOrder(
             (int)$request->tenantId,
             (int)$request->userId,
@@ -81,6 +91,13 @@ class BillingController
         $orderNo = (string)$request->post('order_no', '');
         $res = (new BillingService())->confirmSandboxPayment((int)$request->tenantId, $orderNo);
         return ApiResponse::success($res, '沙箱支付验签通过并已入账');
+    }
+
+    public function stripeCallback(Request $request): Response
+    {
+        return ApiResponse::success((new \app\service\StripeCheckoutService())->callback(
+            $request->getInput(), (string)$request->header('stripe-signature', '')
+        ));
     }
 
     /**

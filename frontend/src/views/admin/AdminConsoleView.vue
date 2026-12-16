@@ -458,7 +458,7 @@ const kpis = computed(() => {
   return [
     { label: '注册商家数 / 7日活跃用户', value: `${s.total_tenants || 0} / ${s.active_users_7d || 0}`, sub: `总用户 ${s.total_users || 0}` },
     { label: '今日生成图片 / 视频', value: `${s.today_images || 0} / ${s.today_videos || 0}`, sub: `今日任务 ${s.today_tasks || 0} · 成功率 ${s.success_rate || 100}%`, accent: 'text-[#405CFF]' },
-    { label: '充值收入 / 平台毛利', value: `¥${s.recharge_revenue || 0}`, sub: `AI 成本 ¥${s.ai_total_cost || 0} · 毛利 ¥${s.gross_profit || 0}`, accent: 'text-emerald-600' },
+    { label: '已收款 / 预估差额', value: `¥${s.recharge_revenue || 0}`, sub: `预估AI成本 ¥${s.ai_total_cost || 0} · 差额 ¥${s.gross_profit || 0}`, accent: 'text-emerald-600' },
     { label: '累计消费积分 / 模型调用', value: `${s.credits_consumed || 0}`, sub: `模型调用 ${s.ai_call_count || 0} 次` },
   ]
 })

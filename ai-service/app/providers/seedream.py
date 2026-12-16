@@ -178,6 +178,7 @@ class SeedreamProvider(BaseAIProvider):
             width=w,
             height=h,
             is_sandbox=False,
-            estimated_cost=0.20 if resolution == "1K" else (0.32 if resolution == "2K" else 0.55),
+            estimated_cost=(0.30 if w * h <= 2610000 else 0.60) + 0.02 * max(0, min(4, len(ref_image_paths or [])) - 1)
+            if "5-0-pro" in payload["model"] else 0.20,
             metadata={"provider": "seedream", "model": payload["model"], "size": size, "cost_is_estimated": True},
         )

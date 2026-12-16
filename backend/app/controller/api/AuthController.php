@@ -68,8 +68,8 @@ class AuthController
             if (!$user || !password_verify($oldPwd, (string)$user['password_hash'])) {
                 throw new BizException('原密码验证失败', 42215, 422);
             }
-            if (strlen($newPwd) < 8) {
-                throw new BizException('新密码长度不能少于 8 位', 42216, 422);
+            if (strlen($newPwd) < (\app\common\SecurityConfig::isProduction() ? 12 : 8) || $newPwd === $oldPwd) {
+                throw new BizException('新密码长度不符合要求或与原密码相同', 42216, 422);
             }
             $update['password_hash'] = password_hash($newPwd, PASSWORD_BCRYPT);
             $update['must_change_password'] = 0;

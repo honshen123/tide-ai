@@ -131,6 +131,7 @@ class TaskQueueService
             $totalCount,
             $creditService
         ) {
+            $this->assertTenantCapacity($tenantId, $modelId);
             // 1. P1-015: 按独立 billing_batch_id 事务内冻结积分
             $creditService->freezeForBatch($tenantId, $userId, $taskNo, $billingBatchId, (int)$estimate['total_credits'], $idempotencyKey);
 
@@ -194,7 +195,7 @@ class TaskQueueService
                     'sku_code'         => $spec['sku_code'] ?? null,
                     'prompt'           => $spec['prompt'],
                     'params_json'      => json_encode($spec['params'], JSON_UNESCAPED_UNICODE),
-                    'unit_credits'     => (int)$estimate['unit_credits'],
+                    'unit_credits'     => (int)$estimate['subtask_credits'],
                     'billing_batch_id' => $billingBatchId,
                     'retry_count'      => 0,
                     'status'           => 'queued',
@@ -210,7 +211,7 @@ class TaskQueueService
                     'sku_code'     => $spec['sku_code'] ?? null,
                     'prompt'       => $spec['prompt'],
                     'params'       => $spec['params'],
-                    'unit_credits' => (int)$estimate['unit_credits'],
+                    'unit_credits' => (int)$estimate['subtask_credits'],
                 ];
             }
 
@@ -741,6 +742,20 @@ class TaskQueueService
         $creditService = new CreditService();
 
         Db::transaction(function () use ($task, $userId, $failedSubtasks, $retryCredits, $retryBatchId, $now, $outboxEventId, $runtimeModel, $isAdmin, $creditService) {
+            $this->assertTenantCapacity((int)$task['tenant_id'], (int)$task['model_id']);
+            $lockedTask = Db::name('ai_generation_task')->where('id', $task['id'])->lock(true)->find();
+            if (!$lockedTask || $lockedTask['current_billing_batch_id'] !== $task['current_billing_batch_id']
+                || !in_array($lockedTask['status'], ['failed', 'partial_success'], true)) {
+                throw new BizException('任务状态已变化，禁止重复重试', 40921, 409);
+            }
+            if (\app\common\SecurityConfig::isProduction()) {
+                $params = json_decode((string)$task['params_json'], true) ?: [];
+                $quote = $creditService->estimate((int)$task['model_id'], $task['task_type'],
+                    (string)($params['resolution'] ?? '1K'), count($failedSubtasks), (int)($params['duration'] ?? 5));
+                if ((int)$quote['total_credits'] !== $retryCredits) {
+                    throw new BizException('成本报价已变化，请按最新价格重新生成失败素材', 40924, 409);
+                }
+            }
             // P1-015: 为本轮重试生成全新的 billing_batch_id 与独立冻结记录，严禁覆盖首轮冻结/退款历史
             if ($retryCredits > 0) {
                 $creditService->freezeForBatch(
@@ -929,6 +944,29 @@ class TaskQueueService
     /**
      * P1-004: 校验并执行合法状态迁移，写入 task_state_audit
      */
+    /** Serialize production queue admission per tenant, including retries. */
+    private function assertTenantCapacity(int $tenantId, int $modelId): void
+    {
+        if (!\app\common\SecurityConfig::isProduction()) { return; }
+        $tenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+        if (!$tenant || (int)$tenant['status'] !== 1 || $tenant['audit_status'] !== 'approved') {
+            throw new BizException('商家尚未审核通过或已停用', 40348, 403);
+        }
+        $planId = strtotime((string)$tenant['plan_expire_at']) > time() ? (int)$tenant['plan_id'] : 0;
+        $plan = $planId > 0 ? Db::name('membership_plan')->where('id', $planId)->where('status', 1)->find()
+            : Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();
+        $modelCode = (string)Db::name('ai_model')->where('id', $modelId)->value('model_code');
+        $allowed = $plan ? (json_decode((string)$plan['allowed_models_json'], true) ?: []) : [];
+        if (!$plan || (!in_array('*', $allowed, true) && !in_array($modelCode, $allowed, true))) {
+            throw new BizException('当前套餐不支持该模型', 40349, 403);
+        }
+        $active = Db::name('ai_generation_task')->where('tenant_id', $tenantId)->whereNull('deleted_at')
+            ->whereIn('status', ['queued', 'processing', 'cancel_requested'])->count();
+        if ($active >= (int)$plan['max_concurrency']) {
+            throw new BizException('当前套餐的排队及执行额度已用完', 42949, 429);
+        }
+    }
+
     private function transitionTaskStatus(
         array $task,
         string $newStatus,

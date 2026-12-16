@@ -244,11 +244,17 @@ class PlatformIntegrationTest extends TestCase
         $this->assertSame(201, $ord['status']);
         $orderNo = $ord['body']['data']['order_no'];
 
-        $cbBody = json_encode(['order_no' => $orderNo, 'channel_trade_no' => 'V11_TRADE_01']);
+        $cbBody = json_encode(['order_no' => $orderNo, 'payment_no' => $ord['body']['data']['payment_no'], 'channel' => 'sandbox', 'amount' => $ord['body']['data']['amount'], 'status' => 'paid', 'channel_trade_no' => 'V12_TRADE_' . bin2hex(random_bytes(8))]);
         $this->assertSame(401, $this->http->post('/api/v1/payment/callback', [
             'body' => $cbBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => 'bad'],
         ])->getStatusCode());
 
+        $badPayload = json_decode($cbBody, true);
+        $badPayload['amount'] = '0.01';
+        $badBody = json_encode($badPayload);
+        $this->assertSame(422, $this->http->post('/api/v1/payment/callback', [
+            'body' => $badBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => Crypto::signHmac($badBody, $this->paymentSecret)],
+        ])->getStatusCode());
         $sig = Crypto::signHmac($cbBody, $this->paymentSecret);
         $this->assertSame(200, $this->http->post('/api/v1/payment/callback', [
             'body' => $cbBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $sig],
@@ -646,7 +652,7 @@ class PlatformIntegrationTest extends TestCase
         $this->assertSame(201, $mOrder['status']);
         $mOrderNo = (string)$mOrder['body']['data']['order_no'];
 
-        $okBody = json_encode(['order_no' => $mOrderNo, 'channel_trade_no' => 'PAY_OK_' . bin2hex(random_bytes(4)), 'status' => 'paid']);
+        $okBody = json_encode(['order_no' => $mOrderNo, 'payment_no' => $mOrder['body']['data']['payment_no'], 'channel' => 'sandbox', 'amount' => $mOrder['body']['data']['amount'], 'channel_trade_no' => 'PAY_OK_' . bin2hex(random_bytes(4)), 'status' => 'paid']);
         $okSig = Crypto::signHmac($okBody, $this->paymentSecret);
         $cbOk = $this->http->post('/api/v1/payment/callback', [
             'body'    => $okBody,
@@ -668,7 +674,7 @@ class PlatformIntegrationTest extends TestCase
         $fOrder = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', ['package_code' => 'pack_500'], $this->merchantAToken);
         $this->assertSame(201, $fOrder['status']);
         $fOrderNo = (string)$fOrder['body']['data']['order_no'];
-        $failBody = json_encode(['order_no' => $fOrderNo, 'channel_trade_no' => 'PAY_FAIL_' . bin2hex(random_bytes(4)), 'status' => 'failed']);
+        $failBody = json_encode(['order_no' => $fOrderNo, 'payment_no' => $fOrder['body']['data']['payment_no'], 'channel' => 'sandbox', 'amount' => $fOrder['body']['data']['amount'], 'channel_trade_no' => 'PAY_FAIL_' . bin2hex(random_bytes(4)), 'status' => 'failed']);
         $failSig = Crypto::signHmac($failBody, $this->paymentSecret);
         $cbFail = $this->http->post('/api/v1/payment/callback', [
             'body'    => $failBody,
@@ -720,50 +726,17 @@ class PlatformIntegrationTest extends TestCase
         ], $this->adminToken);
         $this->assertSame(422, $badEnable['status']);
 
-        $wechatSecret = 'wx_live_secret_' . bin2hex(random_bytes(8));
-        try {
-            // 3. 管理员加密配置并启用微信支付为默认渠道
-            $saveWx = $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", [
-                'app_id'     => 'wx_tide_app_001',
-                'mch_id'     => '1600001234',
-                'secret'     => $wechatSecret,
-                'is_enabled' => 1,
-                'is_default' => 1,
-            ], $this->adminToken);
-            $this->assertSame(200, $saveWx['status']);
-            $this->assertTrue((bool)$saveWx['body']['data']['has_secret']);
-            $this->assertStringContainsString('****', (string)$saveWx['body']['data']['secret_masked']);
-            $this->assertArrayNotHasKey('secret_encrypted', $saveWx['body']['data']);
-
-            // 4. 商家端读取可用渠道并下单 -> 自动选中后台设置的默认微信渠道，且禁止调用沙箱确认接口
-            $mchChannels = $this->jsonReq('GET', '/api/v1/billing/channels', [], $this->merchantAToken);
-            $this->assertSame(200, $mchChannels['status']);
-            $this->assertSame('wechat', $mchChannels['body']['data'][0]['code']);
-
-            $ord = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', ['package_code' => 'pack_500'], $this->merchantAToken);
-            $this->assertSame(201, $ord['status']);
-            $this->assertSame('wechat', $ord['body']['data']['channel']);
-            $this->assertFalse((bool)$ord['body']['data']['confirm_supported']);
-            $orderNo = (string)$ord['body']['data']['order_no'];
-
-            $this->assertSame(403, $this->jsonReq('POST', '/api/v1/billing/sandbox-confirm', ['order_no' => $orderNo], $this->merchantAToken)['status']);
-
-            // 5. 使用后台动态配置的微信密钥签名回调 -> 验签通过并入账
-            $acctBefore = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
-            $cbRaw = json_encode(['order_no' => $orderNo, 'channel_trade_no' => 'WX_420000_' . bin2hex(random_bytes(4)), 'status' => 'paid']);
-            $wxSig = Crypto::signHmac($cbRaw, $wechatSecret);
-            $cbResp = $this->http->post('/api/v1/payment/callback', [
-                'body'    => $cbRaw,
-                'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $wxSig],
-            ]);
-            $this->assertSame(200, $cbResp->getStatusCode());
-            $acctAfter = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
-            $this->assertSame($acctBefore + 550, $acctAfter);
-        } finally {
-            // 恢复沙箱为默认并关闭测试微信渠道
-            $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$sandbox['id']}", ['is_enabled' => 1, 'is_default' => 1], $this->adminToken);
-            $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", ['is_enabled' => 0, 'is_default' => 0], $this->adminToken);
-        }
+        // Configuration alone must not expose an unimplemented provider.
+        $saveWx = $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", [
+            'app_id' => 'wx_test_app', 'mch_id' => 'test', 'secret' => 'test-not-a-real-credential',
+            'is_enabled' => 1, 'is_default' => 1,
+        ], $this->adminToken);
+        $this->assertSame(422, $saveWx['status']);
+        $mchChannels = $this->jsonReq('GET', '/api/v1/billing/channels', [], $this->merchantAToken);
+        $this->assertSame(200, $mchChannels['status']);
+        $this->assertNotContains('wechat', array_column($mchChannels['body']['data'], 'code'));
+        $this->assertSame(503, $this->jsonReq('POST', '/api/v1/billing/recharge-orders',
+            ['package_code' => 'pack_500', 'channel' => 'wechat'], $this->merchantAToken)['status']);
     }
 
     private function waitForTaskTerminal(string $taskNo, string $token): array

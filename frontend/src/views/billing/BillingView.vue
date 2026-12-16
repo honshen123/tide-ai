@@ -27,7 +27,7 @@
       <div class="flex items-center justify-between">
         <div>
           <h3 class="text-base font-semibold">商家 SaaS 订阅套餐</h3>
-          <p class="text-xs text-[#9096A5]">支持新购、续费与升级；支付渠道由平台后台动态配置与验签</p>
+          <p class="text-xs text-[#9096A5]">支持手动新购、续费与升级；积分消费按任务实时估价</p>
         </div>
         <div class="flex items-center gap-3 flex-wrap">
           <el-select v-model="selectedChannel" size="small" style="width: 190px" placeholder="选择支付渠道">
@@ -40,6 +40,7 @@
         </div>
       </div>
 
+      <el-alert v-if="!channels.length" type="warning" :closable="false" title="暂无可用支付渠道，暂不能购买。" />
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div
           v-for="plan in plans"
@@ -58,7 +59,7 @@
             </div>
             <p class="text-xs text-[#666E80]">{{ plan.description }}</p>
             <ul class="text-xs text-[#4B5263] space-y-1.5 pt-2 border-t border-[#E8EAF0]">
-              <li>• 每月赠送 {{ plan.monthly_credits }} 积分</li>
+              <li>• 套餐每月折算 {{ plan.monthly_credits }} 积分</li>
               <li>• 最大并发 {{ plan.max_concurrency }} / 成员 {{ plan.max_team_members }} 人</li>
               <li>• 存储空间 {{ plan.storage_quota_gb }} GB</li>
               <li v-for="(f, i) in plan.features || []" :key="i">• {{ f }}</li>
@@ -67,7 +68,7 @@
           <el-button
             class="w-full mt-5 !rounded-xl"
             :type="plan.code === 'pro' ? 'primary' : 'default'"
-            :disabled="Number(plan.price_monthly) === 0"
+            :disabled="Number(plan.price_monthly) === 0 || !selectedChannel"
             @click="buyPlan(plan)"
           >
             {{ Number(plan.price_monthly) === 0 ? '默认免费版' : '立即订阅 / 升级' }}
@@ -139,6 +140,7 @@
       </div>
       <template #footer>
         <el-button @click="payDialogVisible = false">关闭</el-button>
+        <el-button v-if="pendingOrder?.checkout_url" type="primary" @click="openCheckout">前往安全收银台</el-button>
         <el-button v-if="pendingOrder?.confirm_supported" type="primary" :loading="confirmingPay" @click="confirmSandboxPay">
           完成沙箱签名回调并入账
         </el-button>
@@ -201,6 +203,15 @@ async function buyPlan(plan: any) {
 async function buyRecharge(code: string) {
   pendingOrder.value = await billingApi.createRechargeOrder(code, selectedChannel.value || undefined)
   payDialogVisible.value = true
+}
+
+function openCheckout() {
+  const url = new URL(pendingOrder.value.checkout_url)
+  if (url.protocol !== 'https:' || url.hostname !== 'checkout.stripe.com') {
+    ElMessage.error('收银台地址无效')
+    return
+  }
+  window.location.assign(url.href)
 }
 
 async function confirmSandboxPay() {

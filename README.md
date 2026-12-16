@@ -1,4 +1,4 @@
-# TIDE 潮汐 AI 电商内容工作台
+# TIDE 潮汐 AI 电商内容工作台 V1.2 商业运营候选版
 
 面向淘宝、天猫、拼多多、抖音、TikTok Shop、Shopee、Lazada 等电商商家的商业级 AI 商品视觉内容生产 SaaS 平台。
 
@@ -16,6 +16,13 @@
 - **异步任务中心**：Redis 优先级队列 + Python Worker、批量任务拆分子任务、单张失败不影响整批结果、SSE 实时进度推送、仅重试失败子任务、取消自动结算退款、宕机租约恢复。
 - **事务级积分与商业化**：MySQL InnoDB 行锁 `FOR UPDATE` 冻结/结算/退款、请求幂等防重复扣费、回调幂等防重复退款、4 档商家套餐、充值包与 HMAC-SHA256 验签沙箱支付状态机。
 - **SaaS 平台运营后台**：ECharts 数据看板、多租户商家审核与启停、用户与 RBAC 权限管理、AI 服务商 AES-256-GCM 密钥加密管理与实时连通测试、队列与 Worker 心跳监控、人工积分调账、订单退款与操作审计日志。
+
+## V1.2 商业发布门禁
+
+- 部署前阅读 [V1.2 交付报告](docs/testing/v1.2-commercial-readiness-report.md) 与 [上线操作手册](docs/deployment/v1.2-commercial-deployment.md)。
+- 生产环境默认关闭真实支付和模型成本批准，不能直接开放收费；仅在真实支付、出图品质、成本及恢复验收完成后按手册放行。
+- 产品与价格入口：`/welcome`。微信/支付宝为未实现渠道，不能启用。Stripe Checkout 真实交易尚需商户配置与验收。
+- 生产初始化不会创建默认演示账号。下文测试账号仅用于 `APP_ENV=testing/development` 环境。
 
 ## 快速启动
 

@@ -47,7 +47,9 @@ class AdminController
         $aiCallCount = (int)Db::name('ai_model_call_log')->count();
         $aiTotalCost = (float)Db::name('ai_model_call_log')->sum('estimated_cost');
         $creditsConsumed = (int)Db::name('credit_account')->sum('total_consumed');
-        $rechargeRevenue = (float)Db::name('payment_transaction')->where('status', 'succeeded')->sum('amount');
+        $paymentRevenueQuery = Db::name('payment_transaction')->where('status', 'succeeded');
+        if (\app\common\SecurityConfig::isProduction()) { $paymentRevenueQuery->where('channel', '<>', 'sandbox'); }
+        $rechargeRevenue = (float)$paymentRevenueQuery->sum('amount');
         $grossProfit = round($rechargeRevenue - $aiTotalCost, 2);
         $storageUsedBytes = (int)Db::name('sys_tenant')->sum('storage_used_bytes');
 
@@ -79,6 +81,8 @@ class AdminController
                 'credits_consumed'    => $creditsConsumed,
                 'recharge_revenue'    => round($rechargeRevenue, 2),
                 'gross_profit'        => $grossProfit,
+                'gross_profit_is_estimated' => true,
+                'cost_accounting_note' => '已收款减预估模型成本；不代表实际会计利润，未含其他运营成本',
                 'storage_used_bytes'  => $storageUsedBytes,
             ],
             'daily_trend' => $trend,
@@ -455,6 +459,9 @@ class AdminController
         $payment = Db::name('payment_transaction')->where('order_no', $orderNo)->find();
         if (!$payment || $payment['status'] !== 'succeeded') {
             throw new BizException('订单不存在或当前状态不支持退款', 40940, 409);
+        }
+        if ($payment['channel'] !== 'sandbox' || \app\common\SecurityConfig::isProduction()) {
+            throw new BizException('真实退款必须通过支付服务商审核与对账，当前禁止模拟退款', 42249, 422);
         }
         $now = date('Y-m-d H:i:s');
         Db::transaction(function () use ($payment, $orderNo, $reason, $now) {
