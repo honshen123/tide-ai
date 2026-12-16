@@ -21,6 +21,7 @@ Route::group('api/v1', function () {
     Route::get('health', 'api.InternalController/health');
     Route::get('openapi.json', 'api.InternalController/openapi');
     Route::get('dicts', 'api.AuthController/dicts');
+    Route::get('brand/logo/:filename', 'admin.AdminController/serveBrandLogo');
     Route::get('legal/documents', 'api.AuthController/legalDocuments');
     Route::post('leads/enterprise', 'api.AuthController/submitEnterpriseLead')
         ->middleware(RateLimitMiddleware::class, ['enterprise_lead', 10, 300]);
@@ -229,6 +230,8 @@ Route::group('api/v1', function () {
             Route::get('settings', 'admin.AdminController/settings')
                 ->middleware(RbacMiddleware::class, 'admin:system:view');
             Route::put('settings', 'admin.AdminController/saveSettings')
+                ->middleware(RbacMiddleware::class, 'admin:system:edit');
+            Route::post('settings/logo', 'admin.AdminController/uploadLogo')
                 ->middleware(RbacMiddleware::class, 'admin:system:edit');
             Route::get('alerts', 'admin.AdminController/alerts')
                 ->middleware(RbacMiddleware::class, 'admin:system:view');

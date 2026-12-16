@@ -808,6 +808,79 @@ class AdminController
         return ApiResponse::success(['saved' => true], '系统配置已保存');
     }
 
+    public function uploadLogo(Request $request): Response
+    {
+        $file = $request->file('file');
+        if (!$file) {
+            throw new BizException('请选择要上传的品牌 Logo 图片', 42240, 422);
+        }
+        $tmpPath = $file->getPathname();
+        $fileSize = (int)$file->getSize();
+        if ($fileSize <= 0 || $fileSize > 5 * 1024 * 1024) {
+            throw new BizException('Logo 图片大小不能超过 5MB', 42241, 422);
+        }
+
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $mime = (string)$finfo->file($tmpPath);
+        $extMap = [
+            'image/png'  => 'png',
+            'image/jpeg' => 'jpg',
+            'image/webp' => 'webp',
+        ];
+        if (!isset($extMap[$mime])) {
+            throw new BizException('仅支持 PNG、JPG、WEBP 格式的 Logo 图片', 42242, 422);
+        }
+
+        $storage = new \app\service\StorageService();
+        $brandDir = $storage->getLocalRoot() . DIRECTORY_SEPARATOR . 'brand';
+        if (!is_dir($brandDir)) {
+            mkdir($brandDir, 0775, true);
+        }
+
+        $filename = sprintf('logo_%s_%s.%s', date('YmdHis'), bin2hex(random_bytes(4)), $extMap[$mime]);
+        $destPath = $brandDir . DIRECTORY_SEPARATOR . $filename;
+        if (!@copy($tmpPath, $destPath)) {
+            throw new BizException('保存 Logo 文件失败', 50021, 500);
+        }
+
+        $logoUrl = '/api/v1/brand/logo/' . $filename;
+        Db::name('system_config')->where('config_key', 'site_logo')->update([
+            'config_value' => $logoUrl,
+            'updated_at'   => date('Y-m-d H:i:s'),
+        ]);
+
+        return ApiResponse::success([
+            'logo_url' => $logoUrl,
+            'filename' => $filename,
+        ], '品牌 Logo 已上传并更新');
+    }
+
+    public function serveBrandLogo(string $filename): Response
+    {
+        if (!preg_match('/^logo_[0-9]{14}_[a-f0-9]{8}\.(png|jpg|jpeg|webp)$/', $filename)) {
+            throw new BizException('Logo 文件名无效', 40425, 404);
+        }
+        $storage = new \app\service\StorageService();
+        $brandRoot = realpath($storage->getLocalRoot() . DIRECTORY_SEPARATOR . 'brand');
+        $target = $brandRoot ? realpath($brandRoot . DIRECTORY_SEPARATOR . $filename) : false;
+        if (!$brandRoot || !$target || !str_starts_with($target, $brandRoot . DIRECTORY_SEPARATOR) || !is_file($target)) {
+            throw new BizException('Logo 文件不存在', 40426, 404);
+        }
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($target);
+        if (!in_array($mime, ['image/png', 'image/jpeg', 'image/webp'], true)) {
+            throw new BizException('非法图片文件', 40326, 403);
+        }
+        $data = file_get_contents($target);
+        if ($data === false) {
+            throw new BizException('读取 Logo 失败', 50022, 500);
+        }
+        return Response::create($data, 'html', 200)->header([
+            'Content-Type'           => $mime,
+            'Cache-Control'          => 'public, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function paymentChannels(): Response
     {
         return ApiResponse::success((new \app\service\BillingService())->listAdminChannels());

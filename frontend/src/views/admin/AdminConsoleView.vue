@@ -609,7 +609,7 @@
               <div class="min-w-0 space-y-0.5" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[46%]'">
                 <div class="flex items-center gap-2">
                   <span class="text-[13.5px] font-medium text-[#1A1D24]">
-                    {{ row.description || row.config_key }}
+                    {{ row.config_key === 'site_logo' ? '品牌 Logo' : (row.description || row.config_key) }}
                   </span>
                   <span
                     v-if="isConfigDirty(row)"
@@ -622,10 +622,40 @@
                 </p>
               </div>
 
-              <!-- 智能类型控件：下拉 / 开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
+              <!-- 智能类型控件：Logo 上传 / 下拉 / 开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
               <div :class="isLongTextConfig(row) ? 'w-full' : 'w-full sm:w-[380px] flex items-center sm:justify-end'">
+                <div v-if="row.config_key === 'site_logo'" class="flex items-center gap-3 w-full sm:justify-end">
+                  <div class="h-11 min-w-[108px] max-w-[180px] px-3 rounded-xl border border-[#E5E8F0] bg-[#FAFBFD] flex items-center justify-center overflow-hidden">
+                    <img
+                      v-if="row.config_value && !logoImgError"
+                      :src="row.config_value"
+                      alt="品牌 Logo"
+                      class="max-h-8 max-w-full object-contain"
+                      @error="logoImgError = true"
+                    />
+                    <span v-else class="text-sm font-extrabold tracking-tight text-[#3E5BFF]">TIDE</span>
+                  </div>
+                  <input
+                    ref="logoFileInput"
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp"
+                    class="hidden"
+                    @change="(e: Event) => onLogoFileChange(e, row)"
+                  />
+                  <el-button type="primary" plain :loading="uploadingLogo" @click="triggerLogoUpload">
+                    上传 Logo
+                  </el-button>
+                  <el-button
+                    v-if="row.config_value && row.config_value !== '/logo-tide.svg'"
+                    text
+                    @click="resetBrandLogo(row)"
+                  >
+                    恢复默认
+                  </el-button>
+                </div>
+
                 <el-select
-                  v-if="settingSelectOptions[row.config_key]"
+                  v-else-if="settingSelectOptions[row.config_key]"
                   v-model="row.config_value"
                   class="w-full"
                   placeholder="请选择"
@@ -1109,6 +1139,9 @@ const settingsSnapshot = ref<Record<string, string>>({})
 const activeSettingGroup = ref('site')
 const settingKeyword = ref('')
 const savingConfigs = ref(false)
+const uploadingLogo = ref(false)
+const logoImgError = ref(false)
+const logoFileInput = ref<HTMLInputElement | HTMLInputElement[]>()
 const alertsData = ref<any>(null)
 const testingAlert = ref(false)
 const logKeyword = ref('')
@@ -1151,6 +1184,7 @@ const settingSelectOptions: Record<string, Array<{ label: string; value: string 
 
 function configHelperHint(key: string): string {
   const map: Record<string, string> = {
+    site_logo: '支持 PNG、JPG、WEBP 格式，建议透明背景横版图标，大小不超过 5MB',
     storage_presigned_download: '开启后，大图片、视频下载与工作台预览直接走对象存储/CDN 短时签名直链，不占用服务器带宽',
     storage_endpoint: '阿里云如 https://oss-cn-hangzhou.aliyuncs.com，腾讯云如 https://cos.ap-guangzhou.myqcloud.com',
     storage_public_endpoint: '绑定自定义加速域名后填写（如 https://cdn.example.com），留空则使用默认接入域名',
@@ -1273,7 +1307,41 @@ function resetConfigs() {
       c.config_value = settingsSnapshot.value[c.config_key]
     }
   }
+  logoImgError.value = false
   ElMessage.info('已还原未保存的配置修改')
+}
+
+function triggerLogoUpload() {
+  const el = Array.isArray(logoFileInput.value) ? logoFileInput.value[0] : logoFileInput.value
+  el?.click()
+}
+
+async function onLogoFileChange(e: Event, row: any) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (file.size > 5 * 1024 * 1024) {
+    ElMessage.warning('Logo 图片不能超过 5MB')
+    return
+  }
+  uploadingLogo.value = true
+  try {
+    const res = await adminApi.uploadLogo(file)
+    if (res?.logo_url) {
+      logoImgError.value = false
+      row.config_value = res.logo_url
+      settingsSnapshot.value[row.config_key] = res.logo_url
+      ElMessage.success('品牌 Logo 已上传并更新')
+    }
+  } finally {
+    uploadingLogo.value = false
+  }
+}
+
+function resetBrandLogo(row: any) {
+  logoImgError.value = false
+  row.config_value = '/logo-tide.svg'
 }
 
 const filteredOpLogs = computed(() => {
