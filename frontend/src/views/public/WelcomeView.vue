@@ -242,7 +242,7 @@
           </div>
 
           <div class="mt-5 space-y-3.5">
-            <!-- 上排：7 大电商平台专属品牌图标卡片流 -->
+            <!-- 上排：7 大电商平台真实官方图标卡片流 -->
             <div class="marquee-mask relative overflow-hidden py-1">
               <div class="marquee-track flex w-max gap-3.5">
                 <div
@@ -250,53 +250,8 @@
                   :key="`p-${idx}`"
                   class="inline-flex items-center gap-3 rounded-2xl border border-slate-200/85 bg-white px-4 py-2.5 shadow-2xs transition hover:border-[#405CFF]/40 hover:shadow-md hover:shadow-[#405CFF]/10"
                 >
-                  <span
-                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
-                    :style="{ background: plat.color }"
-                  >
-                    <!-- 淘宝 / 天猫：购物袋与猫耳轮廓图标 -->
-                    <svg v-if="plat.key === 'taobao'" viewBox="0 0 24 24" class="h-5 w-5" fill="none">
-                      <path d="M5.5 8.5L7 5.5L9.8 7.5H14.2L17 5.5L18.5 8.5V17.5C18.5 18.88 17.38 20 16 20H8C6.62 20 5.5 18.88 5.5 17.5V8.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
-                      <circle cx="9.6" cy="13.2" r="1.15" fill="currentColor" />
-                      <circle cx="14.4" cy="13.2" r="1.15" fill="currentColor" />
-                      <path d="M10.2 16C11.1 16.8 12.9 16.8 13.8 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-                    </svg>
-                    <!-- 抖音电商：经典青红重影音符图标 -->
-                    <svg v-else-if="plat.key === 'douyin'" viewBox="0 0 24 24" class="h-5 w-5" fill="none">
-                      <path d="M14.8 4.5V14.4C14.8 16.6 13.1 18.4 10.9 18.4C8.7 18.4 7 16.6 7 14.4C7 12.2 8.7 10.5 10.9 10.5C11.4 10.5 11.9 10.6 12.3 10.8V13.2C11.9 12.9 11.4 12.8 10.9 12.8C9.9 12.8 9.2 13.5 9.2 14.4C9.2 15.4 9.9 16.1 10.9 16.1C11.9 16.1 12.6 15.4 12.6 14.4V4.5H14.8Z" fill="#25F4EE" transform="translate(-0.8,-0.5)" />
-                      <path d="M14.8 4.5C15.1 6.7 16.6 8.3 18.8 8.6V10.9C17.2 10.8 15.8 10.2 14.8 9.3V14.4C14.8 16.6 13.1 18.4 10.9 18.4C8.7 18.4 7 16.6 7 14.4C7 12.2 8.7 10.5 10.9 10.5C11.4 10.5 11.9 10.6 12.3 10.8V13.2C11.9 12.9 11.4 12.8 10.9 12.8C9.9 12.8 9.2 13.5 9.2 14.4C9.2 15.4 9.9 16.1 10.9 16.1C11.9 16.1 12.6 15.4 12.6 14.4V4.5H14.8Z" fill="#FE2C55" transform="translate(0.7,0.5)" />
-                      <path d="M14.8 4.5C15.1 6.7 16.6 8.3 18.8 8.6V10.9C17.2 10.8 15.8 10.2 14.8 9.3V14.4C14.8 16.6 13.1 18.4 10.9 18.4C8.7 18.4 7 16.6 7 14.4C7 12.2 8.7 10.5 10.9 10.5C11.4 10.5 11.9 10.6 12.3 10.8V13.2C11.9 12.9 11.4 12.8 10.9 12.8C9.9 12.8 9.2 13.5 9.2 14.4C9.2 15.4 9.9 16.1 10.9 16.1C11.9 16.1 12.6 15.4 12.6 14.4V4.5H14.8Z" fill="#FFFFFF" />
-                    </svg>
-                    <!-- 拼多多：拼团爱心购物徽标 -->
-                    <svg v-else-if="plat.key === 'pdd'" viewBox="0 0 24 24" class="h-5 w-5" fill="none">
-                      <path d="M12 19.6C12 19.6 4.8 15.1 4.8 9.9C4.8 7.5 6.6 5.8 8.8 5.8C10.2 5.8 11.4 6.5 12 7.6C12.6 6.5 13.8 5.8 15.2 5.8C17.4 5.8 19.2 7.5 19.2 9.9C19.2 15.1 12 19.6 12 19.6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
-                      <path d="M9.5 11.5L11.3 13.3L14.8 9.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                    <!-- 京东：速度感品牌盾徽图标 -->
-                    <svg v-else-if="plat.key === 'jd'" viewBox="0 0 24 24" class="h-5 w-5" fill="none">
-                      <path d="M7.5 7.5V14.2C7.5 16 6.3 17 4.7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-                      <path d="M11.5 7.5H14.5C17.2 7.5 19 9.3 19 12.2C19 15.1 17.2 16.9 14.5 16.9H11.5V7.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-                      <circle cx="14.5" cy="12.2" r="1.4" fill="currentColor" />
-                    </svg>
-                    <!-- TikTok Shop：短视频音符 + 电商提袋图标 -->
-                    <svg v-else-if="plat.key === 'tiktok'" viewBox="0 0 24 24" class="h-5 w-5" fill="none">
-                      <path d="M6 8.5H18L17.2 19C17.1 19.6 16.6 20 16 20H8C7.4 20 6.9 19.6 6.8 19L6 8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
-                      <path d="M9 8.5V7C9 5.3 10.3 4 12 4C13.7 4 15 5.3 15 7V8.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                      <path d="M13 11V15.3C13 16.3 12.2 17 11.2 17C10.3 17 9.6 16.3 9.6 15.4C9.6 14.5 10.3 13.8 11.2 13.8" stroke="#38BDF8" stroke-width="1.7" stroke-linecap="round" />
-                      <path d="M13 11.5C13.6 12.3 14.5 12.7 15.4 12.7" stroke="#FB7185" stroke-width="1.7" stroke-linecap="round" />
-                    </svg>
-                    <!-- Shopee：经典橙色购物袋 + S 标志 -->
-                    <svg v-else-if="plat.key === 'shopee'" viewBox="0 0 24 24" class="h-5 w-5" fill="none">
-                      <path d="M5.5 8.5H18.5L17.6 19.2C17.5 19.7 17.1 20 16.6 20H7.4C6.9 20 6.5 19.7 6.4 19.2L5.5 8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
-                      <path d="M8.8 8.5V7C8.8 5.2 10.2 4 12 4C13.8 4 15.2 5.2 15.2 7V8.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                      <path d="M14.1 12.1C13.6 11.5 12.8 11.2 11.9 11.2C10.7 11.2 9.9 11.8 9.9 12.6C9.9 13.5 10.8 13.8 12 14.1C13.3 14.4 14.2 14.8 14.2 15.8C14.2 16.8 13.2 17.5 11.9 17.5C10.8 17.5 10 17.1 9.5 16.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                    </svg>
-                    <!-- Lazada：折纸立体爱心图标 -->
-                    <svg v-else viewBox="0 0 24 24" class="h-5 w-5" fill="none">
-                      <path d="M12 19.5L4.5 13.2L6.2 6.8L12 10.2L17.8 6.8L19.5 13.2L12 19.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
-                      <path d="M12 10.2V19.5" stroke="currentColor" stroke-width="1.5" />
-                      <path d="M4.5 13.2L12 10.2L19.5 13.2" stroke="#F472B6" stroke-width="1.5" stroke-linejoin="round" />
-                    </svg>
+                  <span class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-100 bg-white p-1 shadow-2xs">
+                    <img :src="plat.iconUrl" :alt="plat.name" class="h-full w-full object-contain rounded-lg" />
                   </span>
                   <div class="leading-tight">
                     <div class="text-sm font-bold text-[#0F172A]">{{ plat.name }}</div>
@@ -1184,13 +1139,13 @@ const roiMonthlySavings = computed(() => Math.max(0, roiTraditionalCost.value - 
 const roiSavedDays = computed(() => Math.max(2, Math.min(28, Math.round(roiSkuCount.value * 0.45))))
 
 const supportedPlatforms = [
-  { key: 'taobao', name: '淘宝 / 天猫', region: '国内综合电商', color: 'linear-gradient(135deg, #FF5000, #FF8000)' },
-  { key: 'douyin', name: '抖音电商', region: '兴趣内容带货', color: 'linear-gradient(135deg, #111827, #27272A)' },
-  { key: 'pdd', name: '拼多多', region: '高性价比爆款', color: 'linear-gradient(135deg, #E02E24, #F43F5E)' },
-  { key: 'jd', name: '京东', region: '品质品牌自营', color: 'linear-gradient(135deg, #DC2626, #B91C1C)' },
-  { key: 'tiktok', name: 'TikTok Shop', region: '全球短视频出海', color: 'linear-gradient(135deg, #0F172A, #1E293B)' },
-  { key: 'shopee', name: 'Shopee', region: '东南亚及拉美', color: 'linear-gradient(135deg, #EE4D2D, #FB923C)' },
-  { key: 'lazada', name: 'Lazada', region: '东南亚品牌出海', color: 'linear-gradient(135deg, #1D4ED8, #6D28D9)' },
+  { key: 'taobao', name: '淘宝 / 天猫', region: '国内综合电商', iconUrl: '/images/platforms/taobao.png' },
+  { key: 'douyin', name: '抖音电商', region: '兴趣内容带货', iconUrl: '/images/platforms/douyin.png' },
+  { key: 'pdd', name: '拼多多', region: '高性价比爆款', iconUrl: '/images/platforms/pdd.png' },
+  { key: 'jd', name: '京东', region: '品质品牌自营', iconUrl: '/images/platforms/jd.png' },
+  { key: 'tiktok', name: 'TikTok Shop', region: '全球短视频出海', iconUrl: '/images/platforms/tiktok.png' },
+  { key: 'shopee', name: 'Shopee', region: '东南亚及拉美', iconUrl: '/images/platforms/shopee.png' },
+  { key: 'lazada', name: 'Lazada', region: '东南亚品牌出海', iconUrl: '/images/platforms/lazada.png' },
 ]
 const capabilityPills = [
   { icon: Grid, label: '中 / 英 / 印尼 / 泰 / 越 / 马来语本地化' },
