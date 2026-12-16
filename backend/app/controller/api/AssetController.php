@@ -357,6 +357,39 @@ class AssetController
             ->header(['X-Content-Type-Options' => 'nosniff']);
     }
 
+    /** Authenticated image preview for the workspace; never expose the private storage path. */
+    public function preview(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')->where('status', 1)->where('is_violation', 0)->find();
+        if (!$asset || !in_array($asset['mime_type'], ['image/png', 'image/jpeg', 'image/webp'], true)) {
+            throw new BizException('素材不存在或无法预览', 40421, 404);
+        }
+        $variant = (string)$request->get('variant', 'thumbnail');
+        $keys = match ($variant) {
+            'thumbnail' => [$asset['thumbnail_key'], $asset['preview_key'], $asset['storage_key']],
+            'preview' => [$asset['preview_key'], $asset['storage_key']],
+            default => throw new BizException('不支持的预览规格', 42297, 422),
+        };
+        $storage = new StorageService();
+        $root = realpath($storage->getLocalRoot());
+        $tenantRoot = $root ? $root . DIRECTORY_SEPARATOR . 'tenant_' . $tenantId : false;
+        foreach ($keys as $key) {
+            if (!$key || !$tenantRoot || !str_starts_with((string)$key, 'tenant_' . $tenantId . '/')) continue;
+            $path = realpath($storage->getAbsolutePath((string)$key));
+            if (!$path || !str_starts_with($path, $tenantRoot . DIRECTORY_SEPARATOR) || !is_file($path) || filesize($path) > 30 * 1024 * 1024) continue;
+            $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($path);
+            if (!in_array($mime, ['image/png', 'image/jpeg', 'image/webp'], true)) continue;
+            $data = file_get_contents($path);
+            if ($data === false) continue;
+            return Response::create($data, 'html', 200)->header([
+                'Content-Type' => $mime, 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+        throw new BizException('预览文件不存在', 40423, 404);
+    }
+
     public function restore(Request $request, int $id): Response
     {
         $tenantId = (int)$request->tenantId;

@@ -36,8 +36,11 @@ class TaskQueueService
         int $userId,
         string $taskType,
         array $payload,
-        string $idempotencyKey = ''
+        string $idempotencyKey = '',
+        ?array $professionalQuote = null
     ): array {
+        // Professional metadata is only accepted from the validated internal service.
+        if ($professionalQuote === null) { unset($payload['visual_pro']); }
         $prompt = trim((string)($payload['prompt'] ?? ''));
         if ($prompt === '') {
             throw new BizException('请输入提示词或商品描述', 42230, 422);
@@ -56,6 +59,12 @@ class TaskQueueService
             ->whereNull('deleted_at')
             ->find();
         if ($existing) {
+            if ($professionalQuote !== null) {
+                $old = json_decode((string)$existing['params_json'], true) ?: [];
+                if (($old['visual_pro']['fingerprint'] ?? '') !== $payload['visual_pro']['fingerprint']) {
+                    throw new BizException('幂等键已用于另一份生产方案', 40990, 409);
+                }
+            }
             return [
                 'duplicated' => true,
                 'task'       => $this->getTaskDetail($tenantId, $existing['task_no'], false),
@@ -93,6 +102,16 @@ class TaskQueueService
             }
         }
 
+        if ($professionalQuote !== null) {
+            $byId = array_column($inputAssets, null, 'id');
+            foreach ($inputAssets as $asset) {
+                if ((int)$asset['status'] !== 1 || (int)$asset['is_violation'] !== 0 ||
+                    !in_array($asset['mime_type'], ['image/png', 'image/jpeg', 'image/webp'], true)) {
+                    throw new BizException('专业参考图已不可用，请重新选择', 40330, 403);
+                }
+            }
+            $inputAssets = array_map(fn($id) => $byId[$id], $inputAssetIds);
+        }
         $resolution = (string)($payload['resolution'] ?? ($taskType === 'video_gen' ? '720p' : '1K'));
         $aspectRatio = (string)($payload['aspect_ratio'] ?? '1:1');
         $duration = (int)($payload['duration'] ?? 5);
@@ -102,8 +121,18 @@ class TaskQueueService
         // P1-007: 服务端严格精确算价（缺失价格配置直接抛出 42280 拒单）
         $creditService = new CreditService();
         $estimate = $creditService->estimate($modelId, $taskType, $resolution, $totalCount, $duration);
+        if ($professionalQuote !== null && (
+            $estimate['price_version'] !== $professionalQuote['price_version'] ||
+            (int)$estimate['total_credits'] !== (int)$professionalQuote['total_credits']
+        )) {
+            throw new BizException('积分价格已变化，请重新规划确认', 40991, 409);
+        }
         $modelCenter = new ModelCenterService();
         $runtimeModel = $modelCenter->resolveModelRuntimeConfig($modelId);
+        if ($professionalQuote !== null && (!in_array($runtimeModel['adapter_class'], ['seedream', 'verification_sandbox'], true)
+            || (bool)$runtimeModel['is_sandbox'] !== $professionalQuote['is_sandbox'])) {
+            throw new BizException('模型能力已变化，请重新规划确认', 40991, 409);
+        }
 
         $taskNo = IdGenerator::generate('TSK');
         $billingBatchId = IdGenerator::generate('BAT');
@@ -129,8 +158,22 @@ class TaskQueueService
             $priority,
             $subtasksSpec,
             $totalCount,
-            $creditService
+            $creditService,
+            $professionalQuote
         ) {
+            if ($professionalQuote !== null) {
+                // Serialize double-click/network-retry admissions even in test deployments.
+                Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+                $duplicate = Db::name('ai_generation_task')->where('tenant_id', $tenantId)
+                    ->where('idempotency_key', $idempotencyKey)->whereNull('deleted_at')->lock(true)->find();
+                if ($duplicate) {
+                    $old = json_decode((string)$duplicate['params_json'], true) ?: [];
+                    if (($old['visual_pro']['fingerprint'] ?? '') !== $payload['visual_pro']['fingerprint']) {
+                        throw new BizException('幂等键已用于另一份生产方案', 40990, 409);
+                    }
+                    return ['duplicate_task_no' => $duplicate['task_no']];
+                }
+            }
             $this->assertTenantCapacity($tenantId, $modelId);
             // 1. P1-015: 按独立 billing_batch_id 事务内冻结积分
             $creditService->freezeForBatch($tenantId, $userId, $taskNo, $billingBatchId, (int)$estimate['total_credits'], $idempotencyKey);
@@ -262,6 +305,9 @@ class TaskQueueService
             return ['task_id' => $taskId, 'event_id' => $outboxEventId];
         });
 
+        if (isset($created['duplicate_task_no'])) {
+            return ['duplicated' => true, 'task' => $this->getTaskDetail($tenantId, $created['duplicate_task_no'])];
+        }
         // 5. 立即尝试投递 Outbox 事件至 Redis（若 Redis 暂时不可用，事件保留 pending，由 Dispatcher 指数退避自动重投！）
         $this->dispatchOutboxEvent($created['event_id']);
 
@@ -740,6 +786,14 @@ class TaskQueueService
         $outboxEventId = IdGenerator::generate('EVT');
         $runtimeModel = (new ModelCenterService())->resolveModelRuntimeConfig((int)$task['model_id']);
         $creditService = new CreditService();
+        $taskParams = json_decode((string)$task['params_json'], true) ?: [];
+        if (isset($taskParams['visual_pro'])) {
+            (new VisualProService())->assertAssets((int)$task['tenant_id'], $taskParams['input_asset_ids']);
+            if (!in_array($runtimeModel['adapter_class'], ['seedream', 'verification_sandbox'], true) ||
+                (bool)$runtimeModel['is_sandbox'] !== (bool)$task['is_sandbox_output']) {
+                throw new BizException('专业版模型能力已变化，请重新规划', 40991, 409);
+            }
+        }
 
         Db::transaction(function () use ($task, $userId, $failedSubtasks, $retryCredits, $retryBatchId, $now, $outboxEventId, $runtimeModel, $isAdmin, $creditService) {
             $this->assertTenantCapacity((int)$task['tenant_id'], (int)$task['model_id']);
@@ -748,7 +802,7 @@ class TaskQueueService
                 || !in_array($lockedTask['status'], ['failed', 'partial_success'], true)) {
                 throw new BizException('任务状态已变化，禁止重复重试', 40921, 409);
             }
-            if (\app\common\SecurityConfig::isProduction()) {
+            if (\app\common\SecurityConfig::isProduction() || isset(json_decode((string)$task['params_json'], true)['visual_pro'])) {
                 $params = json_decode((string)$task['params_json'], true) ?: [];
                 $quote = $creditService->estimate((int)$task['model_id'], $task['task_type'],
                     (string)($params['resolution'] ?? '1K'), count($failedSubtasks), (int)($params['duration'] ?? 5));
@@ -848,6 +902,10 @@ class TaskQueueService
         if (!$task) {
             throw new BizException('原任务不存在或无权访问', 40410, 404);
         }
+        $taskParams = json_decode((string)($task['params_json'] ?? '{}'), true) ?: [];
+        if (isset($taskParams['visual_pro'])) {
+            throw new BizException('专业版单张重做请在生产工作台选择对应分镜重新确认方案', 42293, 422);
+        }
         $sub = Db::name('ai_generation_subtask')
             ->where('id', $subtaskId)
             ->where('task_id', $task['id'])
@@ -901,9 +959,18 @@ class TaskQueueService
         return $task;
     }
 
-    public function createResultsZip(int $tenantId, string $taskNo, bool $isAdmin = false): string
+    public function createResultsZip(int $tenantId, string $taskNo, bool $isAdmin = false, bool $approvedOnly = false): string
     {
         $task = $this->getTaskDetail($tenantId, $taskNo, $isAdmin);
+        if ($approvedOnly) {
+            if (($task['params']['visual_pro']['version'] ?? null) !== VisualProPlanner::VERSION ||
+                !in_array($task['status'], ['succeeded', 'partial_success', 'failed', 'cancelled'], true)) {
+                throw new BizException('专业版任务不存在或尚未结束', 40410, 404);
+            }
+            $task['results'] = array_values(array_filter($task['results'], [VisualProService::class, 'isDeliverable']));
+            $sequenceBySubtask = array_column($task['subtasks'], 'seq_index', 'id');
+            usort($task['results'], static fn($a, $b) => ($sequenceBySubtask[$a['subtask_id']] ?? PHP_INT_MAX) <=> ($sequenceBySubtask[$b['subtask_id']] ?? PHP_INT_MAX));
+        }
         if (empty($task['results'])) {
             throw new BizException('该任务暂无可下载的生成结果', 40411, 404);
         }
@@ -912,14 +979,22 @@ class TaskQueueService
         if (!is_dir($zipDir)) {
             mkdir($zipDir, 0775, true);
         }
-        $zipPath = "{$zipDir}/{$taskNo}.zip";
+        if ($approvedOnly) {
+            foreach (glob("{$zipDir}/TSK*_approved_*.zip") ?: [] as $oldZip) {
+                if (is_file($oldZip) && filemtime($oldZip) < time() - 3600) @unlink($oldZip);
+            }
+        }
+        $zipPath = $approvedOnly ? "{$zipDir}/{$taskNo}_approved_" . bin2hex(random_bytes(6)) . ".zip" : "{$zipDir}/{$taskNo}.zip";
         $zip = new ZipArchive();
         if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             throw new BizException('创建 ZIP 压缩包失败', 50031, 500);
         }
         $added = 0;
+        $manifest = [];
         foreach ($task['results'] as $idx => $res) {
-            $asset = $res['asset_file_id'] ? Db::name('asset_file')->where('id', $res['asset_file_id'])->find() : null;
+            $assetQuery = Db::name('asset_file')->where('id', $res['asset_file_id'])->where('tenant_id', (int)$task['tenant_id']);
+            if ($approvedOnly) $assetQuery->whereNull('deleted_at')->where('status', 1)->where('is_violation', 0);
+            $asset = $res['asset_file_id'] ? $assetQuery->find() : null;
             if (!$asset) {
                 continue;
             }
@@ -927,14 +1002,37 @@ class TaskQueueService
             if (!is_file($abs)) {
                 continue;
             }
+            if ($approvedOnly) {
+                $root = realpath($storage->getLocalRoot());
+                $real = realpath($abs);
+                if (!$root || !$real || !str_starts_with($real, $root . DIRECTORY_SEPARATOR . 'tenant_' . $task['tenant_id'] . DIRECTORY_SEPARATOR)) continue;
+                $abs = $real;
+            }
             $ext = $asset['extension'] ?: 'png';
-            $prefix = $res['sku_code'] ? ($res['sku_code'] . '_') : sprintf('%02d_', $idx + 1);
+            $sequence = $approvedOnly ? (int)($sequenceBySubtask[$res['subtask_id']] ?? $idx) + 1 : $idx + 1;
+            $skuPrefix = preg_replace('/[^\p{L}\p{N}_\-]/u', '_', (string)($res['sku_code'] ?? ''));
+            $prefix = !$approvedOnly && $skuPrefix !== '' ? ($skuPrefix . '_') : sprintf('%02d_', $sequence);
             $label = preg_replace('/[^\p{L}\p{N}_\-]/u', '_', (string)($res['slot_label'] ?: 'result'));
-            $zip->addFile($abs, "{$prefix}{$label}.{$ext}");
+            $filename = "{$prefix}{$label}.{$ext}";
+            if (!$zip->addFile($abs, $filename)) continue;
             $added++;
+            if ($approvedOnly) {
+                $meta = json_decode((string)$res['metadata_json'], true) ?: [];
+                $manifest[] = ['file' => $filename, 'sequence' => $sequence, 'slot' => $res['slot_label'], 'width' => $res['width'], 'height' => $res['height'],
+                    'quality' => $meta['visual_quality'], 'review' => $meta['visual_review']];
+            }
         }
-        $zip->close();
-        if ($added === 0) {
+        $manifestAdded = !$approvedOnly;
+        if ($approvedOnly && $added === count($task['results'])) {
+            $manifestAdded = $zip->addFromString('delivery-manifest.json', json_encode([
+                'version' => VisualProPlanner::VERSION, 'task_no' => $taskNo,
+                'scope' => 'reviewed_subset', 'plan_fingerprint' => $task['params']['visual_pro']['fingerprint'],
+                'planned_count' => $task['total_count'], 'delivered_count' => $added,
+                'files' => $manifest,
+            ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        }
+        $closed = $zip->close();
+        if (!$closed || !$manifestAdded || $added === 0 || ($approvedOnly && $added !== count($task['results']))) {
             @unlink($zipPath);
             throw new BizException('结果文件均已丢失，无法打包下载', 40412, 404);
         }
@@ -1035,11 +1133,15 @@ class TaskQueueService
                 ];
             }
             foreach ($slots as $idx => $slot) {
+                $pro = isset($payload['visual_pro']) ? [
+                    'visual_pro' => true, 'required_ref_count' => count($payload['input_asset_ids']),
+                    'shot_code' => $slot['code'],
+                ] : [];
                 $specs[] = [
                     'slot_type'  => (string)($slot['slot_type'] ?? 'main'),
                     'slot_label' => (string)($slot['slot_label'] ?? ('套图_' . ($idx + 1))),
                     'prompt'     => trim((string)($slot['prompt'] ?? $prompt)),
-                    'params'     => ['resolution' => $resolution, 'aspect_ratio' => (string)($slot['aspect_ratio'] ?? $aspectRatio), 'style' => $payload['style'] ?? ''],
+                    'params'     => ['resolution' => $resolution, 'aspect_ratio' => (string)($slot['aspect_ratio'] ?? $aspectRatio), 'style' => $payload['style'] ?? ''] + $pro,
                 ];
             }
             return $specs;

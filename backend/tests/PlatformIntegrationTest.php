@@ -864,6 +864,65 @@ class PlatformIntegrationTest extends TestCase
         $this->assertSame('paid', $wxVerified['status']);
     }
 
+    public function testVisualProPlanningBillingIsolationAndSandboxDeliveryGate(): void
+    {
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+        $up = $this->http->post('/api/v1/assets/upload', [
+            'headers' => ['Authorization' => 'Bearer ' . $this->merchantAToken],
+            'multipart' => [
+                ['name' => 'file', 'contents' => $png, 'filename' => 'visual-pro.png', 'headers' => ['Content-Type' => 'image/png']],
+                ['name' => 'category', 'contents' => 'product'],
+            ],
+        ]);
+        self::assertSame(201, $up->getStatusCode());
+        $assetId = (int)json_decode((string)$up->getBody(), true)['data']['id'];
+        $previewImage = $this->http->get("/api/v1/assets/{$assetId}/preview", ['headers' => ['Authorization' => 'Bearer ' . $this->merchantAToken]]);
+        self::assertSame(200, $previewImage->getStatusCode());
+        self::assertStringStartsWith('image/', $previewImage->getHeaderLine('Content-Type'));
+        self::assertSame(404, $this->http->get("/api/v1/assets/{$assetId}/preview", ['headers' => ['Authorization' => 'Bearer ' . $this->merchantBToken]])->getStatusCode());
+        $brief = [
+            'product_name' => '测试水杯', 'product_facts' => '实物参考图，500ml', 'category' => 'general',
+            'platform' => 'china_market', 'market' => '中国', 'language' => '中文',
+            'style' => '商业棚拍', 'asset_ids' => [$assetId], 'model_id' => 7,
+            'resolution' => '1K', 'aspect_ratio' => '1:1', 'slots' => ['hero', 'detail'],
+        ];
+        $before = $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
+        self::assertSame(403, $this->jsonReq('POST', '/api/v1/visual-pro/preview', $brief, $this->merchantBToken)['status']);
+        $preview = $this->jsonReq('POST', '/api/v1/visual-pro/preview', $brief, $this->merchantAToken);
+        self::assertSame(200, $preview['status']);
+        $plan = $preview['body']['data'];
+        self::assertCount(2, $plan['slots']);
+        self::assertSame($before, $this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits']);
+        $submit = $brief + [
+            'fingerprint' => $plan['fingerprint'], 'price_version' => $plan['quote']['price_version'],
+            'expected_credits' => $plan['quote']['total_credits'],
+        ];
+        $key = ['X-Idempotency-Key' => 'vpro_' . bin2hex(random_bytes(10))];
+        self::assertSame(409, $this->jsonReq('POST', '/api/v1/visual-pro/submit', array_replace($submit, ['expected_credits' => 0]), $this->merchantAToken, $key)['status']);
+        self::assertSame(409, $this->jsonReq('POST', '/api/v1/visual-pro/submit', array_replace($submit, ['product_name' => '篡改商品']), $this->merchantAToken, $key)['status']);
+        $created = $this->jsonReq('POST', '/api/v1/visual-pro/submit', $submit, $this->merchantAToken, $key);
+        self::assertSame(201, $created['status']);
+        $no = $created['body']['data']['task']['task_no'];
+        $duplicate = $this->jsonReq('POST', '/api/v1/visual-pro/submit', $submit, $this->merchantAToken, $key);
+        self::assertTrue($duplicate['body']['data']['duplicated']);
+        self::assertSame($no, $duplicate['body']['data']['task']['task_no']);
+        $done = $this->waitForTaskTerminal($no, $this->merchantAToken);
+        self::assertSame('succeeded', $done['status']);
+        self::assertCount(2, $done['results']);
+        $result = $done['results'][0];
+        $meta = json_decode((string)$result['metadata_json'], true);
+        self::assertTrue($meta['visual_quality']['sandbox']);
+        $review = "/api/v1/visual-pro/{$no}/results/{$result['id']}/review";
+        $checklist = ['identity' => true, 'color_packaging' => true, 'claim_accuracy' => true, 'rights' => true];
+        self::assertSame(422, $this->jsonReq('POST', $review, ['decision' => 'approved', 'checklist' => $checklist], $this->merchantAToken)['status']);
+        self::assertSame(404, $this->jsonReq('POST', $review, ['decision' => 'rejected', 'note' => 'test'], $this->merchantBToken)['status']);
+        self::assertSame(200, $this->jsonReq('POST', $review, ['decision' => 'rejected', 'note' => '沙箱测试'], $this->merchantAToken)['status']);
+        self::assertSame(422, $this->jsonReq('POST', "/api/v1/visual-pro/{$no}/delivery-token", [], $this->merchantAToken)['status']);
+        self::assertSame(404, $this->jsonReq('POST', "/api/v1/visual-pro/{$no}/delivery-token", [], $this->merchantBToken)['status']);
+        self::assertSame(1, $this->jsonReq('GET', '/api/v1/visual-pro/history', [], $this->merchantAToken)['body']['data']['total']);
+        self::assertSame(0, $this->jsonReq('GET', '/api/v1/visual-pro/history', [], $this->merchantBToken)['body']['data']['total']);
+    }
+
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
         for ($i = 0; $i < 25; $i++) {

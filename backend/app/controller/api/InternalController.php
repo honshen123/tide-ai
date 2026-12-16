@@ -86,7 +86,7 @@ class InternalController
             'openapi' => '3.0.3',
             'info'    => [
                 'title'   => 'TIDE 潮汐 AI 电商内容工作台 API',
-                'version' => '1.1.0',
+                'version' => '1.3.0',
             ],
             'servers' => [['url' => '/api/v1']],
         ]);

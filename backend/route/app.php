@@ -10,7 +10,7 @@ use think\facade\Route;
 Route::get('/', function () {
     return json([
         'name'    => 'TIDE 潮汐 AI 电商内容工作台 API',
-        'version' => '1.2.0',
+        'version' => '1.3.0',
         'docs'    => '/api/v1/openapi.json',
         'health'  => '/api/v1/health',
     ]);
@@ -29,6 +29,7 @@ Route::group('api/v1', function () {
 
     // P1-012: 短时一次性签名凭证下载与 SSE 流（不接受长期 JWT Query）
     Route::get('downloads/asset/:id', 'api.AssetController/serveSignedAsset');
+    Route::get('downloads/visual-pro/:id', 'api.VisualProController/serveDelivery');
     Route::get('downloads/task/:id', 'api.TaskController/serveSignedZip');
     Route::get('tasks/stream', 'api.TaskController/stream');
 
@@ -61,6 +62,13 @@ Route::group('api/v1', function () {
         Route::get('operations/trends', 'api.OperationsController/trends');
 
         // AI 创作工作台
+        // V1.3 商品视觉生产专业版：服务端方案与积分确认
+        Route::get('visual-pro/catalog', 'api.VisualProController/catalog')->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::post('visual-pro/preview', 'api.VisualProController/preview')->middleware(RateLimitMiddleware::class, ['visual-pro-preview', 30, 60])->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::post('visual-pro/submit', 'api.VisualProController/submit')->middleware(RateLimitMiddleware::class, ['visual-pro-submit', 15, 60])->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::post('visual-pro/:id/results/:resultId/review', 'api.VisualProController/review')->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::post('visual-pro/:id/delivery-token', 'api.VisualProController/deliveryToken')->middleware(RbacMiddleware::class, 'workspace:create');
+        Route::get('visual-pro/history', 'api.VisualProController/history')->middleware(RbacMiddleware::class, 'workspace:create');
         Route::post('generation/image', 'api.GenerationController/image');
         Route::post('generation/product-set', 'api.GenerationController/productSet');
         Route::post('generation/detail-page', 'api.GenerationController/detailPage');
@@ -94,6 +102,7 @@ Route::group('api/v1', function () {
         Route::get('assets/tags', 'api.AssetController/tags');
         Route::post('assets/tags', 'api.AssetController/createTag');
         Route::get('assets', 'api.AssetController/index');
+        Route::get('assets/:id/preview', 'api.AssetController/preview');
         Route::get('assets/:id', 'api.AssetController/show');
         Route::put('assets/:id', 'api.AssetController/update');
         Route::delete('assets/:id', 'api.AssetController/delete');

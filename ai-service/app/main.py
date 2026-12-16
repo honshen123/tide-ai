@@ -21,7 +21,7 @@ from app.providers.registry import build_provider
 
 app = FastAPI(
     title="TIDE 潮汐 AI 执行服务",
-    version="1.2.0",
+    version="1.3.0",
     docs_url="/docs" if settings.APP_ENV.lower() == "development" else None,
     redoc_url=None,
     openapi_url="/openapi.json" if settings.APP_ENV.lower() == "development" else None,

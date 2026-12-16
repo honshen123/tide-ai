@@ -225,6 +225,7 @@ const workspaceNav = [
   { path: '/home', label: '首页', icon: HomeFilled },
   { path: '/tasks', label: '发布任务', icon: Calendar },
   { path: '/ai-video', label: 'AI 视频', icon: VideoCameraFilled },
+  { path: '/visual-pro', label: '商品视觉专业版', icon: PictureFilled },
   { path: '/ai-image', label: 'AI 图片', icon: PictureFilled },
 ]
 

@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.security import sign_service_request
 from app.core.storage_guard import StorageAccessError, safe_resolve_storage_path
 from app.image.processor import save_image_variants
+from app.image.visual_quality import assess_dimensions
 from app.providers.base import ProviderError
 from app.providers.registry import build_provider
 from app.workers.callback_outbox import CallbackOutboxStore
@@ -511,6 +512,12 @@ class TideQueueWorker:
             if self._is_cancelled(task_no):
                 return True
             try:
+                if params.get("visual_pro"):
+                    required = int(params.get("required_ref_count") or 0)
+                    if not 1 <= required <= 4 or len(ref_paths) != required:
+                        raise ProviderError("专业版参考素材缺失，拒绝无参考图生成", error_code="VISUAL_REF_MISSING", http_status=422)
+                    if runtime.get("adapter_class") not in ("seedream", "verification_sandbox"):
+                        raise ProviderError("专业版模型不支持参考图", error_code="VISUAL_REF_UNSUPPORTED", http_status=422)
                 if task_type == "video_gen":
                     video_res = provider.generate_video(
                         prompt=prompt,
@@ -545,6 +552,12 @@ class TideQueueWorker:
                     subtask_no=subtask_no,
                     mime_type=output.mime_type,
                 )
+                metadata = dict(output.metadata or {})
+                if params.get("visual_pro"):
+                    metadata["visual_quality"] = assess_dimensions(
+                        saved["width"], saved["height"], str(params.get("resolution")),
+                        str(params.get("aspect_ratio")), bool(output.is_sandbox),
+                    )
                 return self.send_callback_reliable(callback_url, {
                     "event": "subtask_succeeded",
                     "event_id": f"sub_ok:{subtask_no}",
@@ -558,7 +571,7 @@ class TideQueueWorker:
                         **saved,
                         "original_name": f"{subtask.get('slot_label') or subtask_no}.png",
                         "is_sandbox": output.is_sandbox,
-                        "metadata": output.metadata,
+                        "metadata": metadata,
                     },
                 })
             except ProviderError as pe:
