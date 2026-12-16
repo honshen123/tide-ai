@@ -143,12 +143,27 @@ Route::group('api/v1', function () {
 
             Route::get('tenants', 'admin.AdminController/tenants')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::get('tenants/:id', 'admin.AdminController/tenantDetail')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:view');
             Route::put('tenants/:id', 'admin.AdminController/updateTenant')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
 
             Route::get('users', 'admin.AdminController/users')
                 ->middleware(RbacMiddleware::class, 'admin:user:view');
+            Route::get('users/:id', 'admin.AdminController/userDetail')
+                ->middleware(RbacMiddleware::class, 'admin:user:view');
             Route::put('users/:id', 'admin.AdminController/updateUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::delete('users/:id', 'admin.AdminController/deleteUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:disable');
+
+            Route::get('roles', 'admin.AdminController/roles')
+                ->middleware(RbacMiddleware::class, 'admin:user:view');
+            Route::post('roles', 'admin.AdminController/createRole')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::put('roles/:id', 'admin.AdminController/updateRole')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::delete('roles/:id', 'admin.AdminController/deleteRole')
                 ->middleware(RbacMiddleware::class, 'admin:user:edit');
 
             Route::get('models', 'admin.AdminController/models')

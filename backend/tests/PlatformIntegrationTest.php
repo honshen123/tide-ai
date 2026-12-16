@@ -766,6 +766,70 @@ class PlatformIntegrationTest extends TestCase
         }
     }
 
+    /** 管理后台补齐：商家详情/编辑、用户详情/编辑/删除、角色管理增删改查 */
+    public function testAdminTenantUserAndRoleManagementCrud(): void
+    {
+        $profA = $this->jsonReq('GET', '/api/v1/user/profile', [], $this->merchantAToken)['body']['data'];
+        $tenantId = (int)$profA['tenant']['id'];
+        $userId = (int)$profA['user']['id'];
+
+        // 1. 商家详情与编辑
+        $tDet = $this->jsonReq('GET', "/api/v1/admin/tenants/{$tenantId}", [], $this->adminToken);
+        $this->assertSame(200, $tDet['status']);
+        $this->assertArrayHasKey('members', $tDet['body']['data']);
+        $tEdit = $this->jsonReq('PUT', "/api/v1/admin/tenants/{$tenantId}", [
+            'contact_name'  => '张经理',
+            'contact_phone' => '13800138000',
+            'industry'      => '跨境女装',
+        ], $this->adminToken);
+        $this->assertSame(200, $tEdit['status']);
+        $this->assertSame('张经理', $tEdit['body']['data']['contact_name']);
+
+        // 2. 角色管理：列表 -> 新增自定义角色 -> 修改权限 -> 删除（且内置角色禁止删除）
+        $rolesRes = $this->jsonReq('GET', '/api/v1/admin/roles', [], $this->adminToken);
+        $this->assertSame(200, $rolesRes['status']);
+        $perms = $rolesRes['body']['data']['permissions'];
+        $this->assertNotEmpty($perms);
+        $firstPermId = (int)$perms[0]['id'];
+
+        $code = 'qa_role_' . bin2hex(random_bytes(3));
+        $createdRole = $this->jsonReq('POST', '/api/v1/admin/roles', [
+            'code'           => $code,
+            'name'           => '审计专员',
+            'description'    => '只读审计测试角色',
+            'permission_ids' => [$firstPermId],
+        ], $this->adminToken);
+        $this->assertSame(201, $createdRole['status']);
+        $roleId = (int)$createdRole['body']['data']['id'];
+
+        $updRole = $this->jsonReq('PUT', "/api/v1/admin/roles/{$roleId}", [
+            'name'           => '高级审计专员',
+            'permission_ids' => [$firstPermId],
+        ], $this->adminToken);
+        $this->assertSame(200, $updRole['status']);
+
+        // 内置角色 (id=1 super_admin) 禁止删除
+        $this->assertSame(403, $this->jsonReq('DELETE', '/api/v1/admin/roles/1', [], $this->adminToken)['status']);
+
+        // 3. 用户详情、多角色编辑与删除（删除后原 JWT 立即 401）
+        $uDet = $this->jsonReq('GET', "/api/v1/admin/users/{$userId}", [], $this->adminToken);
+        $this->assertSame(200, $uDet['status']);
+        $this->assertArrayHasKey('login_logs', $uDet['body']['data']);
+
+        $uUpd = $this->jsonReq('PUT', "/api/v1/admin/users/{$userId}", [
+            'nickname' => '已更新商家昵称',
+            'role_ids' => [$roleId],
+        ], $this->adminToken);
+        $this->assertSame(200, $uUpd['status']);
+
+        $uDel = $this->jsonReq('DELETE', "/api/v1/admin/users/{$userId}", [], $this->adminToken);
+        $this->assertSame(200, $uDel['status']);
+        $this->assertSame(401, $this->jsonReq('GET', '/api/v1/user/profile', [], $this->merchantAToken)['status']);
+
+        // 删除自定义测试角色
+        $this->assertSame(200, $this->jsonReq('DELETE', "/api/v1/admin/roles/{$roleId}", [], $this->adminToken)['status']);
+    }
+
     private function waitForTaskTerminal(string $taskNo, string $token): array
     {
         for ($i = 0; $i < 25; $i++) {

@@ -31,16 +31,20 @@
             </template>
           </el-table-column>
           <el-table-column prop="last_login_at" label="最近登录" width="155" />
-          <el-table-column label="操作" width="210">
+          <el-table-column label="操作" width="250">
             <template #default="{ row }">
+              <el-button text size="small" type="info" @click="openViewMember(row)">查看</el-button>
               <template v-if="!row.is_owner">
-                <el-button text size="small" type="primary" @click="openEditMember(row)">编辑/角色</el-button>
+                <el-button text size="small" type="primary" @click="openEditMember(row)">编辑</el-button>
                 <el-button text size="small" type="warning" @click="toggleMemberStatus(row)">
                   {{ row.status === 1 ? '禁用' : '启用' }}
                 </el-button>
                 <el-button text size="small" type="danger" @click="removeMember(row)">删除</el-button>
               </template>
-              <span v-else class="text-xs text-[#9096A5]">租户主账号</span>
+              <template v-else>
+                <el-button text size="small" type="primary" @click="openEditOwner(row)">编辑</el-button>
+                <el-tag size="small" type="info" class="ml-1">主账号</el-tag>
+              </template>
             </template>
           </el-table-column>
         </el-table>
@@ -88,7 +92,7 @@
       <el-dialog v-model="editDialog" title="编辑成员信息与角色分配" width="420px">
         <el-form :model="editForm" label-position="top">
           <el-form-item label="成员昵称"><el-input v-model="editForm.nickname" /></el-form-item>
-          <el-form-item label="团队角色">
+          <el-form-item v-if="!editForm.is_owner" label="团队角色">
             <el-select v-model="editForm.member_role" class="w-full">
               <el-option label="管理员 (admin)" value="admin" />
               <el-option label="运营人员 (operator)" value="operator" />
@@ -101,6 +105,25 @@
           <el-button type="primary" @click="submitEditMember">保存修改</el-button>
         </template>
       </el-dialog>
+
+      <!-- 查看成员详情弹窗 -->
+      <el-drawer v-model="viewMemberDrawer" title="成员账号详情" size="420px">
+        <div v-if="viewingMember" class="space-y-4 text-sm">
+          <el-descriptions :column="1" border size="small">
+            <el-descriptions-item label="账号">{{ viewingMember.username }}</el-descriptions-item>
+            <el-descriptions-item label="昵称">{{ viewingMember.nickname }}</el-descriptions-item>
+            <el-descriptions-item label="邮箱">{{ viewingMember.email }}</el-descriptions-item>
+            <el-descriptions-item label="团队角色">
+              <el-tag size="small" :type="viewingMember.is_owner ? 'primary' : 'info'">{{ viewingMember.member_role }}</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="账号状态">
+              <el-tag size="small" :type="viewingMember.status === 1 ? 'success' : 'danger'">{{ viewingMember.status === 1 ? '正常' : '禁用' }}</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="最近登录">{{ viewingMember.last_login_at || '暂无记录' }}</el-descriptions-item>
+            <el-descriptions-item label="所属租户">{{ authStore.tenant?.name }}</el-descriptions-item>
+          </el-descriptions>
+        </div>
+      </el-drawer>
 
       <!-- 邀请成员弹窗 -->
       <el-dialog v-model="inviteDialog" title="邀请团队成员加入空间" width="440px">
@@ -316,12 +339,14 @@ const heatChartRef = ref<HTMLElement>()
 
 const memberDialog = ref(false)
 const editDialog = ref(false)
+const viewMemberDrawer = ref(false)
+const viewingMember = ref<any>(null)
 const inviteDialog = ref(false)
 const savingMember = ref(false)
 const latestInviteLink = ref('')
 
 const memberForm = reactive({ username: '', email: '', nickname: '', password: '', member_role: 'member' })
-const editForm = reactive({ id: 0, nickname: '', member_role: 'member' })
+const editForm = reactive({ id: 0, nickname: '', member_role: 'member', is_owner: false })
 const inviteForm = reactive({ email: '', member_role: 'member' })
 const trendFilter = reactive({ platform: '', market: '', category: '' })
 
@@ -379,16 +404,35 @@ async function submitCreateMember() {
   }
 }
 
+function openViewMember(row: any) {
+  viewingMember.value = row
+  viewMemberDrawer.value = true
+}
+
 function openEditMember(row: any) {
   editForm.id = row.id
   editForm.nickname = row.nickname
   editForm.member_role = row.member_role
+  editForm.is_owner = false
+  editDialog.value = true
+}
+
+function openEditOwner(row: any) {
+  editForm.id = row.id
+  editForm.nickname = row.nickname
+  editForm.member_role = row.member_role
+  editForm.is_owner = true
   editDialog.value = true
 }
 
 async function submitEditMember() {
-  await authApi.updateTeamMember(editForm.id, { nickname: editForm.nickname, member_role: editForm.member_role })
-  ElMessage.success('成员信息与角色已更新')
+  if (editForm.is_owner) {
+    await authApi.updateProfile({ nickname: editForm.nickname })
+    await authStore.fetchProfile()
+  } else {
+    await authApi.updateTeamMember(editForm.id, { nickname: editForm.nickname, member_role: editForm.member_role })
+  }
+  ElMessage.success('成员信息已更新')
   editDialog.value = false
   loadData()
 }

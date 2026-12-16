@@ -262,6 +262,35 @@ class AuthService
         }
     }
 
+    public function revokeAllUserSessions(int $userId): void
+    {
+        $now = date('Y-m-d H:i:s');
+        $sessions = Db::name('sys_user_session')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->select()
+            ->toArray();
+        if (empty($sessions)) {
+            return;
+        }
+        Db::name('sys_user_session')
+            ->where('user_id', $userId)
+            ->whereNull('revoked_at')
+            ->update(['revoked_at' => $now]);
+        foreach ($sessions as $s) {
+            $jti = (string)($s['jti'] ?? '');
+            if ($jti === '') {
+                continue;
+            }
+            $exp = !empty($s['expires_at']) ? strtotime((string)$s['expires_at']) : (time() + 3600);
+            $ttl = max(60, (int)$exp - time());
+            try {
+                RedisClient::instance()->setex("tide:jwt:blacklist:{$jti}", $ttl, '1');
+            } catch (Throwable) {
+            }
+        }
+    }
+
     public function dailyCheckin(int $tenantId, int $userId): array
     {
         $today = date('Y-m-d');

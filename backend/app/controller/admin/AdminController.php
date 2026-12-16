@@ -110,6 +110,39 @@ class AdminController
         return ApiResponse::paginated($items, $total, $page, $pageSize);
     }
 
+    public function tenantDetail(int $id): Response
+    {
+        $tenant = Db::name('sys_tenant')
+            ->alias('t')
+            ->leftJoin('membership_plan p', 'p.id = t.plan_id')
+            ->leftJoin('credit_account c', 'c.tenant_id = t.id')
+            ->where('t.id', $id)
+            ->whereNull('t.deleted_at')
+            ->field('t.*, p.name as plan_name, c.available_credits, c.frozen_credits, c.total_recharged, c.total_consumed, c.total_gifted')
+            ->find();
+        if (!$tenant) {
+            throw new BizException('商家不存在', 40460, 404);
+        }
+        $memberCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $id)->count();
+        $taskCount = (int)Db::name('ai_generation_task')->where('tenant_id', $id)->whereNull('deleted_at')->count();
+        $assetCount = (int)Db::name('asset_file')->where('tenant_id', $id)->whereNull('deleted_at')->count();
+        $members = Db::name('sys_tenant_user')
+            ->alias('tu')
+            ->join('sys_user u', 'u.id = tu.user_id')
+            ->where('tu.tenant_id', $id)
+            ->whereNull('u.deleted_at')
+            ->field('u.id, u.username, u.nickname, u.email, tu.member_role, tu.is_owner, u.status, u.last_login_at')
+            ->limit(20)
+            ->select()
+            ->toArray();
+
+        $tenant['member_count'] = $memberCount;
+        $tenant['task_count'] = $taskCount;
+        $tenant['asset_count'] = $assetCount;
+        $tenant['members'] = $members;
+        return ApiResponse::success($tenant);
+    }
+
     public function updateTenant(Request $request, int $id): Response
     {
         $tenant = Db::name('sys_tenant')->where('id', $id)->find();
@@ -117,7 +150,7 @@ class AdminController
             throw new BizException('商家不存在', 40460, 404);
         }
         $update = ['updated_at' => date('Y-m-d H:i:s')];
-        foreach (['name', 'audit_status', 'status', 'plan_id', 'max_concurrency', 'max_members', 'storage_quota_bytes', 'plan_expire_at'] as $field) {
+        foreach (['name', 'contact_name', 'contact_phone', 'contact_email', 'industry', 'audit_status', 'status', 'plan_id', 'max_concurrency', 'max_members', 'storage_quota_bytes', 'plan_expire_at'] as $field) {
             if ($request->has($field)) {
                 $update[$field] = $request->param($field);
             }
@@ -146,40 +179,281 @@ class AdminController
             ->select()
             ->toArray();
 
-        $roles = Db::name('sys_role')->where('status', 1)->select()->toArray();
+        $userIds = array_column($items, 'id');
+        $roleMap = [];
+        if (!empty($userIds)) {
+            $urRows = Db::name('sys_user_role')
+                ->alias('ur')
+                ->join('sys_role r', 'r.id = ur.role_id')
+                ->whereIn('ur.user_id', $userIds)
+                ->field('ur.user_id, r.id as role_id, r.code, r.name')
+                ->select()
+                ->toArray();
+            foreach ($urRows as $ur) {
+                $uid = (int)$ur['user_id'];
+                $roleMap[$uid]['ids'][] = (int)$ur['role_id'];
+                $roleMap[$uid]['names'][] = (string)$ur['name'];
+            }
+        }
+        foreach ($items as &$it) {
+            $uid = (int)$it['id'];
+            $it['role_ids'] = $roleMap[$uid]['ids'] ?? [];
+            $it['role_names'] = $roleMap[$uid]['names'] ?? [];
+        }
+        unset($it);
+
+        $roles = Db::name('sys_role')->where('status', 1)->order('id', 'asc')->select()->toArray();
         return ApiResponse::paginated($items, $total, $page, $pageSize, ['roles' => $roles]);
+    }
+
+    public function userDetail(int $id): Response
+    {
+        $user = Db::name('sys_user')
+            ->alias('u')
+            ->leftJoin('sys_tenant t', 't.id = u.tenant_id')
+            ->where('u.id', $id)
+            ->whereNull('u.deleted_at')
+            ->field('u.id,u.tenant_id,u.username,u.email,u.phone,u.nickname,u.is_super_admin,u.last_login_at,u.last_login_ip,u.status,u.created_at,u.updated_at,t.name as tenant_name,t.tenant_code')
+            ->find();
+        if (!$user) {
+            throw new BizException('用户不存在', 40461, 404);
+        }
+        $roles = Db::name('sys_user_role')
+            ->alias('ur')
+            ->join('sys_role r', 'r.id = ur.role_id')
+            ->where('ur.user_id', $id)
+            ->field('r.id, r.code, r.name')
+            ->select()
+            ->toArray();
+        $activeSessions = (int)Db::name('sys_user_session')
+            ->where('user_id', $id)
+            ->whereNull('revoked_at')
+            ->where('expires_at', '>', date('Y-m-d H:i:s'))
+            ->count();
+        $loginLogs = Db::name('sys_login_log')
+            ->where('user_id', $id)
+            ->order('id', 'desc')
+            ->limit(10)
+            ->select()
+            ->toArray();
+        $user['roles'] = $roles;
+        $user['role_ids'] = array_map('intval', array_column($roles, 'id'));
+        $user['active_sessions'] = $activeSessions;
+        $user['login_logs'] = $loginLogs;
+        return ApiResponse::success($user);
     }
 
     public function updateUser(Request $request, int $id): Response
     {
-        $user = Db::name('sys_user')->where('id', $id)->find();
+        $user = Db::name('sys_user')->where('id', $id)->whereNull('deleted_at')->find();
         if (!$user) {
             throw new BizException('用户不存在', 40461, 404);
         }
         $update = ['updated_at' => date('Y-m-d H:i:s')];
         if ($request->has('status')) {
+            if ((int)$user['is_super_admin'] === 1 && (int)$request->param('status') === 0) {
+                throw new BizException('不允许禁用平台超级管理员', 40361, 403);
+            }
             $update['status'] = (int)$request->param('status');
         }
-        if ($request->has('nickname')) {
-            $update['nickname'] = (string)$request->param('nickname');
+        foreach (['nickname', 'email', 'phone'] as $f) {
+            if ($request->has($f)) {
+                $val = trim((string)$request->param($f));
+                if ($f === 'email' && $val !== '' && !filter_var($val, FILTER_VALIDATE_EMAIL)) {
+                    throw new BizException('邮箱格式不正确', 42261, 422);
+                }
+                $update[$f] = $val;
+            }
+        }
+        if ($request->has('password') && trim((string)$request->param('password')) !== '') {
+            $newPwd = trim((string)$request->param('password'));
+            if (strlen($newPwd) < 8) {
+                throw new BizException('重置密码长度不能少于 8 位', 42262, 422);
+            }
+            $update['password_hash'] = password_hash($newPwd, PASSWORD_BCRYPT);
         }
         Db::name('sys_user')->where('id', $id)->update($update);
 
-        if ($request->has('role_id')) {
-            $roleId = (int)$request->param('role_id');
-            // P1-010: 禁止普通管理员修改自身权限或授予 super_admin 角色提权
+        if (isset($update['status']) && (int)$update['status'] === 0) {
+            (new \app\service\AuthService())->revokeAllUserSessions($id);
+        }
+
+        // 支持多角色 role_ids 或单角色 role_id
+        $roleIds = null;
+        if ($request->has('role_ids') && is_array($request->param('role_ids'))) {
+            $roleIds = array_values(array_unique(array_filter(array_map('intval', $request->param('role_ids')))));
+        } elseif ($request->has('role_id')) {
+            $roleIds = [(int)$request->param('role_id')];
+        }
+        if ($roleIds !== null) {
             $isSuper = (int)($request->authUser['is_super_admin'] ?? 0) === 1;
-            $targetRole = Db::name('sys_role')->where('id', $roleId)->find();
-            if (!$targetRole) {
-                throw new BizException('目标角色不存在', 40462, 404);
+            $targetRoles = empty($roleIds) ? [] : Db::name('sys_role')->whereIn('id', $roleIds)->select()->toArray();
+            if (count($targetRoles) !== count($roleIds)) {
+                throw new BizException('部分目标角色不存在', 40462, 404);
             }
-            if (!$isSuper && ($id === (int)$request->userId || $targetRole['code'] === 'super_admin')) {
-                throw new BizException('禁止越权提权或修改自身角色权限', 40360, 403);
+            foreach ($targetRoles as $tr) {
+                if (!$isSuper && ($id === (int)$request->userId || $tr['code'] === 'super_admin')) {
+                    throw new BizException('禁止越权提权或修改自身角色权限', 40360, 403);
+                }
             }
             Db::name('sys_user_role')->where('user_id', $id)->delete();
-            Db::name('sys_user_role')->insert(['user_id' => $id, 'role_id' => $roleId, 'created_at' => date('Y-m-d H:i:s')]);
+            $now = date('Y-m-d H:i:s');
+            foreach ($roleIds as $rid) {
+                Db::name('sys_user_role')->insert(['user_id' => $id, 'role_id' => $rid, 'created_at' => $now]);
+            }
         }
-        return ApiResponse::success(['updated' => true], '用户状态已更新');
+        return ApiResponse::success(['updated' => true], '用户信息已更新');
+    }
+
+    public function deleteUser(Request $request, int $id): Response
+    {
+        $user = Db::name('sys_user')->where('id', $id)->whereNull('deleted_at')->find();
+        if (!$user) {
+            throw new BizException('用户不存在', 40461, 404);
+        }
+        if ((int)$user['is_super_admin'] === 1 || $id === (int)$request->userId) {
+            throw new BizException('禁止删除平台超级管理员或当前登录账号', 40362, 403);
+        }
+        $now = date('Y-m-d H:i:s');
+        Db::transaction(function () use ($id, $now) {
+            Db::name('sys_user')->where('id', $id)->update(['status' => 0, 'deleted_at' => $now, 'updated_at' => $now]);
+            Db::name('sys_tenant_user')->where('user_id', $id)->update(['status' => 0, 'updated_at' => $now]);
+            Db::name('sys_user_role')->where('user_id', $id)->delete();
+        });
+        (new \app\service\AuthService())->revokeAllUserSessions($id);
+        return ApiResponse::success(['deleted' => true], '用户已删除并立即吊销所有登录会话');
+    }
+
+    public function roles(): Response
+    {
+        $roles = Db::name('sys_role')->order('id', 'asc')->select()->toArray();
+        $rpRows = Db::name('sys_role_permission')
+            ->alias('rp')
+            ->join('sys_permission p', 'p.id = rp.permission_id')
+            ->field('rp.role_id, p.id as perm_id, p.code, p.name')
+            ->select()
+            ->toArray();
+        $permMap = [];
+        foreach ($rpRows as $rp) {
+            $rid = (int)$rp['role_id'];
+            $permMap[$rid]['ids'][] = (int)$rp['perm_id'];
+            $permMap[$rid]['codes'][] = (string)$rp['code'];
+        }
+        $userCountRows = Db::name('sys_user_role')
+            ->field('role_id, COUNT(*) as cnt')
+            ->group('role_id')
+            ->select()
+            ->toArray();
+        $userCounts = [];
+        foreach ($userCountRows as $uc) {
+            $userCounts[(int)$uc['role_id']] = (int)$uc['cnt'];
+        }
+
+        foreach ($roles as &$r) {
+            $rid = (int)$r['id'];
+            $r['permission_ids'] = $permMap[$rid]['ids'] ?? [];
+            $r['permission_codes'] = $permMap[$rid]['codes'] ?? [];
+            $r['user_count'] = (int)($userCounts[$rid] ?? 0);
+        }
+        unset($r);
+
+        $permissions = Db::name('sys_permission')->order('module', 'asc')->order('id', 'asc')->select()->toArray();
+        return ApiResponse::success([
+            'roles'       => $roles,
+            'permissions' => $permissions,
+        ]);
+    }
+
+    public function createRole(Request $request): Response
+    {
+        $code = strtolower(trim((string)$request->post('code', '')));
+        $name = trim((string)$request->post('name', ''));
+        $description = trim((string)$request->post('description', ''));
+        $permissionIds = array_values(array_unique(array_filter(array_map('intval', (array)$request->post('permission_ids', [])))));
+
+        if ($code === '' || !preg_match('/^[a-z0-9_]{2,48}$/', $code)) {
+            throw new BizException('角色编码须为 2-48 位小写字母、数字或下划线', 42263, 422);
+        }
+        if ($name === '') {
+            throw new BizException('请填写角色名称', 42264, 422);
+        }
+        if (Db::name('sys_role')->where('code', $code)->find()) {
+            throw new BizException('角色编码已存在', 40963, 409);
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $roleId = Db::transaction(function () use ($code, $name, $description, $permissionIds, $now) {
+            $rid = (int)Db::name('sys_role')->insertGetId([
+                'tenant_id'   => null,
+                'code'        => $code,
+                'name'        => $name,
+                'description' => $description,
+                'is_system'   => 0,
+                'status'      => 1,
+                'created_at'  => $now,
+                'updated_at'  => $now,
+            ]);
+            foreach ($permissionIds as $pid) {
+                Db::name('sys_role_permission')->insert(['role_id' => $rid, 'permission_id' => $pid, 'created_at' => $now]);
+            }
+            return $rid;
+        });
+
+        $created = Db::name('sys_role')->where('id', $roleId)->find();
+        $created['permission_ids'] = $permissionIds;
+        return ApiResponse::success($created, '角色已创建', 201);
+    }
+
+    public function updateRole(Request $request, int $id): Response
+    {
+        $role = Db::name('sys_role')->where('id', $id)->find();
+        if (!$role) {
+            throw new BizException('角色不存在', 40462, 404);
+        }
+        if ($role['code'] === 'super_admin' && $request->has('status') && (int)$request->param('status') === 0) {
+            throw new BizException('禁止禁用超级管理员内置角色', 40363, 403);
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $update = ['updated_at' => $now];
+        if ($request->has('name') && trim((string)$request->param('name')) !== '') {
+            $update['name'] = trim((string)$request->param('name'));
+        }
+        if ($request->has('description')) {
+            $update['description'] = trim((string)$request->param('description'));
+        }
+        if ($request->has('status')) {
+            $update['status'] = (int)$request->param('status') === 1 ? 1 : 0;
+        }
+
+        Db::transaction(function () use ($id, $update, $request, $now) {
+            Db::name('sys_role')->where('id', $id)->update($update);
+            if ($request->has('permission_ids') && is_array($request->param('permission_ids'))) {
+                $permIds = array_values(array_unique(array_filter(array_map('intval', $request->param('permission_ids')))));
+                Db::name('sys_role_permission')->where('role_id', $id)->delete();
+                foreach ($permIds as $pid) {
+                    Db::name('sys_role_permission')->insert(['role_id' => $id, 'permission_id' => $pid, 'created_at' => $now]);
+                }
+            }
+        });
+        return ApiResponse::success(Db::name('sys_role')->where('id', $id)->find(), '角色权限已更新');
+    }
+
+    public function deleteRole(int $id): Response
+    {
+        $role = Db::name('sys_role')->where('id', $id)->find();
+        if (!$role) {
+            throw new BizException('角色不存在', 40462, 404);
+        }
+        if ((int)$role['is_system'] === 1) {
+            throw new BizException('内置系统角色不允许删除', 40364, 403);
+        }
+        Db::transaction(function () use ($id) {
+            Db::name('sys_user_role')->where('role_id', $id)->delete();
+            Db::name('sys_role_permission')->where('role_id', $id)->delete();
+            Db::name('sys_role')->where('id', $id)->delete();
+        });
+        return ApiResponse::success(['deleted' => true], '角色已删除');
     }
 
     public function models(): Response
