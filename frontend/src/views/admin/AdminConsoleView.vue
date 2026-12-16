@@ -534,7 +534,7 @@
     <div v-else-if="tab === 'settings'" class="max-w-[1360px] mx-auto">
       <div class="bg-white rounded-2xl border border-[#ECEEF4] shadow-[0_2px_10px_rgba(32,35,43,0.02)] overflow-hidden">
         <!-- 顶部横向选项卡 -->
-        <div class="px-5 pt-2.5 flex items-center gap-1 overflow-x-auto border-b border-[#F0F2F7] bg-[#FAFBFD]">
+        <div class="px-5 pt-2.5 flex items-center gap-1 overflow-x-auto border-b border-[#F0F2F7] bg-white">
           <button
             v-for="grp in settingGroups"
             :key="grp.key"
