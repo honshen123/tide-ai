@@ -13,7 +13,7 @@ class VideoGenericProvider(BaseAIProvider):
         return "AI Video Provider"
 
     def get_supported_models(self) -> List[str]:
-        return ["doubao-seedance-1-0-pro", "kling-v1.6-pro", "runway-gen3"]
+        return ["sora-2", "sora-2-pro", "doubao-seedance-1-0-pro", "kling-v1.6-pro", "runway-gen3"]
 
     def validate_config(self) -> Dict[str, Any]:
         if not self.config.api_base_url or not self.config.api_key:
@@ -44,19 +44,38 @@ class VideoGenericProvider(BaseAIProvider):
                 retryable=False,
             )
 
+        model_name = self.config.provider_model_name or "sora-2"
+        is_sora = model_name.startswith("sora-2")
+        path_suffix = "/videos" if is_sora else "/videos/generations"
         try:
-            endpoint = validate_outbound_url(f"{self.config.api_base_url.rstrip('/')}/videos/generations")
+            endpoint = validate_outbound_url(f"{self.config.api_base_url.rstrip('/')}{path_suffix}")
         except SSRFViolationError as exc:
             raise ProviderError(str(exc), error_code="SSRF_BLOCKED", http_status=400, retryable=False) from exc
 
         headers = {"Authorization": f"Bearer {self.config.api_key}", "Content-Type": "application/json"}
-        payload = {
-            "model": self.config.provider_model_name or "doubao-seedance-1-0-pro",
-            "prompt": prompt,
-            "duration": duration,
-            "aspect_ratio": aspect_ratio,
-            "resolution": resolution,
-        }
+        if is_sora:
+            size_map = {
+                ("9:16", "720p"): "720x1280",
+                ("16:9", "720p"): "1280x720",
+                ("1:1", "720p"): "720x720",
+                ("9:16", "1080p"): "1080x1920",
+                ("16:9", "1080p"): "1920x1080",
+                ("1:1", "1080p"): "1080x1080",
+            }
+            payload: Dict[str, Any] = {
+                "model": model_name,
+                "prompt": prompt,
+                "seconds": str(duration),
+                "size": size_map.get((aspect_ratio, resolution), "720x1280"),
+            }
+        else:
+            payload = {
+                "model": model_name,
+                "prompt": prompt,
+                "duration": duration,
+                "aspect_ratio": aspect_ratio,
+                "resolution": resolution,
+            }
         with create_safe_httpx_client(read_timeout=60.0) as client:
             resp = client.post(endpoint, json=payload, headers=headers)
         if 300 <= resp.status_code < 400:

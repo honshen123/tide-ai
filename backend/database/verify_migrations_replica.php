@@ -71,6 +71,7 @@ try {
         "{$base}/migrations/20261221_v132_auth_invoice.sql",
         "{$base}/migrations/20261222_v133_safety_alerts.sql",
         "{$base}/migrations/20261223_v134_enterprise_leads.sql",
+        "{$base}/migrations/20261224_v135_sora2_video.sql",
     ];
     foreach ($migrations as $mf) {
         $runSql($pdo, $mf);
