@@ -530,180 +530,165 @@
       </el-table>
     </div>
 
-    <!-- 9. 系统设置 -->
-    <div v-else-if="tab === 'settings'" class="space-y-5 max-w-[1360px] mx-auto">
-      <!-- 顶部操作条 -->
-      <div class="bg-white rounded-2xl border border-[#ECEEF4] px-6 py-4 flex flex-wrap items-center justify-between gap-4 shadow-[0_2px_10px_rgba(32,35,43,0.02)]">
-        <div class="flex items-center gap-3">
-          <h3 class="text-[16px] font-semibold text-[#1A1D24]">系统设置</h3>
-          <span
-            v-if="settingsDirtyCount > 0"
-            class="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-medium text-amber-700"
-          >
-            有 {{ settingsDirtyCount }} 项未保存
-          </span>
+    <!-- 9. 系统设置（上下选项卡布局） -->
+    <div v-else-if="tab === 'settings'" class="space-y-4 max-w-[1360px] mx-auto">
+      <!-- 顶部选项卡 + 操作条 -->
+      <div class="bg-white rounded-2xl border border-[#ECEEF4] shadow-[0_2px_10px_rgba(32,35,43,0.02)] overflow-hidden">
+        <div class="px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-[#F0F2F7]">
+          <div class="flex items-center gap-3">
+            <h3 class="text-[16px] font-semibold text-[#1A1D24]">系统设置</h3>
+            <span
+              v-if="settingsDirtyCount > 0"
+              class="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-medium text-amber-700"
+            >
+              有 {{ settingsDirtyCount }} 项未保存
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2.5">
+            <el-input
+              v-model="settingKeyword"
+              placeholder="搜索设置项..."
+              clearable
+              size="default"
+              style="width: 220px"
+            />
+            <el-button :disabled="settingsDirtyCount === 0 || savingConfigs" @click="resetConfigs">
+              还原
+            </el-button>
+            <el-button type="primary" :loading="savingConfigs" @click="saveConfigs">
+              保存设置
+            </el-button>
+          </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5">
-          <el-input
-            v-model="settingKeyword"
-            placeholder="搜索设置项..."
-            clearable
-            size="default"
-            style="width: 220px"
-          />
-          <el-button :disabled="settingsDirtyCount === 0 || savingConfigs" @click="resetConfigs">
-            还原
-          </el-button>
-          <el-button type="primary" :loading="savingConfigs" @click="saveConfigs">
-            保存设置
-          </el-button>
-        </div>
-      </div>
-
-      <!-- 左右分栏设置主体 -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <!-- 左侧分类导航 -->
-        <aside class="lg:col-span-3 bg-white rounded-2xl border border-[#ECEEF4] p-2.5 space-y-1 shadow-[0_2px_10px_rgba(32,35,43,0.02)] lg:sticky lg:top-4">
-          <button
-            class="w-full flex items-center px-3.5 py-2.5 rounded-xl text-[13.5px] transition text-left"
-            :class="
-              activeSettingGroup === 'all'
-                ? 'bg-[#EEF1FF] text-[#3E5BFF] font-semibold'
-                : 'text-[#4B5263] hover:bg-[#F5F6FA]'
-            "
-            @click="activeSettingGroup = 'all'"
-          >
-            全部设置
-          </button>
-
-          <div class="h-px bg-[#F0F2F7] my-1" />
-
+        <!-- 横向选项卡栏 -->
+        <div class="px-4 pt-2 flex items-center gap-1 overflow-x-auto bg-[#FAFBFD]">
           <button
             v-for="grp in settingGroups"
             :key="grp.key"
-            class="w-full flex items-center px-3.5 py-2.5 rounded-xl text-[13.5px] transition text-left"
+            class="px-4 py-2.5 text-[13.5px] whitespace-nowrap border-b-2 transition"
             :class="
-              activeSettingGroup === grp.key
-                ? 'bg-[#EEF1FF] text-[#3E5BFF] font-semibold'
-                : 'text-[#4B5263] hover:bg-[#F5F6FA]'
+              activeSettingGroup === grp.key && !settingKeyword.trim()
+                ? 'border-[#3E5BFF] text-[#3E5BFF] font-semibold bg-white rounded-t-xl'
+                : 'border-transparent text-[#6D7485] hover:text-[#1A1D24]'
             "
-            @click="activeSettingGroup = grp.key"
+            @click="selectSettingTab(grp.key)"
           >
-            <span class="truncate">{{ grp.label }}</span>
+            {{ grp.label }}
           </button>
-        </aside>
+        </div>
+      </div>
 
-        <!-- 右侧分组表单卡片区 -->
-        <div class="lg:col-span-9 space-y-5">
-          <div
-            v-if="visibleSettingGroups.length === 0"
-            class="bg-white rounded-2xl border border-[#ECEEF4] py-12"
-          >
-            <el-empty description="未找到匹配的设置项" />
+      <!-- 下方表单内容区 -->
+      <div class="space-y-4">
+        <div
+          v-if="visibleSettingGroups.length === 0"
+          class="bg-white rounded-2xl border border-[#ECEEF4] py-12"
+        >
+          <el-empty description="未找到匹配的设置项" />
+        </div>
+
+        <section
+          v-for="grp in visibleSettingGroups"
+          :key="grp.key"
+          class="bg-white rounded-2xl border border-[#ECEEF4] overflow-hidden shadow-[0_2px_10px_rgba(32,35,43,0.02)]"
+        >
+          <div class="px-6 py-4 border-b border-[#F0F2F7]">
+            <h4 class="text-[15px] font-semibold text-[#1A1D24]">{{ grp.label }}</h4>
+            <p v-if="grp.desc" class="text-xs text-[#8C93A4] mt-0.5">{{ grp.desc }}</p>
           </div>
 
-          <section
-            v-for="grp in visibleSettingGroups"
-            :key="grp.key"
-            class="bg-white rounded-2xl border border-[#ECEEF4] overflow-hidden shadow-[0_2px_10px_rgba(32,35,43,0.02)]"
-          >
-            <div class="px-6 py-4 border-b border-[#F0F2F7]">
-              <h4 class="text-[15px] font-semibold text-[#1A1D24]">{{ grp.label }}</h4>
-              <p v-if="grp.desc" class="text-xs text-[#8C93A4] mt-0.5">{{ grp.desc }}</p>
-            </div>
-
-            <div class="divide-y divide-[#F0F2F7]">
-              <div
-                v-for="row in grp.items"
-                :key="row.config_key"
-                class="px-6 py-4 flex flex-col gap-2.5 hover:bg-[#FAFBFD]/60 transition"
-                :class="isLongTextConfig(row) ? '' : 'sm:flex-row sm:items-center sm:justify-between'"
-              >
-                <div class="min-w-0 space-y-0.5" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[46%]'">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[13.5px] font-medium text-[#1A1D24]">
-                      {{ row.description || row.config_key }}
-                    </span>
-                    <span
-                      v-if="isConfigDirty(row)"
-                      class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"
-                      title="已修改未保存"
-                    />
-                  </div>
-                  <p v-if="configHelperHint(row.config_key)" class="text-xs text-[#9096A5] leading-relaxed">
-                    {{ configHelperHint(row.config_key) }}
-                  </p>
-                </div>
-
-                <!-- 智能类型控件：下拉 / 开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
-                <div :class="isLongTextConfig(row) ? 'w-full' : 'w-full sm:w-[340px] flex items-center sm:justify-end'">
-                  <el-select
-                    v-if="settingSelectOptions[row.config_key]"
-                    v-model="row.config_value"
-                    class="w-full"
-                    placeholder="请选择"
-                  >
-                    <el-option
-                      v-for="opt in settingSelectOptions[row.config_key]"
-                      :key="opt.value"
-                      :label="opt.label"
-                      :value="opt.value"
-                    />
-                  </el-select>
-
-                  <div v-else-if="row.value_type === 'boolean'" class="flex items-center gap-2.5">
-                    <span class="text-xs" :class="isBoolTrue(row.config_value) ? 'text-[#3E5BFF] font-medium' : 'text-[#9096A5]'">
-                      {{ isBoolTrue(row.config_value) ? '已开启' : '已关闭' }}
-                    </span>
-                    <el-switch
-                      :model-value="isBoolTrue(row.config_value)"
-                      @update:model-value="(val: string | number | boolean) => setBoolValue(row, Boolean(val))"
-                    />
-                  </div>
-
-                  <div
-                    v-else-if="row.value_type === 'number' || row.value_type === 'integer'"
-                    class="flex items-center gap-2 w-full sm:w-auto"
-                  >
-                    <el-input-number
-                      :model-value="Number(row.config_value || 0)"
-                      :min="0"
-                      controls-position="right"
-                      style="width: 170px"
-                      @update:model-value="(val: number | undefined) => (row.config_value = String(val ?? 0))"
-                    />
-                    <span v-if="configUnit(row.config_key)" class="text-xs text-[#8C93A4] shrink-0">
-                      {{ configUnit(row.config_key) }}
-                    </span>
-                  </div>
-
-                  <el-input
-                    v-else-if="isLongTextConfig(row)"
-                    v-model="row.config_value"
-                    type="textarea"
-                    :rows="2"
-                    :placeholder="configPlaceholder(row.config_key)"
-                  />
-
-                  <el-input
-                    v-else-if="row.value_type === 'secret'"
-                    v-model="row.config_value"
-                    type="password"
-                    show-password
-                    :placeholder="configPlaceholder(row.config_key)"
-                  />
-
-                  <el-input
-                    v-else
-                    v-model="row.config_value"
-                    :placeholder="configPlaceholder(row.config_key)"
+          <div class="divide-y divide-[#F0F2F7]">
+            <div
+              v-for="row in grp.items"
+              :key="row.config_key"
+              class="px-6 py-4 flex flex-col gap-2.5 hover:bg-[#FAFBFD]/60 transition"
+              :class="isLongTextConfig(row) ? '' : 'sm:flex-row sm:items-center sm:justify-between'"
+            >
+              <div class="min-w-0 space-y-0.5" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[46%]'">
+                <div class="flex items-center gap-2">
+                  <span class="text-[13.5px] font-medium text-[#1A1D24]">
+                    {{ row.description || row.config_key }}
+                  </span>
+                  <span
+                    v-if="isConfigDirty(row)"
+                    class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"
+                    title="已修改未保存"
                   />
                 </div>
+                <p v-if="configHelperHint(row.config_key)" class="text-xs text-[#9096A5] leading-relaxed">
+                  {{ configHelperHint(row.config_key) }}
+                </p>
+              </div>
+
+              <!-- 智能类型控件：下拉 / 开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
+              <div :class="isLongTextConfig(row) ? 'w-full' : 'w-full sm:w-[380px] flex items-center sm:justify-end'">
+                <el-select
+                  v-if="settingSelectOptions[row.config_key]"
+                  v-model="row.config_value"
+                  class="w-full"
+                  placeholder="请选择"
+                >
+                  <el-option
+                    v-for="opt in settingSelectOptions[row.config_key]"
+                    :key="opt.value"
+                    :label="opt.label"
+                    :value="opt.value"
+                  />
+                </el-select>
+
+                <div v-else-if="row.value_type === 'boolean'" class="flex items-center gap-2.5">
+                  <span class="text-xs" :class="isBoolTrue(row.config_value) ? 'text-[#3E5BFF] font-medium' : 'text-[#9096A5]'">
+                    {{ isBoolTrue(row.config_value) ? '已开启' : '已关闭' }}
+                  </span>
+                  <el-switch
+                    :model-value="isBoolTrue(row.config_value)"
+                    @update:model-value="(val: string | number | boolean) => setBoolValue(row, Boolean(val))"
+                  />
+                </div>
+
+                <div
+                  v-else-if="row.value_type === 'number' || row.value_type === 'integer'"
+                  class="flex items-center gap-2 w-full sm:w-auto"
+                >
+                  <el-input-number
+                    :model-value="Number(row.config_value || 0)"
+                    :min="0"
+                    controls-position="right"
+                    style="width: 170px"
+                    @update:model-value="(val: number | undefined) => (row.config_value = String(val ?? 0))"
+                  />
+                  <span v-if="configUnit(row.config_key)" class="text-xs text-[#8C93A4] shrink-0">
+                    {{ configUnit(row.config_key) }}
+                  </span>
+                </div>
+
+                <el-input
+                  v-else-if="isLongTextConfig(row)"
+                  v-model="row.config_value"
+                  type="textarea"
+                  :rows="2"
+                  :placeholder="configPlaceholder(row.config_key)"
+                />
+
+                <el-input
+                  v-else-if="row.value_type === 'secret'"
+                  v-model="row.config_value"
+                  type="password"
+                  show-password
+                  :placeholder="configPlaceholder(row.config_key)"
+                />
+
+                <el-input
+                  v-else
+                  v-model="row.config_value"
+                  :placeholder="configPlaceholder(row.config_key)"
+                />
               </div>
             </div>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -1121,7 +1106,7 @@ const ordersData = ref<any>({ payments: [] })
 const adminInvoices = ref<any[]>([])
 const settingsData = ref<any>({ configs: [], operation_logs: [] })
 const settingsSnapshot = ref<Record<string, string>>({})
-const activeSettingGroup = ref('all')
+const activeSettingGroup = ref('site')
 const settingKeyword = ref('')
 const savingConfigs = ref(false)
 const alertsData = ref<any>(null)
@@ -1129,15 +1114,20 @@ const testingAlert = ref(false)
 const logKeyword = ref('')
 
 const settingGroupMeta: Record<string, { label: string; desc: string; order: number }> = {
-  site: { label: '站点与品牌', desc: '设置平台名称、首页标语与品牌标识', order: 1 },
+  site: { label: '基础设置', desc: '设置平台名称、首页标语与品牌标识', order: 1 },
   storage: { label: '对象存储', desc: '支持本地存储、MinIO / S3、阿里云 OSS 与腾讯云 COS，并支持 CDN 短时签名直链加速', order: 2 },
   mail: { label: '邮件服务', desc: '用于注册验证码、找回密码与账单通知，支持认证 SMTP 与 Resend API', order: 3 },
   auth: { label: '账号与安全', desc: '管理商家注册开放状态、验证码校验与登录频率限制', order: 4 },
   queue: { label: '任务与并发', desc: '控制平台并发上限、单用户并发额度与子任务超时时间', order: 5 },
-  ai: { label: '模型网络白名单', desc: '限制允许访问的上游模型 HTTPS 域名，防止 SSRF 风险', order: 6 },
+  ai: { label: '网络白名单', desc: '限制允许访问的上游模型 HTTPS 域名，防止 SSRF 风险', order: 6 },
   payment: { label: '支付开关', desc: '控制沙箱测试通道开关', order: 7 },
   safety: { label: '内容安全', desc: '拦截高风险违规词，拦截后不扣除商家积分', order: 8 },
   alert: { label: '告警通知', desc: '设置队列积压、失败率阈值及群机器人 Webhook 地址', order: 9 },
+}
+
+function selectSettingTab(key: string) {
+  settingKeyword.value = ''
+  activeSettingGroup.value = key
 }
 
 const settingSelectOptions: Record<string, Array<{ label: string; value: string }>> = {
@@ -1208,7 +1198,7 @@ const settingGroups = computed(() => {
 const visibleSettingGroups = computed(() => {
   const kw = settingKeyword.value.trim().toLowerCase()
   return settingGroups.value
-    .filter((g) => activeSettingGroup.value === 'all' || g.key === activeSettingGroup.value)
+    .filter((g) => Boolean(kw) || g.key === activeSettingGroup.value)
     .map((g) => ({
       ...g,
       items: kw
