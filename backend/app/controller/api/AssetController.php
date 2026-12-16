@@ -354,7 +354,8 @@ class AssetController
             $presignedUrl = $storage->generatePresignedGetUrl(
                 (string)$asset['storage_key'],
                 300,
-                (string)$asset['original_name']
+                (string)$asset['original_name'],
+                (string)($asset['storage_driver'] ?? '')
             );
             if ($presignedUrl !== '') {
                 return Response::create('', 'html', 302)->header([
@@ -396,7 +397,12 @@ class AssetController
                 if ($cleanKey === '' || !str_starts_with($cleanKey, $tenantPrefix)) {
                     continue;
                 }
-                $presignedUrl = $storage->generatePresignedGetUrl($cleanKey, 300);
+                $presignedUrl = $storage->generatePresignedGetUrl(
+                    $cleanKey,
+                    300,
+                    null,
+                    (string)($asset['storage_driver'] ?? '')
+                );
                 if ($presignedUrl === '') {
                     continue;
                 }

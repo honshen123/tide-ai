@@ -110,6 +110,42 @@ final class ProductionReadinessTest extends TestCase
         $this->assertStringContainsString('X-Amz-Expires=300', $inlinePreviewUrl);
     }
 
+    public function testAliyunOssAndTencentCosPresignedUrls(): void
+    {
+        $this->setEnv('S3_PRESIGNED_DOWNLOAD', 'true');
+        $this->setEnv('S3_BUCKET', 'tide-prod-bucket');
+        $this->setEnv('S3_ACCESS_KEY', 'LTAI5tExampleKeyId');
+        $this->setEnv('S3_SECRET_KEY', 'ExampleSecretKeyForOssCos123456');
+
+        // 阿里云 OSS
+        $this->setEnv('STORAGE_DRIVER', 'aliyun_oss');
+        $this->setEnv('S3_REGION', 'cn-hangzhou');
+        $this->setEnv('S3_ENDPOINT', 'https://oss-cn-hangzhou.aliyuncs.com');
+        $this->setEnv('S3_PUBLIC_ENDPOINT', '');
+
+        $svc = new StorageService();
+        $this->assertTrue($svc->shouldUsePresignedDownload(['storage_driver' => 'aliyun_oss']));
+        $ossUrl = $svc->generatePresignedGetUrl('tenant_2/2026/12/item.png', 300, '商品图.png', 'aliyun_oss');
+        $this->assertStringStartsWith('https://tide-prod-bucket.oss-cn-hangzhou.aliyuncs.com/tenant_2/2026/12/item.png?', $ossUrl);
+        $this->assertStringContainsString('OSSAccessKeyId=LTAI5tExampleKeyId', $ossUrl);
+        $this->assertStringContainsString('Expires=', $ossUrl);
+        $this->assertStringContainsString('Signature=', $ossUrl);
+        $this->assertStringContainsString('response-content-disposition=', $ossUrl);
+
+        // 腾讯云 COS
+        $this->setEnv('STORAGE_DRIVER', 'tencent_cos');
+        $this->setEnv('S3_REGION', 'ap-guangzhou');
+        $this->setEnv('S3_ENDPOINT', 'https://cos.ap-guangzhou.myqcloud.com');
+        $this->setEnv('S3_PUBLIC_ENDPOINT', 'https://cos-cdn.tide.example.com');
+
+        $this->assertTrue($svc->shouldUsePresignedDownload(['storage_driver' => 'tencent_cos']));
+        $cosUrl = $svc->generatePresignedGetUrl('tenant_2/2026/12/video.mp4', 300, null, 'tencent_cos');
+        $this->assertStringStartsWith('https://cos-cdn.tide.example.com/tenant_2/2026/12/video.mp4?', $cosUrl);
+        $this->assertStringContainsString('X-Amz-Algorithm=AWS4-HMAC-SHA256', $cosUrl);
+        $this->assertStringContainsString('ap-guangzhou%2Fs3%2Faws4_request', $cosUrl);
+        $this->assertStringContainsString('X-Amz-Signature=', $cosUrl);
+    }
+
     public function testHttpsNginxConfigHasMandatorySecurityHardening(): void
     {
         $conf = (string)file_get_contents(dirname(__DIR__, 2) . '/deploy/nginx/default-https.conf');

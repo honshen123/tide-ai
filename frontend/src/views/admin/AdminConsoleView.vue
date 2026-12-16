@@ -530,51 +530,43 @@
       </el-table>
     </div>
 
-    <!-- 9. 系统设置（分组侧栏 + 智能类型表单卡片布局） -->
+    <!-- 9. 系统设置 -->
     <div v-else-if="tab === 'settings'" class="space-y-5 max-w-[1360px] mx-auto">
       <!-- 顶部操作条 -->
       <div class="bg-white rounded-2xl border border-[#ECEEF4] px-6 py-4 flex flex-wrap items-center justify-between gap-4 shadow-[0_2px_10px_rgba(32,35,43,0.02)]">
-        <div>
-          <div class="flex items-center gap-2.5">
-            <h3 class="text-[16px] font-semibold text-[#1A1D24]">系统全局参数配置</h3>
-            <span class="px-2 py-0.5 rounded-full bg-[#F3F5FA] text-[11px] font-medium text-[#6D7485]">
-              共 {{ (settingsData.configs || []).length }} 项
-            </span>
-            <span
-              v-if="settingsDirtyCount > 0"
-              class="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-700"
-            >
-              {{ settingsDirtyCount }} 项待保存
-            </span>
-          </div>
-          <p class="text-xs text-[#8C93A4] mt-1">
-            按业务域管理站点品牌、注册安全、任务并发、AI 域名白名单、内容审核与生产告警策略
-          </p>
+        <div class="flex items-center gap-3">
+          <h3 class="text-[16px] font-semibold text-[#1A1D24]">系统设置</h3>
+          <span
+            v-if="settingsDirtyCount > 0"
+            class="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-medium text-amber-700"
+          >
+            有 {{ settingsDirtyCount }} 项未保存
+          </span>
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
           <el-input
             v-model="settingKeyword"
-            placeholder="搜索配置名称或键名..."
+            placeholder="搜索设置项..."
             clearable
             size="default"
-            style="width: 230px"
+            style="width: 220px"
           />
           <el-button :disabled="settingsDirtyCount === 0 || savingConfigs" @click="resetConfigs">
-            还原修改
+            还原
           </el-button>
           <el-button type="primary" :loading="savingConfigs" @click="saveConfigs">
-            保存全部配置
+            保存设置
           </el-button>
         </div>
       </div>
 
       <!-- 左右分栏设置主体 -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <!-- 左侧分组导航 -->
-        <aside class="lg:col-span-3 bg-white rounded-2xl border border-[#ECEEF4] p-3 space-y-1 shadow-[0_2px_10px_rgba(32,35,43,0.02)] lg:sticky lg:top-4">
+        <!-- 左侧分类导航 -->
+        <aside class="lg:col-span-3 bg-white rounded-2xl border border-[#ECEEF4] p-2.5 space-y-1 shadow-[0_2px_10px_rgba(32,35,43,0.02)] lg:sticky lg:top-4">
           <button
-            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] transition text-left"
+            class="w-full flex items-center px-3.5 py-2.5 rounded-xl text-[13.5px] transition text-left"
             :class="
               activeSettingGroup === 'all'
                 ? 'bg-[#EEF1FF] text-[#3E5BFF] font-semibold'
@@ -582,21 +574,15 @@
             "
             @click="activeSettingGroup = 'all'"
           >
-            <span>全部配置分组</span>
-            <span
-              class="text-[11px] px-2 py-0.5 rounded-full"
-              :class="activeSettingGroup === 'all' ? 'bg-white text-[#3E5BFF]' : 'bg-[#F3F5FA] text-[#8C93A4]'"
-            >
-              {{ (settingsData.configs || []).length }}
-            </span>
+            全部设置
           </button>
 
-          <div class="h-px bg-[#F0F2F7] my-1.5" />
+          <div class="h-px bg-[#F0F2F7] my-1" />
 
           <button
             v-for="grp in settingGroups"
             :key="grp.key"
-            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] transition text-left"
+            class="w-full flex items-center px-3.5 py-2.5 rounded-xl text-[13.5px] transition text-left"
             :class="
               activeSettingGroup === grp.key
                 ? 'bg-[#EEF1FF] text-[#3E5BFF] font-semibold'
@@ -604,15 +590,7 @@
             "
             @click="activeSettingGroup = grp.key"
           >
-            <div class="min-w-0 pr-2">
-              <div class="truncate">{{ grp.label }}</div>
-            </div>
-            <span
-              class="text-[11px] px-2 py-0.5 rounded-full shrink-0"
-              :class="activeSettingGroup === grp.key ? 'bg-white text-[#3E5BFF]' : 'bg-[#F3F5FA] text-[#8C93A4]'"
-            >
-              {{ grp.items.length }}
-            </span>
+            <span class="truncate">{{ grp.label }}</span>
           </button>
         </aside>
 
@@ -622,7 +600,7 @@
             v-if="visibleSettingGroups.length === 0"
             class="bg-white rounded-2xl border border-[#ECEEF4] py-12"
           >
-            <el-empty description="未找到匹配的系统配置项" />
+            <el-empty description="未找到匹配的设置项" />
           </div>
 
           <section
@@ -630,25 +608,20 @@
             :key="grp.key"
             class="bg-white rounded-2xl border border-[#ECEEF4] overflow-hidden shadow-[0_2px_10px_rgba(32,35,43,0.02)]"
           >
-            <div class="px-6 py-4 border-b border-[#F0F2F7] bg-[#FAFBFD] flex items-center justify-between gap-3">
-              <div>
-                <h4 class="text-[14.5px] font-semibold text-[#1A1D24]">{{ grp.label }}</h4>
-                <p class="text-xs text-[#8C93A4] mt-0.5">{{ grp.desc }}</p>
-              </div>
-              <span class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-white border border-[#E8EAF0] text-[#6D7485]">
-                {{ grp.key }} · {{ grp.items.length }} 项
-              </span>
+            <div class="px-6 py-4 border-b border-[#F0F2F7]">
+              <h4 class="text-[15px] font-semibold text-[#1A1D24]">{{ grp.label }}</h4>
+              <p v-if="grp.desc" class="text-xs text-[#8C93A4] mt-0.5">{{ grp.desc }}</p>
             </div>
 
             <div class="divide-y divide-[#F0F2F7]">
               <div
                 v-for="row in grp.items"
                 :key="row.config_key"
-                class="px-6 py-4 flex flex-col gap-3 hover:bg-[#FAFBFD]/70 transition"
+                class="px-6 py-4 flex flex-col gap-2.5 hover:bg-[#FAFBFD]/60 transition"
                 :class="isLongTextConfig(row) ? '' : 'sm:flex-row sm:items-center sm:justify-between'"
               >
-                <div class="min-w-0 space-y-1" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[48%]'">
-                  <div class="flex items-center gap-2 flex-wrap">
+                <div class="min-w-0 space-y-0.5" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[46%]'">
+                  <div class="flex items-center gap-2">
                     <span class="text-[13.5px] font-medium text-[#1A1D24]">
                       {{ row.description || row.config_key }}
                     </span>
@@ -658,16 +631,28 @@
                       title="已修改未保存"
                     />
                   </div>
-                  <div class="flex items-center gap-2 text-[11px] text-[#9096A5]">
-                    <code class="px-1.5 py-0.5 rounded bg-[#F3F5FA] text-[#6D7485] font-mono">{{ row.config_key }}</code>
-                    <span>·</span>
-                    <span>{{ valueTypeLabel(row.value_type) }}</span>
-                  </div>
+                  <p v-if="configHelperHint(row.config_key)" class="text-xs text-[#9096A5] leading-relaxed">
+                    {{ configHelperHint(row.config_key) }}
+                  </p>
                 </div>
 
-                <!-- 智能类型控件：开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
-                <div :class="isLongTextConfig(row) ? 'w-full' : 'w-full sm:w-[320px] flex items-center sm:justify-end'">
-                  <div v-if="row.value_type === 'boolean'" class="flex items-center gap-2.5">
+                <!-- 智能类型控件：下拉 / 开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
+                <div :class="isLongTextConfig(row) ? 'w-full' : 'w-full sm:w-[340px] flex items-center sm:justify-end'">
+                  <el-select
+                    v-if="settingSelectOptions[row.config_key]"
+                    v-model="row.config_value"
+                    class="w-full"
+                    placeholder="请选择"
+                  >
+                    <el-option
+                      v-for="opt in settingSelectOptions[row.config_key]"
+                      :key="opt.value"
+                      :label="opt.label"
+                      :value="opt.value"
+                    />
+                  </el-select>
+
+                  <div v-else-if="row.value_type === 'boolean'" class="flex items-center gap-2.5">
                     <span class="text-xs" :class="isBoolTrue(row.config_value) ? 'text-[#3E5BFF] font-medium' : 'text-[#9096A5]'">
                       {{ isBoolTrue(row.config_value) ? '已开启' : '已关闭' }}
                     </span>
@@ -698,7 +683,7 @@
                     v-model="row.config_value"
                     type="textarea"
                     :rows="2"
-                    placeholder="请输入配置内容"
+                    :placeholder="configPlaceholder(row.config_key)"
                   />
 
                   <el-input
@@ -706,13 +691,13 @@
                     v-model="row.config_value"
                     type="password"
                     show-password
-                    placeholder="请输入密钥"
+                    :placeholder="configPlaceholder(row.config_key)"
                   />
 
                   <el-input
                     v-else
                     v-model="row.config_value"
-                    placeholder="请输入配置值"
+                    :placeholder="configPlaceholder(row.config_key)"
                   />
                 </div>
               </div>
@@ -1144,15 +1129,64 @@ const testingAlert = ref(false)
 const logKeyword = ref('')
 
 const settingGroupMeta: Record<string, { label: string; desc: string; order: number }> = {
-  site: { label: '站点与品牌', desc: '配置平台名称、首页核心标语与品牌 Logo 资产路径', order: 1 },
-  auth: { label: '账号与认证安全', desc: '控制商家自主注册开关、邮箱验证码校验与登录频控策略', order: 2 },
-  queue: { label: '任务队列与并发', desc: '管理全平台并发上限、单用户默认并发及子任务超时阈值', order: 3 },
-  ai: { label: 'AI 模型安全', desc: '管控 SSRF 域名白名单及允许接入的上游 AI 服务商端点', order: 4 },
-  storage: { label: '存储与上传', desc: '管理素材上传体积限制与存储策略参数', order: 5 },
-  payment: { label: '支付开关', desc: '控制沙箱测试支付与商业结算全局行为开关', order: 6 },
-  safety: { label: '内容安全审核', desc: '拦截高风险违规提示词与自定义违禁词库（拦截零扣费）', order: 7 },
-  alert: { label: '生产告警推送', desc: '配置队列积压阈值、失败率阈值及飞书/钉钉/企微 Webhook', order: 8 },
-  mail: { label: '邮件投递通道', desc: '配置认证 SMTP 或 Resend 邮件 API 通道参数', order: 9 },
+  site: { label: '站点与品牌', desc: '设置平台名称、首页标语与品牌标识', order: 1 },
+  storage: { label: '对象存储', desc: '支持本地存储、MinIO / S3、阿里云 OSS 与腾讯云 COS，并支持 CDN 短时签名直链加速', order: 2 },
+  mail: { label: '邮件服务', desc: '用于注册验证码、找回密码与账单通知，支持认证 SMTP 与 Resend API', order: 3 },
+  auth: { label: '账号与安全', desc: '管理商家注册开放状态、验证码校验与登录频率限制', order: 4 },
+  queue: { label: '任务与并发', desc: '控制平台并发上限、单用户并发额度与子任务超时时间', order: 5 },
+  ai: { label: '模型网络白名单', desc: '限制允许访问的上游模型 HTTPS 域名，防止 SSRF 风险', order: 6 },
+  payment: { label: '支付开关', desc: '控制沙箱测试通道开关', order: 7 },
+  safety: { label: '内容安全', desc: '拦截高风险违规词，拦截后不扣除商家积分', order: 8 },
+  alert: { label: '告警通知', desc: '设置队列积压、失败率阈值及群机器人 Webhook 地址', order: 9 },
+}
+
+const settingSelectOptions: Record<string, Array<{ label: string; value: string }>> = {
+  storage_driver: [
+    { label: '本地存储', value: 'local' },
+    { label: 'MinIO / S3 兼容存储', value: 's3' },
+    { label: '阿里云 OSS', value: 'aliyun_oss' },
+    { label: '腾讯云 COS', value: 'tencent_cos' },
+  ],
+  mail_driver: [
+    { label: '自动识别（优先 Resend，其次 SMTP）', value: 'auto' },
+    { label: 'SMTP 认证发信', value: 'smtp' },
+    { label: 'Resend 邮件 API', value: 'resend' },
+  ],
+  smtp_encryption: [
+    { label: 'SSL 加密（推荐 465 端口）', value: 'ssl' },
+    { label: 'STARTTLS 加密（587 端口）', value: 'tls' },
+    { label: '不加密（仅内网调试）', value: 'none' },
+  ],
+}
+
+function configHelperHint(key: string): string {
+  const map: Record<string, string> = {
+    storage_presigned_download: '开启后，大图片、视频下载与工作台预览直接走对象存储/CDN 短时签名直链，不占用服务器带宽',
+    storage_endpoint: '阿里云如 https://oss-cn-hangzhou.aliyuncs.com，腾讯云如 https://cos.ap-guangzhou.myqcloud.com',
+    storage_public_endpoint: '绑定自定义加速域名后填写（如 https://cdn.example.com），留空则使用默认接入域名',
+    storage_region: '阿里云如 cn-hangzhou，腾讯云如 ap-guangzhou，MinIO/S3 如 us-east-1',
+    smtp_host: '例如腾讯企业邮 smtp.exmail.qq.com、阿里云邮件推送 smtpdm.aliyun.com',
+    resend_api_key: '使用 Resend 发信时填写，未填写时自动使用上方 SMTP 配置',
+  }
+  return map[key] || ''
+}
+
+function configPlaceholder(key: string): string {
+  const map: Record<string, string> = {
+    storage_endpoint: 'https://oss-cn-hangzhou.aliyuncs.com',
+    storage_public_endpoint: 'https://cdn.example.com',
+    storage_region: 'cn-hangzhou / ap-guangzhou',
+    storage_bucket: 'tide-assets',
+    storage_access_key: '请输入 AccessKey ID / SecretId',
+    storage_secret_key: '请输入 AccessKey Secret / SecretKey',
+    smtp_host: 'smtp.exmail.qq.com',
+    smtp_username: 'noreply@example.com',
+    smtp_password: '请输入邮箱密码或授权码',
+    smtp_from_address: 'noreply@example.com',
+    resend_api_key: 're_xxxxxxxxxxxxxxxx',
+    alert_webhook_url: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
+  }
+  return map[key] || '请输入'
 }
 
 const settingGroups = computed(() => {
