@@ -530,21 +530,195 @@
       </el-table>
     </div>
 
-    <!-- 9. 系统设置 -->
-    <div v-else-if="tab === 'settings'" class="space-y-5">
-      <div class="tide-card p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-base font-semibold">系统全局参数配置</h3>
-          <el-button type="primary" size="small" @click="saveConfigs">保存配置</el-button>
+    <!-- 9. 系统设置（分组侧栏 + 智能类型表单卡片布局） -->
+    <div v-else-if="tab === 'settings'" class="space-y-5 max-w-[1360px] mx-auto">
+      <!-- 顶部操作条 -->
+      <div class="bg-white rounded-2xl border border-[#ECEEF4] px-6 py-4 flex flex-wrap items-center justify-between gap-4 shadow-[0_2px_10px_rgba(32,35,43,0.02)]">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <h3 class="text-[16px] font-semibold text-[#1A1D24]">系统全局参数配置</h3>
+            <span class="px-2 py-0.5 rounded-full bg-[#F3F5FA] text-[11px] font-medium text-[#6D7485]">
+              共 {{ (settingsData.configs || []).length }} 项
+            </span>
+            <span
+              v-if="settingsDirtyCount > 0"
+              class="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-700"
+            >
+              {{ settingsDirtyCount }} 项待保存
+            </span>
+          </div>
+          <p class="text-xs text-[#8C93A4] mt-1">
+            按业务域管理站点品牌、注册安全、任务并发、AI 域名白名单、内容审核与生产告警策略
+          </p>
         </div>
-        <el-table :data="settingsData.configs || []" size="small" border>
-          <el-table-column prop="config_group" label="分组" width="110" />
-          <el-table-column prop="config_key" label="配置键" width="210" />
-          <el-table-column prop="description" label="说明" width="240" />
-          <el-table-column label="配置值">
-            <template #default="{ row }"><el-input v-model="row.config_value" size="small" /></template>
-          </el-table-column>
-        </el-table>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+          <el-input
+            v-model="settingKeyword"
+            placeholder="搜索配置名称或键名..."
+            clearable
+            size="default"
+            style="width: 230px"
+          />
+          <el-button :disabled="settingsDirtyCount === 0 || savingConfigs" @click="resetConfigs">
+            还原修改
+          </el-button>
+          <el-button type="primary" :loading="savingConfigs" @click="saveConfigs">
+            保存全部配置
+          </el-button>
+        </div>
+      </div>
+
+      <!-- 左右分栏设置主体 -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <!-- 左侧分组导航 -->
+        <aside class="lg:col-span-3 bg-white rounded-2xl border border-[#ECEEF4] p-3 space-y-1 shadow-[0_2px_10px_rgba(32,35,43,0.02)] lg:sticky lg:top-4">
+          <button
+            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] transition text-left"
+            :class="
+              activeSettingGroup === 'all'
+                ? 'bg-[#EEF1FF] text-[#3E5BFF] font-semibold'
+                : 'text-[#4B5263] hover:bg-[#F5F6FA]'
+            "
+            @click="activeSettingGroup = 'all'"
+          >
+            <span>全部配置分组</span>
+            <span
+              class="text-[11px] px-2 py-0.5 rounded-full"
+              :class="activeSettingGroup === 'all' ? 'bg-white text-[#3E5BFF]' : 'bg-[#F3F5FA] text-[#8C93A4]'"
+            >
+              {{ (settingsData.configs || []).length }}
+            </span>
+          </button>
+
+          <div class="h-px bg-[#F0F2F7] my-1.5" />
+
+          <button
+            v-for="grp in settingGroups"
+            :key="grp.key"
+            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] transition text-left"
+            :class="
+              activeSettingGroup === grp.key
+                ? 'bg-[#EEF1FF] text-[#3E5BFF] font-semibold'
+                : 'text-[#4B5263] hover:bg-[#F5F6FA]'
+            "
+            @click="activeSettingGroup = grp.key"
+          >
+            <div class="min-w-0 pr-2">
+              <div class="truncate">{{ grp.label }}</div>
+            </div>
+            <span
+              class="text-[11px] px-2 py-0.5 rounded-full shrink-0"
+              :class="activeSettingGroup === grp.key ? 'bg-white text-[#3E5BFF]' : 'bg-[#F3F5FA] text-[#8C93A4]'"
+            >
+              {{ grp.items.length }}
+            </span>
+          </button>
+        </aside>
+
+        <!-- 右侧分组表单卡片区 -->
+        <div class="lg:col-span-9 space-y-5">
+          <div
+            v-if="visibleSettingGroups.length === 0"
+            class="bg-white rounded-2xl border border-[#ECEEF4] py-12"
+          >
+            <el-empty description="未找到匹配的系统配置项" />
+          </div>
+
+          <section
+            v-for="grp in visibleSettingGroups"
+            :key="grp.key"
+            class="bg-white rounded-2xl border border-[#ECEEF4] overflow-hidden shadow-[0_2px_10px_rgba(32,35,43,0.02)]"
+          >
+            <div class="px-6 py-4 border-b border-[#F0F2F7] bg-[#FAFBFD] flex items-center justify-between gap-3">
+              <div>
+                <h4 class="text-[14.5px] font-semibold text-[#1A1D24]">{{ grp.label }}</h4>
+                <p class="text-xs text-[#8C93A4] mt-0.5">{{ grp.desc }}</p>
+              </div>
+              <span class="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-white border border-[#E8EAF0] text-[#6D7485]">
+                {{ grp.key }} · {{ grp.items.length }} 项
+              </span>
+            </div>
+
+            <div class="divide-y divide-[#F0F2F7]">
+              <div
+                v-for="row in grp.items"
+                :key="row.config_key"
+                class="px-6 py-4 flex flex-col gap-3 hover:bg-[#FAFBFD]/70 transition"
+                :class="isLongTextConfig(row) ? '' : 'sm:flex-row sm:items-center sm:justify-between'"
+              >
+                <div class="min-w-0 space-y-1" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[48%]'">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[13.5px] font-medium text-[#1A1D24]">
+                      {{ row.description || row.config_key }}
+                    </span>
+                    <span
+                      v-if="isConfigDirty(row)"
+                      class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"
+                      title="已修改未保存"
+                    />
+                  </div>
+                  <div class="flex items-center gap-2 text-[11px] text-[#9096A5]">
+                    <code class="px-1.5 py-0.5 rounded bg-[#F3F5FA] text-[#6D7485] font-mono">{{ row.config_key }}</code>
+                    <span>·</span>
+                    <span>{{ valueTypeLabel(row.value_type) }}</span>
+                  </div>
+                </div>
+
+                <!-- 智能类型控件：开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
+                <div :class="isLongTextConfig(row) ? 'w-full' : 'w-full sm:w-[320px] flex items-center sm:justify-end'">
+                  <div v-if="row.value_type === 'boolean'" class="flex items-center gap-2.5">
+                    <span class="text-xs" :class="isBoolTrue(row.config_value) ? 'text-[#3E5BFF] font-medium' : 'text-[#9096A5]'">
+                      {{ isBoolTrue(row.config_value) ? '已开启' : '已关闭' }}
+                    </span>
+                    <el-switch
+                      :model-value="isBoolTrue(row.config_value)"
+                      @update:model-value="(val: string | number | boolean) => setBoolValue(row, Boolean(val))"
+                    />
+                  </div>
+
+                  <div
+                    v-else-if="row.value_type === 'number' || row.value_type === 'integer'"
+                    class="flex items-center gap-2 w-full sm:w-auto"
+                  >
+                    <el-input-number
+                      :model-value="Number(row.config_value || 0)"
+                      :min="0"
+                      controls-position="right"
+                      style="width: 170px"
+                      @update:model-value="(val: number | undefined) => (row.config_value = String(val ?? 0))"
+                    />
+                    <span v-if="configUnit(row.config_key)" class="text-xs text-[#8C93A4] shrink-0">
+                      {{ configUnit(row.config_key) }}
+                    </span>
+                  </div>
+
+                  <el-input
+                    v-else-if="isLongTextConfig(row)"
+                    v-model="row.config_value"
+                    type="textarea"
+                    :rows="2"
+                    placeholder="请输入配置内容"
+                  />
+
+                  <el-input
+                    v-else-if="row.value_type === 'secret'"
+                    v-model="row.config_value"
+                    type="password"
+                    show-password
+                    placeholder="请输入密钥"
+                  />
+
+                  <el-input
+                    v-else
+                    v-model="row.config_value"
+                    placeholder="请输入配置值"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
 
@@ -961,9 +1135,122 @@ const creditsData = ref<any>({ accounts: [], transactions: [] })
 const ordersData = ref<any>({ payments: [] })
 const adminInvoices = ref<any[]>([])
 const settingsData = ref<any>({ configs: [], operation_logs: [] })
+const settingsSnapshot = ref<Record<string, string>>({})
+const activeSettingGroup = ref('all')
+const settingKeyword = ref('')
+const savingConfigs = ref(false)
 const alertsData = ref<any>(null)
 const testingAlert = ref(false)
 const logKeyword = ref('')
+
+const settingGroupMeta: Record<string, { label: string; desc: string; order: number }> = {
+  site: { label: '站点与品牌', desc: '配置平台名称、首页核心标语与品牌 Logo 资产路径', order: 1 },
+  auth: { label: '账号与认证安全', desc: '控制商家自主注册开关、邮箱验证码校验与登录频控策略', order: 2 },
+  queue: { label: '任务队列与并发', desc: '管理全平台并发上限、单用户默认并发及子任务超时阈值', order: 3 },
+  ai: { label: 'AI 模型安全', desc: '管控 SSRF 域名白名单及允许接入的上游 AI 服务商端点', order: 4 },
+  storage: { label: '存储与上传', desc: '管理素材上传体积限制与存储策略参数', order: 5 },
+  payment: { label: '支付开关', desc: '控制沙箱测试支付与商业结算全局行为开关', order: 6 },
+  safety: { label: '内容安全审核', desc: '拦截高风险违规提示词与自定义违禁词库（拦截零扣费）', order: 7 },
+  alert: { label: '生产告警推送', desc: '配置队列积压阈值、失败率阈值及飞书/钉钉/企微 Webhook', order: 8 },
+  mail: { label: '邮件投递通道', desc: '配置认证 SMTP 或 Resend 邮件 API 通道参数', order: 9 },
+}
+
+const settingGroups = computed(() => {
+  const configs: any[] = settingsData.value.configs || []
+  const map = new Map<string, any[]>()
+  for (const item of configs) {
+    const g = String(item.config_group || 'other')
+    if (!map.has(g)) map.set(g, [])
+    map.get(g)!.push(item)
+  }
+  return Array.from(map.entries())
+    .map(([key, items]) => {
+      const meta = settingGroupMeta[key] || { label: `其他配置 (${key})`, desc: '扩展系统运行参数', order: 99 }
+      return { key, label: meta.label, desc: meta.desc, order: meta.order, items }
+    })
+    .sort((a, b) => a.order - b.order)
+})
+
+const visibleSettingGroups = computed(() => {
+  const kw = settingKeyword.value.trim().toLowerCase()
+  return settingGroups.value
+    .filter((g) => activeSettingGroup.value === 'all' || g.key === activeSettingGroup.value)
+    .map((g) => ({
+      ...g,
+      items: kw
+        ? g.items.filter(
+            (r: any) =>
+              String(r.config_key || '').toLowerCase().includes(kw) ||
+              String(r.description || '').toLowerCase().includes(kw) ||
+              String(r.config_value || '').toLowerCase().includes(kw)
+          )
+        : g.items,
+    }))
+    .filter((g) => g.items.length > 0)
+})
+
+function isBoolTrue(val: any): boolean {
+  const s = String(val ?? '').trim().toLowerCase()
+  return s === 'true' || s === '1' || s === 'yes'
+}
+
+function setBoolValue(row: any, nextVal: boolean) {
+  const orig = settingsSnapshot.value[row.config_key] ?? String(row.config_value ?? '')
+  const usesNumeric = orig === '0' || orig === '1'
+  row.config_value = usesNumeric ? (nextVal ? '1' : '0') : nextVal ? 'true' : 'false'
+}
+
+function isLongTextConfig(row: any): boolean {
+  const key = String(row.config_key || '')
+  if (key.includes('keywords') || key.includes('domains') || key.includes('webhook')) return true
+  return String(row.config_value || '').length > 56
+}
+
+function valueTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    boolean: '布尔开关',
+    number: '数值参数',
+    integer: '整数参数',
+    secret: '敏感密钥',
+    json: 'JSON 配置',
+    string: '文本参数',
+  }
+  return map[t] || '文本参数'
+}
+
+function configUnit(key: string): string {
+  if (key.includes('_mb')) return 'MB'
+  if (key.includes('_seconds')) return '秒'
+  if (key.includes('_per_min')) return '次/分'
+  if (key.includes('rate_threshold')) return '%'
+  return ''
+}
+
+function isConfigDirty(row: any): boolean {
+  const snap = settingsSnapshot.value[row.config_key]
+  return snap !== undefined && snap !== String(row.config_value ?? '')
+}
+
+const settingsDirtyCount = computed(() => {
+  return (settingsData.value.configs || []).filter((r: any) => isConfigDirty(r)).length
+})
+
+function captureSettingsSnapshot(configs: any[]) {
+  const next: Record<string, string> = {}
+  for (const c of configs || []) {
+    next[String(c.config_key)] = String(c.config_value ?? '')
+  }
+  settingsSnapshot.value = next
+}
+
+function resetConfigs() {
+  for (const c of settingsData.value.configs || []) {
+    if (settingsSnapshot.value[c.config_key] !== undefined) {
+      c.config_value = settingsSnapshot.value[c.config_key]
+    }
+  }
+  ElMessage.info('已还原未保存的配置修改')
+}
 
 const filteredOpLogs = computed(() => {
   const rows = settingsData.value.operation_logs || []
@@ -1073,6 +1360,7 @@ async function loadTab(name: string | number) {
   } else if (t === 'settings' || t === 'logs') {
     const [cfg, al] = await Promise.all([adminApi.settings(), adminApi.alerts()])
     settingsData.value = cfg
+    captureSettingsSnapshot(cfg?.configs || [])
     alertsData.value = al
   }
 }
@@ -1292,9 +1580,15 @@ async function handleReviewInvoice(row: any, status: 'issued' | 'rejected') {
 }
 
 async function saveConfigs() {
-  await adminApi.saveSettings(settingsData.value.configs || [])
-  ElMessage.success('系统配置已保存')
-  alertsData.value = await adminApi.alerts()
+  savingConfigs.value = true
+  try {
+    await adminApi.saveSettings(settingsData.value.configs || [])
+    captureSettingsSnapshot(settingsData.value.configs || [])
+    ElMessage.success('系统配置已保存')
+    alertsData.value = await adminApi.alerts()
+  } finally {
+    savingConfigs.value = false
+  }
 }
 
 async function handleTestAlert() {
