@@ -533,33 +533,21 @@
     <!-- 9. 系统设置（一体化选项卡卡片 + 底部保存栏） -->
     <div v-else-if="tab === 'settings'" class="max-w-[1360px] mx-auto">
       <div class="bg-white rounded-2xl border border-[#ECEEF4] shadow-[0_2px_10px_rgba(32,35,43,0.02)] overflow-hidden">
-        <!-- 顶部横向选项卡 + 搜索 -->
-        <div class="px-5 pt-2.5 flex flex-wrap items-center justify-between gap-3 border-b border-[#F0F2F7] bg-[#FAFBFD]">
-          <div class="flex items-center gap-1 overflow-x-auto">
-            <button
-              v-for="grp in settingGroups"
-              :key="grp.key"
-              class="px-4 py-2.5 text-[13.5px] whitespace-nowrap border-b-2 transition"
-              :class="
-                activeSettingGroup === grp.key && !settingKeyword.trim()
-                  ? 'border-[#3E5BFF] text-[#3E5BFF] font-semibold bg-white rounded-t-xl'
-                  : 'border-transparent text-[#6D7485] hover:text-[#1A1D24]'
-              "
-              @click="selectSettingTab(grp.key)"
-            >
-              {{ grp.label }}
-            </button>
-          </div>
-
-          <div class="pb-2">
-            <el-input
-              v-model="settingKeyword"
-              placeholder="搜索设置项..."
-              clearable
-              size="small"
-              style="width: 200px"
-            />
-          </div>
+        <!-- 顶部横向选项卡 -->
+        <div class="px-5 pt-2.5 flex items-center gap-1 overflow-x-auto border-b border-[#F0F2F7] bg-[#FAFBFD]">
+          <button
+            v-for="grp in settingGroups"
+            :key="grp.key"
+            class="px-4 py-2.5 text-[13.5px] whitespace-nowrap border-b-2 transition"
+            :class="
+              activeSettingGroup === grp.key
+                ? 'border-[#3E5BFF] text-[#3E5BFF] font-semibold bg-white rounded-t-xl'
+                : 'border-transparent text-[#6D7485] hover:text-[#1A1D24]'
+            "
+            @click="selectSettingTab(grp.key)"
+          >
+            {{ grp.label }}
+          </button>
         </div>
 
         <!-- 表单内容区 -->
@@ -696,25 +684,11 @@
           </section>
         </div>
 
-        <!-- 表单最底部操作栏 -->
-        <div class="px-6 py-4 border-t border-[#F0F2F7] bg-[#FAFBFD] flex flex-wrap items-center justify-between gap-3">
-          <div class="text-xs">
-            <span
-              v-if="settingsDirtyCount > 0"
-              class="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 font-medium text-amber-700"
-            >
-              有 {{ settingsDirtyCount }} 项未保存修改
-            </span>
-            <span v-else class="text-[#8C93A4]">修改后点击右侧保存即可生效</span>
-          </div>
-          <div class="flex items-center gap-2.5">
-            <el-button :disabled="settingsDirtyCount === 0 || savingConfigs" @click="resetConfigs">
-              还原
-            </el-button>
-            <el-button type="primary" :loading="savingConfigs" @click="saveConfigs">
-              保存设置
-            </el-button>
-          </div>
+        <!-- 表单最底部居中保存按钮 -->
+        <div class="px-6 py-5 border-t border-[#F0F2F7] bg-[#FAFBFD] flex items-center justify-center">
+          <el-button type="primary" class="min-w-[140px]" :loading="savingConfigs" @click="saveConfigs">
+            保存设置
+          </el-button>
         </div>
       </div>
     </div>
