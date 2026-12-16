@@ -530,29 +530,184 @@
       </el-table>
     </div>
 
-    <!-- 9. 系统设置（上下选项卡布局） -->
-    <div v-else-if="tab === 'settings'" class="space-y-4 max-w-[1360px] mx-auto">
-      <!-- 顶部选项卡 + 操作条 -->
+    <!-- 9. 系统设置（一体化选项卡卡片 + 底部保存栏） -->
+    <div v-else-if="tab === 'settings'" class="max-w-[1360px] mx-auto">
       <div class="bg-white rounded-2xl border border-[#ECEEF4] shadow-[0_2px_10px_rgba(32,35,43,0.02)] overflow-hidden">
-        <div class="px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-[#F0F2F7]">
-          <div class="flex items-center gap-3">
-            <h3 class="text-[16px] font-semibold text-[#1A1D24]">系统设置</h3>
-            <span
-              v-if="settingsDirtyCount > 0"
-              class="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-medium text-amber-700"
+        <!-- 顶部横向选项卡 + 搜索 -->
+        <div class="px-5 pt-2.5 flex flex-wrap items-center justify-between gap-3 border-b border-[#F0F2F7] bg-[#FAFBFD]">
+          <div class="flex items-center gap-1 overflow-x-auto">
+            <button
+              v-for="grp in settingGroups"
+              :key="grp.key"
+              class="px-4 py-2.5 text-[13.5px] whitespace-nowrap border-b-2 transition"
+              :class="
+                activeSettingGroup === grp.key && !settingKeyword.trim()
+                  ? 'border-[#3E5BFF] text-[#3E5BFF] font-semibold bg-white rounded-t-xl'
+                  : 'border-transparent text-[#6D7485] hover:text-[#1A1D24]'
+              "
+              @click="selectSettingTab(grp.key)"
             >
-              有 {{ settingsDirtyCount }} 项未保存
-            </span>
+              {{ grp.label }}
+            </button>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2.5">
+          <div class="pb-2">
             <el-input
               v-model="settingKeyword"
               placeholder="搜索设置项..."
               clearable
-              size="default"
-              style="width: 220px"
+              size="small"
+              style="width: 200px"
             />
+          </div>
+        </div>
+
+        <!-- 表单内容区 -->
+        <div v-if="visibleSettingGroups.length === 0" class="py-12">
+          <el-empty description="未找到匹配的设置项" />
+        </div>
+
+        <div v-else class="divide-y divide-[#ECEEF4]">
+          <section v-for="grp in visibleSettingGroups" :key="grp.key">
+            <div v-if="settingKeyword.trim() || grp.desc" class="px-6 pt-5 pb-2">
+              <h4 v-if="settingKeyword.trim()" class="text-sm font-semibold text-[#1A1D24] mb-0.5">{{ grp.label }}</h4>
+              <p v-if="grp.desc" class="text-xs text-[#8C93A4]">{{ grp.desc }}</p>
+            </div>
+
+            <div class="divide-y divide-[#F0F2F7]">
+              <div
+                v-for="row in grp.items"
+                :key="row.config_key"
+                class="px-6 py-4 flex flex-col gap-2.5 hover:bg-[#FAFBFD]/60 transition"
+                :class="isLongTextConfig(row) ? '' : 'sm:flex-row sm:items-center sm:justify-between'"
+              >
+                <div class="min-w-0 space-y-0.5" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[46%]'">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[13.5px] font-medium text-[#1A1D24]">
+                      {{ row.config_key === 'site_logo' ? '品牌 Logo' : (row.description || row.config_key) }}
+                    </span>
+                    <span
+                      v-if="isConfigDirty(row)"
+                      class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"
+                      title="已修改未保存"
+                    />
+                  </div>
+                  <p v-if="configHelperHint(row.config_key)" class="text-xs text-[#9096A5] leading-relaxed">
+                    {{ configHelperHint(row.config_key) }}
+                  </p>
+                </div>
+
+                <!-- 智能类型控件：Logo 上传 / 下拉 / 开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
+                <div :class="isLongTextConfig(row) ? 'w-full' : 'w-full sm:w-[380px] flex items-center sm:justify-end'">
+                  <div v-if="row.config_key === 'site_logo'" class="flex items-center gap-3 w-full sm:justify-end">
+                    <div class="h-11 min-w-[108px] max-w-[180px] px-3 rounded-xl border border-[#E5E8F0] bg-[#FAFBFD] flex items-center justify-center overflow-hidden">
+                      <img
+                        v-if="row.config_value && !logoImgError"
+                        :src="row.config_value"
+                        alt="品牌 Logo"
+                        class="max-h-8 max-w-full object-contain"
+                        @error="logoImgError = true"
+                      />
+                      <span v-else class="text-sm font-extrabold tracking-tight text-[#3E5BFF]">TIDE</span>
+                    </div>
+                    <input
+                      ref="logoFileInput"
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp"
+                      class="hidden"
+                      @change="(e: Event) => onLogoFileChange(e, row)"
+                    />
+                    <el-button type="primary" plain :loading="uploadingLogo" @click="triggerLogoUpload">
+                      上传 Logo
+                    </el-button>
+                    <el-button
+                      v-if="row.config_value && row.config_value !== '/logo-tide.svg'"
+                      text
+                      @click="resetBrandLogo(row)"
+                    >
+                      恢复默认
+                    </el-button>
+                  </div>
+
+                  <el-select
+                    v-else-if="settingSelectOptions[row.config_key]"
+                    v-model="row.config_value"
+                    class="w-full"
+                    placeholder="请选择"
+                  >
+                    <el-option
+                      v-for="opt in settingSelectOptions[row.config_key]"
+                      :key="opt.value"
+                      :label="opt.label"
+                      :value="opt.value"
+                    />
+                  </el-select>
+
+                  <div v-else-if="row.value_type === 'boolean'" class="flex items-center gap-2.5">
+                    <span class="text-xs" :class="isBoolTrue(row.config_value) ? 'text-[#3E5BFF] font-medium' : 'text-[#9096A5]'">
+                      {{ isBoolTrue(row.config_value) ? '已开启' : '已关闭' }}
+                    </span>
+                    <el-switch
+                      :model-value="isBoolTrue(row.config_value)"
+                      @update:model-value="(val: string | number | boolean) => setBoolValue(row, Boolean(val))"
+                    />
+                  </div>
+
+                  <div
+                    v-else-if="row.value_type === 'number' || row.value_type === 'integer'"
+                    class="flex items-center gap-2 w-full sm:w-auto"
+                  >
+                    <el-input-number
+                      :model-value="Number(row.config_value || 0)"
+                      :min="0"
+                      controls-position="right"
+                      style="width: 170px"
+                      @update:model-value="(val: number | undefined) => (row.config_value = String(val ?? 0))"
+                    />
+                    <span v-if="configUnit(row.config_key)" class="text-xs text-[#8C93A4] shrink-0">
+                      {{ configUnit(row.config_key) }}
+                    </span>
+                  </div>
+
+                  <el-input
+                    v-else-if="isLongTextConfig(row)"
+                    v-model="row.config_value"
+                    type="textarea"
+                    :rows="2"
+                    :placeholder="configPlaceholder(row.config_key)"
+                  />
+
+                  <el-input
+                    v-else-if="row.value_type === 'secret'"
+                    v-model="row.config_value"
+                    type="password"
+                    show-password
+                    :placeholder="configPlaceholder(row.config_key)"
+                  />
+
+                  <el-input
+                    v-else
+                    v-model="row.config_value"
+                    :placeholder="configPlaceholder(row.config_key)"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 表单最底部操作栏 -->
+        <div class="px-6 py-4 border-t border-[#F0F2F7] bg-[#FAFBFD] flex flex-wrap items-center justify-between gap-3">
+          <div class="text-xs">
+            <span
+              v-if="settingsDirtyCount > 0"
+              class="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 font-medium text-amber-700"
+            >
+              有 {{ settingsDirtyCount }} 项未保存修改
+            </span>
+            <span v-else class="text-[#8C93A4]">修改后点击右侧保存即可生效</span>
+          </div>
+          <div class="flex items-center gap-2.5">
             <el-button :disabled="settingsDirtyCount === 0 || savingConfigs" @click="resetConfigs">
               还原
             </el-button>
@@ -561,164 +716,6 @@
             </el-button>
           </div>
         </div>
-
-        <!-- 横向选项卡栏 -->
-        <div class="px-4 pt-2 flex items-center gap-1 overflow-x-auto bg-[#FAFBFD]">
-          <button
-            v-for="grp in settingGroups"
-            :key="grp.key"
-            class="px-4 py-2.5 text-[13.5px] whitespace-nowrap border-b-2 transition"
-            :class="
-              activeSettingGroup === grp.key && !settingKeyword.trim()
-                ? 'border-[#3E5BFF] text-[#3E5BFF] font-semibold bg-white rounded-t-xl'
-                : 'border-transparent text-[#6D7485] hover:text-[#1A1D24]'
-            "
-            @click="selectSettingTab(grp.key)"
-          >
-            {{ grp.label }}
-          </button>
-        </div>
-      </div>
-
-      <!-- 下方表单内容区 -->
-      <div class="space-y-4">
-        <div
-          v-if="visibleSettingGroups.length === 0"
-          class="bg-white rounded-2xl border border-[#ECEEF4] py-12"
-        >
-          <el-empty description="未找到匹配的设置项" />
-        </div>
-
-        <section
-          v-for="grp in visibleSettingGroups"
-          :key="grp.key"
-          class="bg-white rounded-2xl border border-[#ECEEF4] overflow-hidden shadow-[0_2px_10px_rgba(32,35,43,0.02)]"
-        >
-          <div class="px-6 py-4 border-b border-[#F0F2F7]">
-            <h4 class="text-[15px] font-semibold text-[#1A1D24]">{{ grp.label }}</h4>
-            <p v-if="grp.desc" class="text-xs text-[#8C93A4] mt-0.5">{{ grp.desc }}</p>
-          </div>
-
-          <div class="divide-y divide-[#F0F2F7]">
-            <div
-              v-for="row in grp.items"
-              :key="row.config_key"
-              class="px-6 py-4 flex flex-col gap-2.5 hover:bg-[#FAFBFD]/60 transition"
-              :class="isLongTextConfig(row) ? '' : 'sm:flex-row sm:items-center sm:justify-between'"
-            >
-              <div class="min-w-0 space-y-0.5" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[46%]'">
-                <div class="flex items-center gap-2">
-                  <span class="text-[13.5px] font-medium text-[#1A1D24]">
-                    {{ row.config_key === 'site_logo' ? '品牌 Logo' : (row.description || row.config_key) }}
-                  </span>
-                  <span
-                    v-if="isConfigDirty(row)"
-                    class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"
-                    title="已修改未保存"
-                  />
-                </div>
-                <p v-if="configHelperHint(row.config_key)" class="text-xs text-[#9096A5] leading-relaxed">
-                  {{ configHelperHint(row.config_key) }}
-                </p>
-              </div>
-
-              <!-- 智能类型控件：Logo 上传 / 下拉 / 开关 / 数字 / 多行文本 / 密钥 / 单行输入 -->
-              <div :class="isLongTextConfig(row) ? 'w-full' : 'w-full sm:w-[380px] flex items-center sm:justify-end'">
-                <div v-if="row.config_key === 'site_logo'" class="flex items-center gap-3 w-full sm:justify-end">
-                  <div class="h-11 min-w-[108px] max-w-[180px] px-3 rounded-xl border border-[#E5E8F0] bg-[#FAFBFD] flex items-center justify-center overflow-hidden">
-                    <img
-                      v-if="row.config_value && !logoImgError"
-                      :src="row.config_value"
-                      alt="品牌 Logo"
-                      class="max-h-8 max-w-full object-contain"
-                      @error="logoImgError = true"
-                    />
-                    <span v-else class="text-sm font-extrabold tracking-tight text-[#3E5BFF]">TIDE</span>
-                  </div>
-                  <input
-                    ref="logoFileInput"
-                    type="file"
-                    accept=".png,.jpg,.jpeg,.webp"
-                    class="hidden"
-                    @change="(e: Event) => onLogoFileChange(e, row)"
-                  />
-                  <el-button type="primary" plain :loading="uploadingLogo" @click="triggerLogoUpload">
-                    上传 Logo
-                  </el-button>
-                  <el-button
-                    v-if="row.config_value && row.config_value !== '/logo-tide.svg'"
-                    text
-                    @click="resetBrandLogo(row)"
-                  >
-                    恢复默认
-                  </el-button>
-                </div>
-
-                <el-select
-                  v-else-if="settingSelectOptions[row.config_key]"
-                  v-model="row.config_value"
-                  class="w-full"
-                  placeholder="请选择"
-                >
-                  <el-option
-                    v-for="opt in settingSelectOptions[row.config_key]"
-                    :key="opt.value"
-                    :label="opt.label"
-                    :value="opt.value"
-                  />
-                </el-select>
-
-                <div v-else-if="row.value_type === 'boolean'" class="flex items-center gap-2.5">
-                  <span class="text-xs" :class="isBoolTrue(row.config_value) ? 'text-[#3E5BFF] font-medium' : 'text-[#9096A5]'">
-                    {{ isBoolTrue(row.config_value) ? '已开启' : '已关闭' }}
-                  </span>
-                  <el-switch
-                    :model-value="isBoolTrue(row.config_value)"
-                    @update:model-value="(val: string | number | boolean) => setBoolValue(row, Boolean(val))"
-                  />
-                </div>
-
-                <div
-                  v-else-if="row.value_type === 'number' || row.value_type === 'integer'"
-                  class="flex items-center gap-2 w-full sm:w-auto"
-                >
-                  <el-input-number
-                    :model-value="Number(row.config_value || 0)"
-                    :min="0"
-                    controls-position="right"
-                    style="width: 170px"
-                    @update:model-value="(val: number | undefined) => (row.config_value = String(val ?? 0))"
-                  />
-                  <span v-if="configUnit(row.config_key)" class="text-xs text-[#8C93A4] shrink-0">
-                    {{ configUnit(row.config_key) }}
-                  </span>
-                </div>
-
-                <el-input
-                  v-else-if="isLongTextConfig(row)"
-                  v-model="row.config_value"
-                  type="textarea"
-                  :rows="2"
-                  :placeholder="configPlaceholder(row.config_key)"
-                />
-
-                <el-input
-                  v-else-if="row.value_type === 'secret'"
-                  v-model="row.config_value"
-                  type="password"
-                  show-password
-                  :placeholder="configPlaceholder(row.config_key)"
-                />
-
-                <el-input
-                  v-else
-                  v-model="row.config_value"
-                  :placeholder="configPlaceholder(row.config_key)"
-                />
-              </div>
-            </div>
-          </div>
-        </section>
       </div>
     </div>
 
