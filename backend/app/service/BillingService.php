@@ -8,6 +8,8 @@ use app\common\Crypto;
 use app\common\EnvLoader;
 use app\common\IdGenerator;
 use app\common\SecurityConfig;
+use app\service\payment\AlipayRsa2Gateway;
+use app\service\payment\WechatV3Gateway;
 use think\facade\Db;
 
 class BillingService
@@ -48,6 +50,8 @@ class BillingService
         return match ($channel['driver']) {
             'sandbox' => !SecurityConfig::isProduction(),
             'stripe_checkout' => StripeCheckoutService::ready(),
+            'alipay_rsa2' => !empty($channel['app_id']) && (!empty($channel['secret_encrypted']) || !empty($channel['_has_secret'])) && !empty($channel['public_key']),
+            'wechat_v3' => !empty($channel['app_id']) && !empty($channel['mch_id']) && (!empty($channel['secret_encrypted']) || !empty($channel['_has_secret'])) && !empty($channel['public_key']),
             default => false,
         };
     }
@@ -78,8 +82,14 @@ class BillingService
         $newSecret = trim((string)($payload['secret'] ?? ''));
         $hasSecret = !empty($channel['secret_encrypted']) || $newSecret !== '';
 
-        if ($newEnabled === 1 && !$this->channelAvailable($channel)) {
-            throw new BizException('支付驱动未实现、未通过配置门禁或禁止在生产使用', 42247, 422);
+        $effective = array_merge($channel, [
+            'app_id'      => $appId,
+            'mch_id'      => $mchId,
+            'public_key'  => $publicKey,
+            '_has_secret' => $hasSecret,
+        ]);
+        if ($newEnabled === 1 && !$this->channelAvailable($effective)) {
+            throw new BizException('支付驱动未实现、缺少必填商户凭证或禁止在生产使用', 42247, 422);
         }
 
         $update = [
@@ -449,7 +459,37 @@ class BillingService
     private function buildCheckoutResponse(string $orderNo, string $paymentNo, string $orderType, float $amount, string $title, array $channel): array
     {
         $isSandbox = (int)$channel['is_sandbox'] === 1;
-        $gateway = $isSandbox ? [] : (new StripeCheckoutService())->create($orderNo, $paymentNo, $amount, $title);
+        $driver = (string)$channel['driver'];
+        $gateway = [];
+        $defaultNote = '当前选择后台启用的沙箱验签渠道，可在测试环境下模拟完成回调';
+        $notifyUrl = (string)($channel['notify_url'] ?? '/api/v1/payment/callback');
+
+        if (!$isSandbox) {
+            if ($driver === 'stripe_checkout') {
+                $gateway = (new StripeCheckoutService())->create($orderNo, $paymentNo, $amount, $title);
+                $notifyUrl = '/api/v1/payment/stripe/webhook';
+                $defaultNote = '请前往 Stripe 托管收银台完成支付；仅以服务端验签结果入账。';
+            } elseif ($driver === 'alipay_rsa2') {
+                $secret = $this->resolveChannelSecret((string)$channel['code']);
+                $gateway = (new AlipayRsa2Gateway())->createCheckout(
+                    ['order_no' => $orderNo, 'amount' => $amount, 'title' => $title],
+                    $channel,
+                    $secret
+                );
+                $notifyUrl = '/api/v1/payment/callback/alipay';
+                $defaultNote = (string)($gateway['note'] ?? '请前往支付宝官方收银台完成付款');
+            } elseif ($driver === 'wechat_v3') {
+                $secret = $this->resolveChannelSecret((string)$channel['code']);
+                $gateway = (new WechatV3Gateway())->createCheckout(
+                    ['order_no' => $orderNo, 'amount' => $amount, 'title' => $title],
+                    $channel,
+                    $secret
+                );
+                $notifyUrl = '/api/v1/payment/callback/wechat';
+                $defaultNote = (string)($gateway['note'] ?? '请使用微信扫码完成支付');
+            }
+        }
+
         return $gateway + [
             'order_no'          => $orderNo,
             'payment_no'        => $paymentNo,
@@ -458,14 +498,12 @@ class BillingService
             'amount'            => $amount,
             'channel'           => (string)$channel['code'],
             'channel_name'      => (string)$channel['name'],
-            'driver'            => (string)$channel['driver'],
+            'driver'            => $driver,
             'is_sandbox'        => $isSandbox,
             'confirm_supported' => $isSandbox,
-            'notify_url'        => $isSandbox ? '/api/v1/payment/callback' : '/api/v1/payment/stripe/webhook',
+            'notify_url'        => $notifyUrl,
             'status'            => 'pending',
-            'sandbox_note'      => $isSandbox
-                ? '当前选择后台启用的沙箱验签渠道，可在测试环境下模拟完成回调'
-                : '请前往 Stripe 托管收银台完成支付；仅以服务端验签结果入账。',
+            'sandbox_note'      => $defaultNote,
         ];
     }
 }
