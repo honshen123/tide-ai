@@ -736,32 +736,121 @@
       </div>
     </section>
 
-    <!-- 8. 常见问题 FAQ -->
-    <section id="faq" class="reveal-block py-24">
-      <div class="mx-auto max-w-4xl px-5 lg:px-8">
-        <div class="text-center">
-          <span class="inline-block rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest text-[#405CFF]">FAQ</span>
-          <h2 class="mt-3 text-3xl font-black tracking-[-0.025em] text-[#0F172A]">商家常见问题解答</h2>
-        </div>
+    <!-- 8. 常见问题 FAQ（双栏旗舰级布局：左侧粘性导览与 1v1 咨询卡 + 右侧编号手风琴） -->
+    <section id="faq" class="reveal-block bg-white py-24">
+      <div class="mx-auto max-w-7xl px-5 lg:px-8">
+        <div class="grid items-start gap-10 lg:grid-cols-12 lg:gap-14">
+          <!-- 左侧：标题导览 + 分类筛选 + 1v1 顾问卡片 -->
+          <div class="lg:col-span-5 lg:sticky lg:top-24 space-y-6">
+            <div>
+              <span class="inline-block rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-3.5 py-1 text-[11px] font-bold uppercase tracking-widest text-[#405CFF]">
+                FAQ · 商家答疑
+              </span>
+              <h2 class="mt-3 text-3xl font-black tracking-[-0.025em] text-[#0F172A] sm:text-4xl">
+                商家常见问题解答
+              </h2>
+              <p class="mt-3 text-sm leading-[1.75] text-slate-600">
+                围绕积分计费、出图画质、新品隐私保护与企业开票等核心商业关切，为您提供透明直白的解答。
+              </p>
+            </div>
 
-        <div class="mt-10 space-y-3">
-          <div
-            v-for="(item, idx) in faqs"
-            :key="item.q"
-            class="rounded-2xl border border-slate-200 bg-white overflow-hidden transition hover:border-[#405CFF]/35"
-          >
-            <button
-              class="flex w-full items-center justify-between px-6 py-4.5 text-left text-sm font-bold text-[#0F172A] hover:bg-slate-50/80"
-              @click="openFaq = openFaq === idx ? -1 : idx"
+            <!-- 分类筛选胶囊 -->
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="cat in faqCategories"
+                :key="cat.key"
+                class="rounded-xl px-3.5 py-2 text-xs font-semibold transition"
+                :class="
+                  activeFaqCat === cat.key
+                    ? 'bg-[#405CFF] text-white shadow-sm shadow-[#405CFF]/25'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-[#405CFF]/40 hover:text-[#405CFF]'
+                "
+                @click="selectFaqCat(cat.key)"
+              >
+                {{ cat.label }}
+              </button>
+            </div>
+
+            <!-- 1v1 专属顾问卡片 -->
+            <div class="rounded-3xl border border-slate-200/90 bg-gradient-to-br from-[#F4F7FF] via-white to-white p-6 shadow-sm">
+              <div class="flex items-start gap-3.5">
+                <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2B44E7] to-[#0EA5E9] text-white shadow-md shadow-[#405CFF]/25">
+                  <el-icon :size="20"><UserFilled /></el-icon>
+                </div>
+                <div class="space-y-1">
+                  <div class="text-sm font-bold text-[#0F172A]">还有其他业务或定制疑问？</div>
+                  <p class="text-xs leading-relaxed text-slate-500">
+                    大促高并发扩容、私有化部署或代运营多店方案，欢迎预约专属解决方案顾问 1v1 解答。
+                  </p>
+                </div>
+              </div>
+              <button
+                class="mt-5 flex w-full items-center justify-center gap-1.5 rounded-2xl bg-[#0F172A] py-3 text-xs font-semibold text-white transition hover:bg-[#1E293B]"
+                @click="openLeadDialog('预约解决方案顾问 1v1 解答')"
+              >
+                <span>预约 1v1 顾问咨询</span>
+                <el-icon :size="13"><ArrowRight /></el-icon>
+              </button>
+            </div>
+          </div>
+
+          <!-- 右侧：编号卡片式手风琴 -->
+          <div class="lg:col-span-7 space-y-3.5">
+            <div
+              v-for="(item, idx) in filteredFaqs"
+              :key="item.q"
+              class="group relative overflow-hidden rounded-2xl border transition-all duration-300"
+              :class="
+                openFaqKey === item.q
+                  ? 'border-[#405CFF]/45 bg-[#F8FAFF] shadow-lg shadow-[#405CFF]/8'
+                  : 'border-slate-200/90 bg-white hover:border-[#405CFF]/30 hover:shadow-md hover:shadow-slate-900/4'
+              "
             >
-              <span>{{ item.q }}</span>
-              <el-icon :size="16" class="ml-4 shrink-0 text-slate-400">
-                <Minus v-if="openFaq === idx" />
-                <Plus v-else />
-              </el-icon>
-            </button>
-            <div v-if="openFaq === idx" class="border-t border-slate-100 px-6 py-4 text-sm leading-[1.75] text-slate-600">
-              {{ item.a }}
+              <!-- 展开态左侧品牌蓝光条 -->
+              <span
+                class="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-[#2B44E7] to-[#0EA5E9] transition-opacity duration-300"
+                :class="openFaqKey === item.q ? 'opacity-100' : 'opacity-0'"
+              />
+
+              <button
+                class="flex w-full items-center justify-between gap-4 px-6 py-5 text-left"
+                @click="openFaqKey = openFaqKey === item.q ? '' : item.q"
+              >
+                <div class="flex items-center gap-3.5 min-w-0">
+                  <span
+                    class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold tabular-nums transition"
+                    :class="
+                      openFaqKey === item.q
+                        ? 'bg-[#405CFF] text-white'
+                        : 'bg-slate-100 text-slate-500 group-hover:bg-[#EEF2FF] group-hover:text-[#405CFF]'
+                    "
+                  >
+                    0{{ idx + 1 }}
+                  </span>
+                  <div class="min-w-0">
+                    <span class="block text-[15px] font-bold text-[#0F172A] leading-snug">{{ item.q }}</span>
+                  </div>
+                </div>
+                <span
+                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all duration-300"
+                  :class="
+                    openFaqKey === item.q
+                      ? 'border-[#405CFF]/30 bg-[#405CFF] text-white rotate-45'
+                      : 'border-slate-200 bg-white text-slate-400 group-hover:border-[#405CFF]/40 group-hover:text-[#405CFF]'
+                  "
+                >
+                  <el-icon :size="14"><Plus /></el-icon>
+                </span>
+              </button>
+
+              <div v-if="openFaqKey === item.q" class="px-6 pb-5 pl-[66px]">
+                <p class="text-sm leading-[1.8] text-slate-600">{{ item.a }}</p>
+                <div class="mt-3 flex items-center gap-2">
+                  <span class="rounded-full bg-white border border-slate-200 px-2.5 py-0.5 text-[11px] font-semibold text-slate-500">
+                    {{ item.tag }}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -923,7 +1012,6 @@ import {
   Grid,
   Lock,
   MagicStick,
-  Minus,
   Plus,
   PriceTag,
   Refresh,
@@ -951,7 +1039,8 @@ const scrollProgress = ref(0)
 const billingCycle = ref<'monthly' | 'yearly'>('monthly')
 const activeShowcase = ref<'apparel' | 'beauty' | 'home'>('apparel')
 const activeRole = ref<'crossborder' | 'factory' | 'brand' | 'agency'>('crossborder')
-const openFaq = ref<number>(0)
+const activeFaqCat = ref<'all' | 'billing' | 'visual'>('all')
+const openFaqKey = ref<string>('生成的商品图片如果失败了，会扣除我的积分吗？')
 
 // Hero Before/After 交互式拖拽滑块 + 首次入场丝滑演示动画
 const splitPos = ref(46)
@@ -1261,24 +1350,60 @@ const trustBadges = [
   { icon: Tickets, title: '支持企业电子专票/普票', desc: '已支付订单在线一键申请开票' },
 ]
 
+const faqCategories = [
+  { key: 'all' as const, label: '全部问题 (6)' },
+  { key: 'billing' as const, label: '计费与开票' },
+  { key: 'visual' as const, label: '出图与安全' },
+]
+
 const faqs = [
   {
+    cat: 'billing' as const,
+    tag: '计费保障',
     q: '生成的商品图片如果失败了，会扣除我的积分吗？',
     a: '不会。平台采用「提交冻结、按实际成功结算」的严格事务账本机制。若整单失败或批量任务中部分子任务失败，未成功部分对应的冻结积分将自动全额退还至您的可用余额，所有流水均可在【套餐与积分】中追溯。',
   },
   {
+    cat: 'visual' as const,
+    tag: '排版画质',
     q: 'AI 生成中文详情图经常出现乱码，TIDE 是如何解决的？',
     a: 'TIDE 内置了「详情长图在线文字图层编辑器」。推荐让 AI 生成干净无字的高级视觉底图，再在编辑器中用矢量图层自由拖拽添加中文主标题、卖点标签与价格贴纸，导出无损高清 PNG，100% 杜绝文字乱码。',
   },
   {
+    cat: 'visual' as const,
+    tag: '数据隐私',
     q: '我们上传的商品未发布新品原图，会泄露给其他商家吗？',
     a: '绝对不会。平台底层强制执行多租户数据隔离，您上传的所有商品素材默认私有存储，下载与预览均需校验租户归属与短时一次性授权凭证，不同商家之间完全不可见。',
   },
   {
+    cat: 'billing' as const,
+    tag: '企业开票',
     q: '企业采购套餐或充值积分后，可以开具发票吗？',
     a: '支持。在【套餐与积分 → 充值与套餐订单】中，所有已支付订单均可在线提交电子发票申请，支持增值税电子普通发票与增值税专用发票，平台财务审核后将通过站内信与收票邮箱同步交付。',
   },
+  {
+    cat: 'visual' as const,
+    tag: '跨境适配',
+    q: '支持哪些跨境电商平台与多语言卖点文案？',
+    a: '全面适配淘宝、天猫、拼多多、京东、抖音、TikTok Shop、Shopee、Lazada 等平台比例与视觉规范，内置中文、英文、印尼语、泰语、越南语、马来语等多语言卖点与套图方案生成。',
+  },
+  {
+    cat: 'billing' as const,
+    tag: '团队协作',
+    q: '支持公司多个美工和运营人员同时登录协作吗？',
+    a: '支持。专业版与企业版支持多席位团队成员管理、精细化 RBAC 角色授权与在线设备会话管理，共享租户积分池与私有素材资产库，管理员可随时查看操作审计日志。',
+  },
 ]
+
+const filteredFaqs = computed(() =>
+  activeFaqCat.value === 'all' ? faqs : faqs.filter((f) => f.cat === activeFaqCat.value)
+)
+
+function selectFaqCat(cat: 'all' | 'billing' | 'visual') {
+  activeFaqCat.value = cat
+  const first = cat === 'all' ? faqs[0] : faqs.find((f) => f.cat === cat)
+  openFaqKey.value = first ? first.q : ''
+}
 
 const plans = ref<any[]>([])
 const loading = ref(false)
