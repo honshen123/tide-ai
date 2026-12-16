@@ -482,8 +482,26 @@
       </el-table>
     </div>
 
-    <!-- 9. 系统配置 + 内容安全与生产告警巡检 -->
+    <!-- 9. 系统设置 -->
     <div v-else-if="tab === 'settings'" class="space-y-5">
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-semibold">系统全局参数配置</h3>
+          <el-button type="primary" size="small" @click="saveConfigs">保存配置</el-button>
+        </div>
+        <el-table :data="settingsData.configs || []" size="small" border>
+          <el-table-column prop="config_group" label="分组" width="110" />
+          <el-table-column prop="config_key" label="配置键" width="210" />
+          <el-table-column prop="description" label="说明" width="240" />
+          <el-table-column label="配置值">
+            <template #default="{ row }"><el-input v-model="row.config_value" size="small" /></template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </div>
+
+    <!-- 10. 日志管理（内容安全审核与生产告警巡检 + 操作审计日志） -->
+    <div v-else-if="tab === 'logs'" class="space-y-5">
       <div class="tide-card p-5 space-y-4">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div>
@@ -491,7 +509,7 @@
             <p class="text-xs text-[#9096A5] mt-0.5">实时监控队列积压、1 小时失败率、死信队列与违规词拦截；支持配置飞书/钉钉/企业微信 HTTPS 告警机器人</p>
           </div>
           <div class="flex items-center gap-2">
-            <el-button size="small" @click="loadTab('settings')">刷新巡检</el-button>
+            <el-button size="small" @click="loadTab('logs')">刷新巡检</el-button>
             <el-button size="small" type="primary" plain :loading="testingAlert" @click="handleTestAlert">发送测试告警</el-button>
           </div>
         </div>
@@ -538,9 +556,9 @@
           :title="`[${a.code}] ${a.message}`"
         />
 
-        <div v-if="(alertsData?.safety_audit_logs || []).length > 0" class="space-y-2">
-          <div class="text-xs font-semibold text-[#20232B]">最近内容安全拦截审计日志</div>
-          <el-table :data="safetyLogsPager.paged.value" size="small" border>
+        <div class="space-y-2">
+          <div class="text-xs font-semibold text-[#20232B]">内容安全拦截审计日志</div>
+          <el-table :data="safetyLogsPager.paged.value" size="small" border empty-text="暂无违规拦截记录">
             <el-table-column prop="created_at" label="拦截时间" width="165" />
             <el-table-column prop="tenant_name" label="商家" width="130" />
             <el-table-column prop="username" label="操作用户" width="110" />
@@ -552,7 +570,7 @@
             <el-pagination
               v-model:current-page="safetyLogsPager.page.value"
               v-model:page-size="safetyLogsPager.pageSize.value"
-              :page-sizes="[5, 10, 20]"
+              :page-sizes="[10, 20, 50]"
               :total="safetyLogsPager.total.value"
               layout="total, sizes, prev, pager, next"
               small
@@ -561,24 +579,6 @@
         </div>
       </div>
 
-      <div class="tide-card p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-base font-semibold">系统全局参数配置</h3>
-          <el-button type="primary" size="small" @click="saveConfigs">保存配置</el-button>
-        </div>
-        <el-table :data="settingsData.configs || []" size="small" border>
-          <el-table-column prop="config_group" label="分组" width="110" />
-          <el-table-column prop="config_key" label="配置键" width="210" />
-          <el-table-column prop="description" label="说明" width="240" />
-          <el-table-column label="配置值">
-            <template #default="{ row }"><el-input v-model="row.config_value" size="small" /></template>
-          </el-table-column>
-        </el-table>
-      </div>
-    </div>
-
-    <!-- 10. 日志管理（独立页面：操作审计日志 + 内容安全拦截审计日志） -->
-    <div v-else-if="tab === 'logs'" class="space-y-5">
       <div class="tide-card p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -604,28 +604,6 @@
             v-model:page-size="opLogsPager.pageSize.value"
             :page-sizes="[10, 20, 50]"
             :total="opLogsPager.total.value"
-            layout="total, sizes, prev, pager, next"
-            small
-          />
-        </div>
-      </div>
-
-      <div class="tide-card p-5 space-y-3">
-        <h3 class="text-sm font-semibold">内容安全拦截审计日志</h3>
-        <el-table :data="safetyLogsPager.paged.value" size="small" border empty-text="暂无违规拦截记录">
-          <el-table-column prop="created_at" label="拦截时间" width="165" />
-          <el-table-column prop="tenant_name" label="商家" width="130" />
-          <el-table-column prop="username" label="操作用户" width="110" />
-          <el-table-column prop="scene" label="场景" width="100" />
-          <el-table-column prop="matched_rule" label="命中规则" width="170" />
-          <el-table-column prop="content_excerpt" label="拦截内容摘要" show-overflow-tooltip />
-        </el-table>
-        <div class="flex justify-end pt-1">
-          <el-pagination
-            v-model:current-page="safetyLogsPager.page.value"
-            v-model:page-size="safetyLogsPager.pageSize.value"
-            :page-sizes="[10, 20, 50]"
-            :total="safetyLogsPager.total.value"
             layout="total, sizes, prev, pager, next"
             small
           />
