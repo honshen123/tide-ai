@@ -16,7 +16,7 @@
           </div>
         </div>
 
-        <el-table :data="members" stripe size="small">
+        <el-table :data="membersPager.paged.value" stripe size="small">
           <el-table-column prop="username" label="账号" width="135" />
           <el-table-column prop="nickname" label="昵称" width="135" />
           <el-table-column prop="email" label="邮箱" />
@@ -48,12 +48,22 @@
             </template>
           </el-table-column>
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="membersPager.page.value"
+            v-model:page-size="membersPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="membersPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
 
       <!-- 邀请记录列表 -->
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-sm font-semibold">成员邀请记录</h3>
-        <el-table :data="invitations" size="small" stripe>
+        <el-table :data="invitationsPager.paged.value" size="small" stripe>
           <el-table-column prop="email" label="被邀请邮箱" />
           <el-table-column prop="member_role" label="预分配角色" width="110" />
           <el-table-column prop="invite_code" label="邀请码" width="200" />
@@ -65,6 +75,16 @@
             </template>
           </el-table-column>
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="invitationsPager.page.value"
+            v-model:page-size="invitationsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="invitationsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
 
       <!-- 新增成员弹窗 -->
@@ -161,7 +181,7 @@
             <el-button size="small" @click="loadData">刷新</el-button>
           </div>
         </div>
-        <el-table :data="sessions" stripe size="small">
+        <el-table :data="sessionsPager.paged.value" stripe size="small">
           <el-table-column label="设备终端" width="180">
             <template #default="{ row }">
               <span>{{ row.device_info }}</span>
@@ -179,6 +199,16 @@
             </template>
           </el-table-column>
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="sessionsPager.page.value"
+            v-model:page-size="sessionsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="sessionsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
 
       <!-- 登录异常告警面板 -->
@@ -204,7 +234,7 @@
 
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-sm font-semibold">登录历史记录</h3>
-        <el-table :data="devices" stripe size="small">
+        <el-table :data="devicesPager.paged.value" stripe size="small">
           <el-table-column prop="username" label="账号" width="130" />
           <el-table-column prop="device_info" label="设备终端" width="140" />
           <el-table-column prop="ip" label="登录 IP" width="130" />
@@ -216,10 +246,20 @@
           <el-table-column prop="message" label="说明" width="150" />
           <el-table-column prop="created_at" label="时间" width="165" />
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="devicesPager.page.value"
+            v-model:page-size="devicesPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="devicesPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
     </div>
 
-    <!-- 3. 爆款趋势（平台/国家市场/商品分类筛选 + 热度趋势ECharts + 关键词分析 + 视觉分析 + 真实与AI预测分离） -->
+    <!-- 3. 爆款趋势 -->
     <div v-else class="space-y-5">
       <div class="tide-card p-5 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -316,6 +356,7 @@ import * as echarts from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useClientPager } from '@/composables/usePager'
 
 const route = useRoute()
 const router = useRouter()
@@ -332,6 +373,10 @@ const invitations = ref<any[]>([])
 const devices = ref<any[]>([])
 const abnormalEvents = ref<any[]>([])
 const sessions = ref<any[]>([])
+const membersPager = useClientPager(members, 10)
+const invitationsPager = useClientPager(invitations, 10)
+const sessionsPager = useClientPager(sessions, 10)
+const devicesPager = useClientPager(devices, 10)
 const realTemplates = ref<any[]>([])
 const heatTrend = ref<any[]>([])
 const aiPredictions = ref<any>({})

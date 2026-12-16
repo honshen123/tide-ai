@@ -114,9 +114,21 @@
             <el-table-column prop="remark" label="说明" />
             <el-table-column prop="created_at" label="时间" width="170" />
           </el-table>
+          <div class="flex justify-end pt-3">
+            <el-pagination
+              v-model:current-page="txPage"
+              v-model:page-size="txPageSize"
+              :page-sizes="[10, 20, 50]"
+              :total="txTotal"
+              layout="total, sizes, prev, pager, next"
+              small
+              @current-change="loadTransactions"
+              @size-change="() => { txPage = 1; loadTransactions() }"
+            />
+          </div>
         </el-tab-pane>
         <el-tab-pane label="充值与套餐订单" name="orders">
-          <el-table :data="allOrders" size="small" stripe>
+          <el-table :data="ordersPager.paged.value" size="small" stripe>
             <el-table-column prop="order_no" label="订单号" width="220" />
             <el-table-column prop="title" label="商品内容" />
             <el-table-column prop="amount" label="金额(¥)" width="100" />
@@ -139,9 +151,19 @@
               </template>
             </el-table-column>
           </el-table>
+          <div class="flex justify-end pt-3">
+            <el-pagination
+              v-model:current-page="ordersPager.page.value"
+              v-model:page-size="ordersPager.pageSize.value"
+              :page-sizes="[10, 20, 50]"
+              :total="ordersPager.total.value"
+              layout="total, sizes, prev, pager, next"
+              small
+            />
+          </div>
         </el-tab-pane>
         <el-tab-pane label="电子发票记录" name="invoices">
-          <el-table :data="invoices" size="small" stripe empty-text="暂无开票申请，可在「充值与套餐订单」中对已支付订单申请开票">
+          <el-table :data="invoicesPager.paged.value" size="small" stripe empty-text="暂无开票申请，可在「充值与套餐订单」中对已支付订单申请开票">
             <el-table-column prop="invoice_no" label="申请编号" width="200" />
             <el-table-column prop="order_no" label="关联订单" width="210" />
             <el-table-column prop="amount" label="开票金额(¥)" width="110" />
@@ -166,6 +188,16 @@
             </el-table-column>
             <el-table-column prop="created_at" label="申请时间" width="165" />
           </el-table>
+          <div class="flex justify-end pt-3">
+            <el-pagination
+              v-model:current-page="invoicesPager.page.value"
+              v-model:page-size="invoicesPager.pageSize.value"
+              :page-sizes="[10, 20, 50]"
+              :total="invoicesPager.total.value"
+              layout="total, sizes, prev, pager, next"
+              small
+            />
+          </div>
         </el-tab-pane>
       </el-tabs>
     </div>
@@ -246,6 +278,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { billingApi, creditApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useClientPager } from '@/composables/usePager'
 
 const authStore = useAuthStore()
 const cycle = ref<'monthly' | 'yearly'>('monthly')
@@ -256,6 +289,9 @@ const account = ref<any>({ available_credits: 0, frozen_credits: 0, total_rechar
 const plans = ref<any[]>([])
 const rechargePackages = ref<any[]>([])
 const transactions = ref<any[]>([])
+const txPage = ref(1)
+const txPageSize = ref(10)
+const txTotal = ref(0)
 const ordersData = ref<any>({ membership_orders: [], recharge_orders: [] })
 const invoices = ref<any[]>([])
 const payDialogVisible = ref(false)
@@ -314,12 +350,21 @@ const allOrders = computed(() => {
   return [...m, ...r].sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 })
 
+const ordersPager = useClientPager(() => allOrders.value, 10)
+const invoicesPager = useClientPager(() => invoices.value, 10)
+
+async function loadTransactions() {
+  const txRes = await creditApi.transactions({ page: txPage.value, page_size: txPageSize.value })
+  transactions.value = txRes.items || []
+  txTotal.value = Number(txRes.total ?? transactions.value.length)
+}
+
 async function loadAll() {
   const [acc, planRes, chRes, txRes, ordRes, invRes] = await Promise.all([
     creditApi.account(),
     billingApi.plans(),
     billingApi.channels(),
-    creditApi.transactions({ page: 1, page_size: 50 }),
+    creditApi.transactions({ page: txPage.value, page_size: txPageSize.value }),
     billingApi.orders(),
     billingApi.invoices(),
   ])
@@ -332,6 +377,7 @@ async function loadAll() {
     selectedChannel.value = def.code
   }
   transactions.value = txRes.items || []
+  txTotal.value = Number(txRes.total ?? transactions.value.length)
   ordersData.value = ordRes || { membership_orders: [], recharge_orders: [] }
   invoices.value = invRes || []
 }

@@ -251,9 +251,9 @@
           </div>
         </div>
 
-        <div v-else>
+        <div v-else class="space-y-3">
           <div class="grid grid-cols-2 gap-3">
-            <div v-for="item in historyList" :key="item.task_no" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white flex flex-col">
+            <div v-for="item in historyPager.paged.value" :key="item.task_no" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white flex flex-col">
               <div class="h-36 bg-[#F5F6F9] flex items-center justify-center relative overflow-hidden">
                 <img
                   v-if="item.results?.[0]"
@@ -277,6 +277,16 @@
             </div>
           </div>
           <el-empty v-if="historyList.length === 0" description="暂无生成历史" />
+          <div v-if="historyPager.total.value > 6" class="flex justify-end pt-1">
+            <el-pagination
+              v-model:current-page="historyPager.page.value"
+              v-model:page-size="historyPager.pageSize.value"
+              :page-sizes="[6, 12, 24]"
+              :total="historyPager.total.value"
+              layout="total, prev, pager, next"
+              small
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -359,6 +369,7 @@ import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 import CanvasInpaintMaskEditor from '@/components/CanvasInpaintMaskEditor.vue'
 import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
+import { useClientPager } from '@/composables/usePager'
 
 const props = defineProps<{ models: any[] }>()
 const authStore = useAuthStore()
@@ -375,6 +386,7 @@ const refAssets = ref<any[]>([])
 const estimateInfo = ref<any>(null)
 const activeTask = ref<any>(null)
 const historyList = ref<any[]>([])
+const historyPager = useClientPager(historyList, 6)
 const templates = ref<any[]>([])
 const compareVisible = ref(false)
 const versionDrawer = ref(false)

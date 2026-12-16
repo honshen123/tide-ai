@@ -74,6 +74,18 @@
           </template>
         </el-table-column>
       </el-table>
+      <div class="flex justify-end pt-2">
+        <el-pagination
+          v-model:current-page="tenantPage"
+          v-model:page-size="tenantPageSize"
+          :page-sizes="[10, 20, 50]"
+          :total="tenantTotal"
+          layout="total, sizes, prev, pager, next"
+          small
+          @current-change="loadTab('tenants')"
+          @size-change="() => { tenantPage = 1; loadTab('tenants') }"
+        />
+      </div>
     </div>
 
     <!-- 3. 用户管理 -->
@@ -112,6 +124,18 @@
           </template>
         </el-table-column>
       </el-table>
+      <div class="flex justify-end pt-2">
+        <el-pagination
+          v-model:current-page="userPage"
+          v-model:page-size="userPageSize"
+          :page-sizes="[10, 20, 50]"
+          :total="userTotal"
+          layout="total, sizes, prev, pager, next"
+          small
+          @current-change="loadTab('users')"
+          @size-change="() => { userPage = 1; loadTab('users') }"
+        />
+      </div>
     </div>
 
     <!-- 3.5 角色管理 -->
@@ -126,7 +150,7 @@
           <el-button size="small" type="primary" @click="openRoleCreate">+ 新增角色</el-button>
         </div>
       </div>
-      <el-table :data="rolesData.roles || []" size="small" stripe>
+      <el-table :data="rolesPager.paged.value" size="small" stripe>
         <el-table-column prop="id" label="ID" width="60" />
         <el-table-column prop="code" label="角色编码" width="160" />
         <el-table-column prop="name" label="角色名称" width="160" />
@@ -152,6 +176,16 @@
           </template>
         </el-table-column>
       </el-table>
+      <div class="flex justify-end pt-2">
+        <el-pagination
+          v-model:current-page="rolesPager.page.value"
+          v-model:page-size="rolesPager.pageSize.value"
+          :page-sizes="[10, 20, 50]"
+          :total="rolesPager.total.value"
+          layout="total, sizes, prev, pager, next"
+          small
+        />
+      </div>
     </div>
 
     <!-- 4. 模型与密钥中心 -->
@@ -197,7 +231,7 @@
 
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-sm font-semibold">最近模型调用日志</h3>
-        <el-table :data="modelsData.call_logs || []" size="small" max-height="260">
+        <el-table :data="callLogsPager.paged.value" size="small">
           <el-table-column prop="model_code" label="模型" width="180" />
           <el-table-column prop="call_type" label="类型" width="100" />
           <el-table-column prop="latency_ms" label="耗时(ms)" width="90" />
@@ -209,6 +243,16 @@
           <el-table-column prop="error_message" label="错误信息" show-overflow-tooltip />
           <el-table-column prop="created_at" label="时间" width="165" />
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="callLogsPager.page.value"
+            v-model:page-size="callLogsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="callLogsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
     </div>
 
@@ -263,6 +307,18 @@
             </template>
           </el-table-column>
         </el-table>
+        <div class="flex justify-end pt-2">
+          <el-pagination
+            v-model:current-page="taskPage"
+            v-model:page-size="taskPageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="taskTotal"
+            layout="total, sizes, prev, pager, next"
+            small
+            @current-change="loadTab('tasks')"
+            @size-change="() => { taskPage = 1; loadTab('tasks') }"
+          />
+        </div>
       </div>
     </div>
 
@@ -270,7 +326,7 @@
     <div v-else-if="tab === 'credits'" class="space-y-5">
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-base font-semibold">租户积分账户（人工调账将追加不可篡改流水）</h3>
-        <el-table :data="creditsData.accounts || []" size="small" stripe>
+        <el-table :data="creditAccountsPager.paged.value" size="small" stripe>
           <el-table-column prop="tenant_id" label="租户ID" width="80" />
           <el-table-column prop="tenant_name" label="商家名称" />
           <el-table-column prop="available_credits" label="可用积分" width="110" />
@@ -282,11 +338,21 @@
             </template>
           </el-table-column>
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="creditAccountsPager.page.value"
+            v-model:page-size="creditAccountsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="creditAccountsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
 
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-sm font-semibold">最近全平台积分流水（只读不可篡改）</h3>
-        <el-table :data="creditsData.transactions || []" size="small" max-height="300">
+        <el-table :data="creditTxPager.paged.value" size="small">
           <el-table-column prop="tx_no" label="流水号" width="210" />
           <el-table-column prop="tenant_name" label="商家" width="150" />
           <el-table-column prop="tx_type" label="类型" width="110" />
@@ -295,6 +361,16 @@
           <el-table-column prop="remark" label="备注" show-overflow-tooltip />
           <el-table-column prop="created_at" label="时间" width="160" />
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="creditTxPager.page.value"
+            v-model:page-size="creditTxPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="creditTxPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
     </div>
 
@@ -302,7 +378,7 @@
     <div v-else-if="tab === 'orders'" class="space-y-4">
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-base font-semibold">全平台支付交易与退款管理</h3>
-        <el-table :data="ordersData.payments || []" size="small" stripe>
+        <el-table :data="paymentsPager.paged.value" size="small" stripe>
           <el-table-column prop="order_no" label="订单号" width="220" />
           <el-table-column prop="tenant_name" label="商家" width="160" />
           <el-table-column prop="order_type" label="类型" width="100" />
@@ -316,6 +392,16 @@
             </template>
           </el-table-column>
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="paymentsPager.page.value"
+            v-model:page-size="paymentsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="paymentsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
 
       <div class="tide-card p-5 space-y-3">
@@ -326,7 +412,7 @@
           </div>
           <el-button size="small" @click="loadTab('orders')">刷新</el-button>
         </div>
-        <el-table :data="adminInvoices" size="small" stripe empty-text="暂无商家开票申请">
+        <el-table :data="invoicesPager.paged.value" size="small" stripe empty-text="暂无商家开票申请">
           <el-table-column prop="invoice_no" label="申请编号" width="190" />
           <el-table-column prop="tenant_name" label="商家" width="140" />
           <el-table-column prop="order_no" label="关联订单" width="200" />
@@ -354,6 +440,16 @@
             </template>
           </el-table-column>
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="invoicesPager.page.value"
+            v-model:page-size="invoicesPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="invoicesPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
     </div>
 
@@ -444,7 +540,7 @@
 
         <div v-if="(alertsData?.safety_audit_logs || []).length > 0" class="space-y-2">
           <div class="text-xs font-semibold text-[#20232B]">最近内容安全拦截审计日志</div>
-          <el-table :data="alertsData.safety_audit_logs" size="small" border max-height="220">
+          <el-table :data="safetyLogsPager.paged.value" size="small" border>
             <el-table-column prop="created_at" label="拦截时间" width="165" />
             <el-table-column prop="tenant_name" label="商家" width="130" />
             <el-table-column prop="username" label="操作用户" width="110" />
@@ -452,6 +548,16 @@
             <el-table-column prop="matched_rule" label="命中规则" width="170" />
             <el-table-column prop="content_excerpt" label="拦截内容摘要" show-overflow-tooltip />
           </el-table>
+          <div class="flex justify-end pt-1">
+            <el-pagination
+              v-model:current-page="safetyLogsPager.page.value"
+              v-model:page-size="safetyLogsPager.pageSize.value"
+              :page-sizes="[5, 10, 20]"
+              :total="safetyLogsPager.total.value"
+              layout="total, sizes, prev, pager, next"
+              small
+            />
+          </div>
         </div>
       </div>
 
@@ -460,7 +566,7 @@
           <h3 class="text-base font-semibold">系统全局参数配置</h3>
           <el-button type="primary" size="small" @click="saveConfigs">保存配置</el-button>
         </div>
-        <el-table :data="settingsData.configs || []" size="small" border>
+        <el-table :data="configsPager.paged.value" size="small" border>
           <el-table-column prop="config_group" label="分组" width="110" />
           <el-table-column prop="config_key" label="配置键" width="210" />
           <el-table-column prop="description" label="说明" width="240" />
@@ -468,11 +574,21 @@
             <template #default="{ row }"><el-input v-model="row.config_value" size="small" /></template>
           </el-table-column>
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="configsPager.page.value"
+            v-model:page-size="configsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="configsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
 
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-sm font-semibold">最近操作审计日志</h3>
-        <el-table :data="settingsData.operation_logs || []" size="small" max-height="260">
+        <el-table :data="opLogsPager.paged.value" size="small">
           <el-table-column prop="module" label="模块" width="110" />
           <el-table-column prop="action" label="动作" width="240" show-overflow-tooltip />
           <el-table-column prop="ip" label="IP" width="120" />
@@ -480,6 +596,16 @@
           <el-table-column prop="duration_ms" label="耗时(ms)" width="90" />
           <el-table-column prop="created_at" label="时间" width="165" />
         </el-table>
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="opLogsPager.page.value"
+            v-model:page-size="opLogsPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="opLogsPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
       </div>
     </div>
 
@@ -721,6 +847,7 @@ import { useRoute } from 'vue-router'
 import * as echarts from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, modelApi } from '@/api'
+import { useClientPager } from '@/composables/usePager'
 
 const route = useRoute()
 const tab = computed(() => String(route.meta.adminTab || 'dashboard'))
@@ -740,7 +867,16 @@ const sectionTitle = computed(() => sectionTitleMap[tab.value] || '平台管理'
 const trendChartRef = ref<HTMLElement>()
 const stats = ref<any>({ summary: {}, daily_trend: [], model_costs: [] })
 const tenants = ref<any[]>([])
+const tenantPage = ref(1)
+const tenantPageSize = ref(10)
+const tenantTotal = ref(0)
 const users = ref<any[]>([])
+const userPage = ref(1)
+const userPageSize = ref(10)
+const userTotal = ref(0)
+const taskPage = ref(1)
+const taskPageSize = ref(10)
+const taskTotal = ref(0)
 const availableRoles = ref<any[]>([])
 const rolesData = ref<any>({ roles: [], permissions: [] })
 const groupedPermissions = computed(() => {
@@ -774,6 +910,16 @@ const adminInvoices = ref<any[]>([])
 const settingsData = ref<any>({ configs: [], operation_logs: [] })
 const alertsData = ref<any>(null)
 const testingAlert = ref(false)
+
+const rolesPager = useClientPager(() => rolesData.value.roles || [], 10)
+const callLogsPager = useClientPager(() => modelsData.value.call_logs || [], 10)
+const creditAccountsPager = useClientPager(() => creditsData.value.accounts || [], 10)
+const creditTxPager = useClientPager(() => creditsData.value.transactions || [], 10)
+const paymentsPager = useClientPager(() => ordersData.value.payments || [], 10)
+const invoicesPager = useClientPager(() => adminInvoices.value || [], 10)
+const safetyLogsPager = useClientPager(() => alertsData.value?.safety_audit_logs || [], 5)
+const configsPager = useClientPager(() => settingsData.value.configs || [], 10)
+const opLogsPager = useClientPager(() => settingsData.value.operation_logs || [], 10)
 const paymentChannels = ref<any[]>([])
 const testingModelId = ref<number | null>(null)
 const channelDialog = ref(false)
@@ -830,19 +976,22 @@ async function loadTab(name: string | number) {
     stats.value = await adminApi.statistics()
     renderChart()
   } else if (t === 'tenants') {
-    const res = await adminApi.tenants()
+    const res = await adminApi.tenants({ page: tenantPage.value, page_size: tenantPageSize.value })
     tenants.value = res.items || []
+    tenantTotal.value = Number(res.total ?? tenants.value.length)
   } else if (t === 'users') {
-    const res = await adminApi.users()
+    const res = await adminApi.users({ page: userPage.value, page_size: userPageSize.value })
     users.value = res.items || []
+    userTotal.value = Number(res.total ?? users.value.length)
     availableRoles.value = res.roles || []
   } else if (t === 'roles') {
     rolesData.value = await adminApi.roles()
   } else if (t === 'models') {
     modelsData.value = await adminApi.models()
   } else if (t === 'tasks') {
-    const res = await adminApi.tasks()
+    const res = await adminApi.tasks({ page: taskPage.value, page_size: taskPageSize.value })
     platformTasks.value = res.items || []
+    taskTotal.value = Number(res.total ?? platformTasks.value.length)
     queueMonitor.value = res.queue_monitor || queueMonitor.value
   } else if (t === 'credits') {
     creditsData.value = await adminApi.credits()
