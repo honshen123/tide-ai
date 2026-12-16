@@ -9,7 +9,7 @@
         <div>
           <div class="flex items-center gap-2">
             <h2 class="text-lg font-bold text-[#1A1D24]">AI 商品带货视频工作台</h2>
-            <el-tag size="small" type="primary" effect="plain">已接入 Sora 2 / Sora 2 Pro / Seedance</el-tag>
+            <el-tag size="small" type="primary" effect="plain">已接入 Sora 2 / Seedance</el-tag>
           </div>
           <p class="text-xs text-[#6D7485] mt-0.5">
             上传商品首帧图，选择 Sora 2 声画同步模型与运镜风格，异步队列生成高转化短视频，失败自动全额退还积分
@@ -27,41 +27,27 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <!-- 左侧：专业视频创作配置区 -->
       <div class="lg:col-span-5 tide-card p-5 space-y-5">
-        <!-- 1. 视频模型选择卡片 -->
+        <!-- 1. 视频模型下拉选择 -->
         <div class="space-y-2.5">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-semibold text-[#1A1D24]">选择视频生成模型</span>
-            <span class="text-[11px] text-[#8C93A4]">共 {{ videoModels.length }} 款可用模型</span>
+            <span class="text-xs font-semibold text-[#1A1D24]">选择模型</span>
+            <el-tag v-if="selectedModel" size="small" :type="selectedModel.is_configured ? 'success' : 'warning'">
+              {{ selectedModel.is_configured ? '已就绪' : '待配置' }}
+            </el-tag>
           </div>
-          <div class="space-y-2">
-            <div
-              v-for="m in videoModels"
-              :key="m.id"
-              class="p-3 rounded-xl border cursor-pointer transition flex items-start justify-between gap-2"
-              :class="
-                form.model_id === m.id
-                  ? 'border-[#405CFF] bg-[#F5F7FF] shadow-xs'
-                  : 'border-[#E8EAF0] bg-white hover:border-[#405CFF]/40'
-              "
-              @click="selectModel(m)"
-            >
-              <div class="min-w-0 space-y-1">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-sm font-bold text-[#1A1D24]">{{ m.display_name }}</span>
-                  <el-tag v-if="m.capabilities?.badge" size="small" type="primary" effect="dark" class="!h-5 !text-[10px]">
-                    {{ m.capabilities.badge }}
-                  </el-tag>
-                  <el-tag v-if="m.capabilities?.supports_audio" size="small" type="success" effect="plain" class="!h-5 !text-[10px]">
-                    声画同步
-                  </el-tag>
-                </div>
-                <p class="text-[11px] text-[#6D7485] line-clamp-2 leading-relaxed">{{ m.description }}</p>
+          <el-select v-model="form.model_id" class="w-full" placeholder="请选择视频模型" @change="onModelChange">
+            <el-option v-for="m in videoModels" :key="m.id" :label="m.display_name" :value="m.id">
+              <div class="flex items-center justify-between gap-2 w-full">
+                <span class="font-medium">{{ m.display_name }}</span>
+                <span class="text-[11px]" :class="m.is_configured ? 'text-emerald-600' : 'text-amber-600'">
+                  {{ m.is_configured ? '已就绪' : '待配置' }}
+                </span>
               </div>
-              <el-tag size="small" :type="m.is_configured ? 'success' : 'warning'" class="shrink-0">
-                {{ m.is_configured ? '已就绪' : '待配置' }}
-              </el-tag>
-            </div>
-          </div>
+            </el-option>
+          </el-select>
+          <p v-if="selectedModel?.description" class="text-[11px] text-[#6D7485] leading-relaxed">
+            {{ selectedModel.description }}
+          </p>
 
           <el-alert
             v-if="selectedModel && !selectedModel.is_configured"
@@ -355,6 +341,11 @@ function selectModel(m: any) {
     form.duration = durs[0]
   }
   refreshEstimate()
+}
+
+function onModelChange(modelId: number) {
+  const hit = videoModels.value.find((m) => m.id === modelId)
+  if (hit) selectModel(hit)
 }
 
 function applyModeScript() {

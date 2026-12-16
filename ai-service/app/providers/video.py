@@ -13,7 +13,7 @@ class VideoGenericProvider(BaseAIProvider):
         return "AI Video Provider"
 
     def get_supported_models(self) -> List[str]:
-        return ["sora-2", "sora-2-pro", "doubao-seedance-1-0-pro", "kling-v1.6-pro", "runway-gen3"]
+        return ["sora-2", "doubao-seedance-1-0-pro", "kling-v1.6-pro", "runway-gen3"]
 
     def validate_config(self) -> Dict[str, Any]:
         if not self.config.api_base_url or not self.config.api_key:
