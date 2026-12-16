@@ -143,7 +143,8 @@
               class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF1FF] text-[#3E5BFF] text-xs font-semibold cursor-pointer hover:bg-[#E2E7FF] transition"
               @click="router.push('/billing')"
             >
-              <span>⚡ {{ authStore.credits.available_credits }} 积分</span>
+              <TideIcon name="bolt" :size="13" />
+              <span>{{ authStore.credits.available_credits }} 积分</span>
               <span v-if="authStore.credits.frozen_credits > 0" class="text-[11px] opacity-75">
                 (冻结 {{ authStore.credits.frozen_credits }})
               </span>
@@ -199,22 +200,22 @@ import {
   DataAnalysis,
   Document,
   FolderOpened,
-  HomeFilled,
+  House,
   Key,
   List,
   Monitor,
-  PictureFilled,
+  Picture,
   Setting,
   Shop,
   Tickets,
   TrendCharts,
   User,
-  UserFilled,
-  VideoCameraFilled,
+  VideoCamera,
   Wallet,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/api'
+import TideIcon from '@/components/TideIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -223,10 +224,10 @@ const checkingIn = ref(false)
 const notices = ref<any[]>([])
 
 const workspaceNav = [
-  { path: '/home', label: '首页', icon: HomeFilled },
+  { path: '/home', label: '首页', icon: House },
   { path: '/tasks', label: '发布任务', icon: Calendar },
-  { path: '/ai-video', label: 'AI 视频', icon: VideoCameraFilled },
-  { path: '/ai-image', label: 'AI 图片', icon: PictureFilled },
+  { path: '/ai-video', label: 'AI 视频', icon: VideoCamera },
+  { path: '/ai-image', label: 'AI 图片', icon: Picture },
 ]
 
 const opsNav = [
@@ -243,7 +244,7 @@ const spaceNav = [
 const adminNav = [
   { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis },
   { path: '/admin/tenants', label: '商家管理', icon: Shop },
-  { path: '/admin/users', label: '用户管理', icon: UserFilled },
+  { path: '/admin/users', label: '用户管理', icon: User },
   { path: '/admin/roles', label: '角色管理', icon: Key },
   { path: '/admin/models', label: '模型管理', icon: Cpu },
   { path: '/admin/tasks', label: '任务监控', icon: List },

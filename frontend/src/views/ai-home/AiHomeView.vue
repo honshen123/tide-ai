@@ -37,7 +37,9 @@
           >
             <img :src="asset.thumbnail_url || asset.file_url" class="w-6 h-6 rounded object-cover" />
             <span class="max-w-[130px] truncate text-[#20232B]">@{{ asset.original_name }}</span>
-            <button class="text-[#9096A5] hover:text-red-500" @click="attachedAssets.splice(idx, 1)">✕</button>
+            <button class="text-[#9096A5] hover:text-red-500 inline-flex items-center" @click="attachedAssets.splice(idx, 1)">
+              <TideIcon name="x" :size="12" />
+            </button>
           </div>
         </div>
 
@@ -55,10 +57,10 @@
             <!-- + 上传/引用素材 -->
             <el-dropdown trigger="click" @command="onPlusCommand">
               <button
-                class="w-9 h-9 rounded-full border border-[#E5E8F0] hover:border-[#3E5BFF] hover:text-[#3E5BFF] flex items-center justify-center text-lg text-[#4A5060] transition bg-white"
+                class="w-9 h-9 rounded-full border border-[#E5E8F0] hover:border-[#3E5BFF] hover:text-[#3E5BFF] flex items-center justify-center text-[#4A5060] transition bg-white"
                 title="添加商品图片或引用资产库素材"
               >
-                +
+                <TideIcon name="plus" :size="16" />
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -76,8 +78,9 @@
                   class="px-3.5 h-9 rounded-full border text-xs font-medium flex items-center gap-1.5 transition"
                   :class="agentMode ? 'border-[#3E5BFF]/40 bg-[#F3F5FF] text-[#3E5BFF]' : 'border-[#E5E8F0] bg-white text-[#4A5060]'"
                 >
-                  <span>❖ Agent 模式</span>
-                  <span class="text-[10px]">⌄</span>
+                  <TideIcon name="grid-agent" :size="14" />
+                  <span>Agent 模式</span>
+                  <TideIcon name="chevron-down" :size="13" class="opacity-70" />
                 </button>
               </template>
               <div class="space-y-3 text-xs">
@@ -98,8 +101,9 @@
                 class="px-3.5 h-9 rounded-full border text-xs font-medium flex items-center gap-1.5 transition"
                 :class="selectedSkill ? 'border-[#3E5BFF]/40 bg-[#F3F5FF] text-[#3E5BFF]' : 'border-[#E5E8F0] bg-white text-[#4A5060]'"
               >
-                <span>📖 {{ selectedSkillName || '技能' }}</span>
-                <span class="text-[10px]">⌄</span>
+                <TideIcon name="book-open" :size="14" />
+                <span>{{ selectedSkillName || '技能' }}</span>
+                <TideIcon name="chevron-down" :size="13" class="opacity-70" />
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -115,8 +119,9 @@
             <el-popover placement="bottom-start" :width="260" trigger="click">
               <template #reference>
                 <button class="px-3.5 h-9 rounded-full border border-[#E5E8F0] bg-white hover:border-[#3E5BFF]/40 text-xs font-medium text-[#4A5060] flex items-center gap-1.5 transition">
-                  <span>✦ 创作偏好</span>
-                  <span class="text-[10px]">⌄</span>
+                  <TideIcon name="sparkles" :size="14" />
+                  <span>创作偏好</span>
+                  <TideIcon name="chevron-down" :size="13" class="opacity-70" />
                 </button>
               </template>
               <div class="space-y-2.5 text-xs">
@@ -144,7 +149,8 @@
             :disabled="!promptInput.trim() || sending"
             @click="sendChat"
           >
-            {{ sending ? '…' : '↑' }}
+            <span v-if="sending" class="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+            <TideIcon v-else name="arrow-up" :size="16" />
           </button>
         </div>
 
@@ -156,8 +162,9 @@
 
       <!-- 对话历史入口（居中，还原截图3） -->
       <div class="text-center">
-        <button class="text-[13px] text-[#7D8496] hover:text-[#3E5BFF] transition font-medium" @click="historyDrawer = true">
-          对话历史 →
+        <button class="inline-flex items-center gap-1 text-[13px] text-[#7D8496] hover:text-[#3E5BFF] transition font-medium" @click="historyDrawer = true">
+          <span>对话历史</span>
+          <TideIcon name="arrow-right" :size="13" />
         </button>
       </div>
 
@@ -172,7 +179,10 @@
               {{ msg.role === 'user' ? '我的需求' : 'TIDE 潮汐 Agent' }}
             </span>
             <el-tag v-if="msg.linked_task_no" size="small" type="success" class="cursor-pointer" @click="router.push('/tasks')">
-              已创建任务: {{ msg.linked_task_no }} →
+              <span class="inline-flex items-center gap-1">
+                <span>已创建任务: {{ msg.linked_task_no }}</span>
+                <TideIcon name="arrow-right" :size="11" />
+              </span>
             </el-tag>
           </div>
 
@@ -221,7 +231,10 @@
       <div class="pt-6 space-y-3">
         <div class="flex items-center justify-between">
           <span class="text-xs font-semibold text-[#7D8496]">灵感模板 · 点击一键填入</span>
-          <button class="text-xs text-[#3E5BFF] hover:underline" @click="router.push('/ai-image')">进入 AI 图片工作台 →</button>
+          <button class="inline-flex items-center gap-1 text-xs text-[#3E5BFF] hover:underline" @click="router.push('/ai-image')">
+            <span>进入 AI 图片工作台</span>
+            <TideIcon name="arrow-right" :size="12" />
+          </button>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div
@@ -279,6 +292,7 @@ import { ElMessage } from 'element-plus'
 import { agentApi, assetApi, generationApi, modelApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
+import TideIcon from '@/components/TideIcon.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()

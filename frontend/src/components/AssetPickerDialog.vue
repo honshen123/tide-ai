@@ -33,9 +33,9 @@
         <div class="p-2 text-xs truncate text-[#20232B] bg-white">{{ item.original_name }}</div>
         <div
           v-if="isSelected(item.id)"
-          class="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#405CFF] text-white text-xs flex items-center justify-center font-bold shadow"
+          class="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#405CFF] text-white flex items-center justify-center shadow"
         >
-          ✓
+          <TideIcon name="check" :size="13" :stroke-width="2.2" />
         </div>
       </div>
     </div>
@@ -58,6 +58,7 @@
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { assetApi } from '@/api'
+import TideIcon from '@/components/TideIcon.vue'
 import PrivateAssetImage from '@/components/PrivateAssetImage.vue'
 
 const props = withDefaults(defineProps<{ modelValue: boolean; maxSelect?: number; defaultCategory?: string }>(), {

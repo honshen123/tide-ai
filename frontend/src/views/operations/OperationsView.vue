@@ -11,7 +11,12 @@
             </p>
           </div>
           <div class="flex items-center gap-2">
-            <el-button size="small" plain @click="inviteDialog = true">✉ 邀请成员</el-button>
+            <el-button size="small" plain @click="inviteDialog = true">
+              <span class="inline-flex items-center gap-1">
+                <TideIcon name="mail" :size="13" />
+                <span>邀请成员</span>
+              </span>
+            </el-button>
             <el-button type="primary" size="small" @click="memberDialog = true">+ 新增成员</el-button>
           </div>
         </div>
@@ -301,7 +306,12 @@
             </div>
             <div class="flex items-center justify-between mt-3 pt-2 border-t border-[#ECEEF4] text-xs">
               <span class="text-[#9096A5]">真实引用 {{ tpl.usage_count }} 次</span>
-              <el-button text type="primary" size="small" @click="router.push('/ai-image')">立即使用 →</el-button>
+              <el-button text type="primary" size="small" @click="router.push('/ai-image')">
+                <span class="inline-flex items-center gap-1">
+                  <span>立即使用</span>
+                  <TideIcon name="arrow-right" :size="12" />
+                </span>
+              </el-button>
             </div>
           </div>
         </div>
@@ -357,6 +367,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useClientPager } from '@/composables/usePager'
+import TideIcon from '@/components/TideIcon.vue'
 
 const route = useRoute()
 const router = useRouter()

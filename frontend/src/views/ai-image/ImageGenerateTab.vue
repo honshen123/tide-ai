@@ -1,13 +1,13 @@
 <template>
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-    <!-- 左侧主创作卡片（高保真还原参考截图1：商品素材上传区 + 提示词描述 + 模型与1K·1:1·1双胶囊 + 生成图片⚡积分按钮） -->
+    <!-- 左侧主创作卡片（高保真还原参考截图1：商品素材上传区 + 提示词描述 + 模型与1K·1:1·1双胶囊 + 生成图片积分按钮） -->
     <div class="lg:col-span-6 space-y-5">
       <div class="bg-white rounded-2xl border border-[#ECEEF4] p-6 space-y-5 shadow-[0_2px_10px_rgba(32,35,43,0.02)]">
         <!-- 1. 商品素材 -->
         <div>
           <div class="flex items-center justify-between mb-3">
             <div class="flex items-center gap-2 text-[14.5px] font-semibold text-[#1A1D24]">
-              <el-icon :size="16"><Picture /></el-icon>
+              <TideIcon name="image" :size="16" />
               <span>商品素材</span>
             </div>
             <span v-if="refAssets.length > 0" class="text-xs text-[#9096A5]">{{ refAssets.length }} / 4</span>
@@ -21,7 +21,9 @@
             @drop.prevent="onDrop"
           >
             <input ref="fileInput" type="file" accept=".png,.jpg,.jpeg,.webp" multiple class="hidden" @change="onFileChange" />
-            <el-icon :size="30" class="text-[#20232B] mb-2"><UploadFilled /></el-icon>
+            <div class="flex justify-center mb-2 text-[#20232B]">
+              <TideIcon name="upload-cloud" :size="30" :stroke-width="1.6" />
+            </div>
             <div class="text-xs text-[#8C93A4] mb-4">图片最多 4 张，单张不超过 30M</div>
             <div class="flex items-center justify-center gap-3">
               <button
@@ -34,7 +36,7 @@
                 class="px-4 py-2 rounded-xl bg-white border border-[#E5E8F0] hover:border-[#3E5BFF] text-xs font-medium text-[#20232B] shadow-2xs transition flex items-center gap-1.5"
                 @click="pickerVisible = true"
               >
-                <el-icon><FolderOpened /></el-icon>
+                <TideIcon name="folder-open" :size="14" />
                 <span>从资产库选择</span>
               </button>
             </div>
@@ -55,7 +57,8 @@
         <div>
           <div class="flex items-center justify-between mb-2.5">
             <div class="flex items-center gap-2 text-[14.5px] font-semibold text-[#1A1D24]">
-              <span>≡ 提示词描述</span>
+              <TideIcon name="align-left" :size="16" />
+              <span>提示词描述</span>
               <span class="text-red-500">*</span>
             </div>
             <button
@@ -63,7 +66,8 @@
               :disabled="optimizing"
               @click="optimizePrompt"
             >
-              <span>✦ {{ optimizing ? '优化中...' : 'AI 提示词优化' }}</span>
+              <TideIcon name="sparkles" :size="13" />
+              <span>{{ optimizing ? '优化中...' : 'AI 提示词优化' }}</span>
             </button>
           </div>
           <textarea
@@ -91,7 +95,7 @@
             <template #reference>
               <button class="w-full h-10 px-4 rounded-xl border border-[#E5E8F0] hover:border-[#3E5BFF] bg-white flex items-center justify-between text-[13.5px] text-[#20232B] transition">
                 <span class="font-medium">{{ form.resolution }} · {{ form.aspect_ratio }} · {{ form.count }}</span>
-                <span class="text-[#9096A5] text-xs">⌄</span>
+                <TideIcon name="chevron-down" :size="14" class="text-[#9096A5]" />
               </button>
             </template>
             <div class="space-y-3.5 text-xs">
@@ -144,7 +148,10 @@
           @click="submitGeneration"
         >
           <span>{{ submitting ? '正在提交任务...' : '生成图片' }}</span>
-          <span class="text-xs opacity-90">⚡ {{ estimateInfo?.total_credits ?? 10 }}积分</span>
+          <span class="inline-flex items-center gap-1 text-xs opacity-90">
+            <TideIcon name="bolt" :size="13" />
+            <span>{{ estimateInfo?.total_credits ?? 10 }}积分</span>
+          </span>
         </button>
       </div>
     </div>
@@ -247,7 +254,10 @@
               </div>
               <p class="text-xs text-[#6D7485] line-clamp-3 leading-relaxed">{{ tpl.prompt_content }}</p>
             </div>
-            <div class="text-[11px] text-[#3E5BFF] font-medium mt-3">使用此模版 →</div>
+            <div class="inline-flex items-center gap-1 text-[11px] text-[#3E5BFF] font-medium mt-3">
+              <span>使用此模版</span>
+              <TideIcon name="arrow-right" :size="12" />
+            </div>
           </div>
         </div>
 
@@ -362,13 +372,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { FolderOpened, Picture, UploadFilled } from '@element-plus/icons-vue'
 import { assetApi, creditApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 import CanvasInpaintMaskEditor from '@/components/CanvasInpaintMaskEditor.vue'
 import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
+import TideIcon from '@/components/TideIcon.vue'
 import { useClientPager } from '@/composables/usePager'
 
 const props = defineProps<{ models: any[] }>()

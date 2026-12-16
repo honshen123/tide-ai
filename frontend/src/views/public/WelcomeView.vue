@@ -414,7 +414,10 @@
                   </div>
                   <div v-for="sku in ['SKU-01 藏青 500ml', 'SKU-02 象牙白 500ml', 'SKU-03 雾霾蓝 500ml']" :key="sku" class="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px]">
                     <span class="font-medium text-slate-700 truncate">{{ sku }}</span>
-                    <span class="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">✓ 已入库</span>
+                    <span class="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                      <TideIcon name="check" :size="10" :stroke-width="2.2" />
+                      <span>已入库</span>
+                    </span>
                   </div>
                   <div class="rounded-lg bg-[#EEF2FF] px-2.5 py-1.5 text-center text-[11px] font-bold text-[#405CFF]">
                     按 SKU 自动命名 · 一键 ZIP 导出
@@ -1046,6 +1049,7 @@ import {
 } from '@element-plus/icons-vue'
 import { authApi, billingApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import TideIcon from '@/components/TideIcon.vue'
 
 const authStore = useAuthStore()
 

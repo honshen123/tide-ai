@@ -52,8 +52,12 @@
               <el-input v-model="sec.label" size="small" style="width: 145px" />
             </div>
             <div class="flex items-center gap-1">
-              <el-button size="small" text :disabled="idx === 0" @click="moveSection(idx, -1)">↑</el-button>
-              <el-button size="small" text :disabled="idx === sections.length - 1" @click="moveSection(idx, 1)">↓</el-button>
+              <el-button size="small" text :disabled="idx === 0" title="上移" @click="moveSection(idx, -1)">
+                <TideIcon name="arrow-up" :size="13" />
+              </el-button>
+              <el-button size="small" text :disabled="idx === sections.length - 1" title="下移" @click="moveSection(idx, 1)">
+                <TideIcon name="arrow-down" :size="13" />
+              </el-button>
               <el-button size="small" text type="danger" :disabled="sections.length <= 1" @click="sections.splice(idx, 1)">删</el-button>
             </div>
           </div>
@@ -123,6 +127,7 @@ import { assetApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
+import TideIcon from '@/components/TideIcon.vue'
 import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
 import CanvasInpaintMaskEditor from '@/components/CanvasInpaintMaskEditor.vue'
 

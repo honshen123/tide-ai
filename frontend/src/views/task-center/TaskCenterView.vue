@@ -22,7 +22,13 @@
           </el-select>
           <el-button @click="loadTasks">刷新</el-button>
           <el-tag size="small" :type="sseConnected ? 'success' : 'info'" effect="plain">
-            {{ sseConnected ? '● SSE 实时推送已连接' : '○ 自动同步' }}
+            <span class="inline-flex items-center gap-1.5">
+              <span
+                class="inline-block w-1.5 h-1.5 rounded-full"
+                :class="sseConnected ? 'bg-emerald-500' : 'border border-slate-400'"
+              />
+              <span>{{ sseConnected ? 'SSE 实时推送已连接' : '自动同步' }}</span>
+            </span>
           </el-tag>
         </div>
 
