@@ -404,6 +404,52 @@
 
     <!-- 6. 积分与规则管理 -->
     <div v-else-if="tab === 'credits'" class="space-y-5">
+      <!-- 积分快捷充值管理 -->
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold">积分快捷充值管理</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">支持新增和编辑充值档位、售价、基础积分、赠送积分及上架状态，保存后实时同步到商家充值页</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="loadTab('credits')">刷新</el-button>
+            <el-button size="small" type="primary" @click="openRechargePkgEdit(null)">新增充值包</el-button>
+          </div>
+        </div>
+        <el-table :data="adminRechargePackages" size="small" stripe>
+          <el-table-column prop="sort_order" label="排序" width="60" />
+          <el-table-column label="充值包名称" min-width="150">
+            <template #default="{ row }">
+              <div class="font-semibold text-[#1A1D24]">{{ row.name }}</div>
+              <div class="text-[11px] text-[#9096A5] font-mono">{{ row.code }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="售价(¥)" width="105">
+            <template #default="{ row }">
+              <span class="font-medium text-[#1A1D24]">¥{{ Number(row.amount).toFixed(2) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="credits" label="基础积分" width="100" />
+          <el-table-column prop="bonus" label="赠送积分" width="100" />
+          <el-table-column label="合计到账" width="110">
+            <template #default="{ row }">
+              <span class="font-semibold text-[#3E5BFF]">{{ Number(row.credits) + Number(row.bonus) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
+          <el-table-column label="状态" width="75">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="85" fixed="right">
+            <template #default="{ row }">
+              <el-button text type="primary" size="small" @click="openRechargePkgEdit(row)">编辑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-base font-semibold">商家积分账户</h3>
         <el-table :data="creditAccountsPager.paged.value" size="small" stripe>
@@ -600,8 +646,10 @@
           </el-table-column>
         </el-table>
       </div>
+    </div>
 
-      <!-- 订阅套餐管理 -->
+    <!-- 8.5 套餐管理 -->
+    <div v-else-if="tab === 'plans'" class="space-y-4">
       <div class="tide-card p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -609,7 +657,7 @@
             <p class="text-xs text-[#9096A5] mt-0.5">支持编辑各版本价格、周期、积分、图片/视频额度、并发、席位、存储、模型权限与权益文案，保存后同步生效至官网与订购页</p>
           </div>
           <div class="flex items-center gap-2">
-            <el-button size="small" @click="loadTab('payments')">刷新</el-button>
+            <el-button size="small" @click="loadTab('plans')">刷新</el-button>
             <el-button size="small" type="primary" @click="openPlanEdit(null)">新增套餐</el-button>
           </div>
         </div>
@@ -647,52 +695,6 @@
           <el-table-column label="操作" width="85" fixed="right">
             <template #default="{ row }">
               <el-button text type="primary" size="small" @click="openPlanEdit(row)">编辑</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
-
-      <!-- 积分快捷充值管理 -->
-      <div class="tide-card p-5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="text-base font-semibold">积分快捷充值管理</h3>
-            <p class="text-xs text-[#9096A5] mt-0.5">支持新增和编辑充值档位、售价、基础积分、赠送积分及上架状态，保存后实时同步到商家充值页</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <el-button size="small" @click="loadTab('payments')">刷新</el-button>
-            <el-button size="small" type="primary" @click="openRechargePkgEdit(null)">新增充值包</el-button>
-          </div>
-        </div>
-        <el-table :data="adminRechargePackages" size="small" stripe>
-          <el-table-column prop="sort_order" label="排序" width="60" />
-          <el-table-column label="充值包名称" min-width="150">
-            <template #default="{ row }">
-              <div class="font-semibold text-[#1A1D24]">{{ row.name }}</div>
-              <div class="text-[11px] text-[#9096A5] font-mono">{{ row.code }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="售价(¥)" width="105">
-            <template #default="{ row }">
-              <span class="font-medium text-[#1A1D24]">¥{{ Number(row.amount).toFixed(2) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="credits" label="基础积分" width="100" />
-          <el-table-column prop="bonus" label="赠送积分" width="100" />
-          <el-table-column label="合计到账" width="110">
-            <template #default="{ row }">
-              <span class="font-semibold text-[#3E5BFF]">{{ Number(row.credits) + Number(row.bonus) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
-          <el-table-column label="状态" width="75">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="85" fixed="right">
-            <template #default="{ row }">
-              <el-button text type="primary" size="small" @click="openRechargePkgEdit(row)">编辑</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -1573,6 +1575,7 @@ const sectionTitleMap: Record<string, string> = {
   tasks: '任务监控',
   credits: '积分管理',
   orders: '订单管理',
+  plans: '套餐管理',
   payments: '支付管理',
   settings: '系统设置',
   logs: '日志管理',
@@ -2244,7 +2247,12 @@ async function loadTab(name: string | number) {
     taskTotal.value = Number(res.total ?? platformTasks.value.length)
     queueMonitor.value = res.queue_monitor || queueMonitor.value
   } else if (t === 'credits') {
-    creditsData.value = await adminApi.credits()
+    const [cr, rpkgs] = await Promise.all([
+      adminApi.credits(),
+      adminApi.rechargePackages().catch(() => []),
+    ])
+    creditsData.value = cr
+    adminRechargePackages.value = rpkgs || []
   } else if (t === 'orders') {
     const [ord, invs, fin] = await Promise.all([
       adminApi.orders(),
@@ -2254,15 +2262,10 @@ async function loadTab(name: string | number) {
     ordersData.value = ord
     adminInvoices.value = invs || []
     financeReport.value = fin
+  } else if (t === 'plans') {
+    adminPlans.value = await adminApi.plans().catch(() => [])
   } else if (t === 'payments') {
-    const [chs, pls, rpkgs] = await Promise.all([
-      adminApi.paymentChannels(),
-      adminApi.plans().catch(() => []),
-      adminApi.rechargePackages().catch(() => []),
-    ])
-    paymentChannels.value = chs || []
-    adminPlans.value = pls || []
-    adminRechargePackages.value = rpkgs || []
+    paymentChannels.value = (await adminApi.paymentChannels()) || []
   } else if (t === 'settings' || t === 'logs') {
     const [cfg, al] = await Promise.all([adminApi.settings(), adminApi.alerts()])
     settingsData.value = cfg
@@ -2579,7 +2582,7 @@ async function submitRechargePkgEdit() {
     })
     ElMessage.success('积分充值包已保存并同步生效')
     rechargePkgDialog.value = false
-    loadTab('payments')
+    loadTab('credits')
   } finally {
     savingRechargePkg.value = false
   }
@@ -2620,7 +2623,7 @@ async function submitPlanEdit() {
     })
     ElMessage.success('订阅套餐已保存并同步生效')
     planDialog.value = false
-    loadTab('payments')
+    loadTab('plans')
   } finally {
     savingPlan.value = false
   }

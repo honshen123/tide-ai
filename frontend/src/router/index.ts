@@ -34,6 +34,7 @@ const router = createRouter({
         { path: 'admin/tasks', name: 'AdminTasks', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '任务监控', requiresAdmin: true, adminTab: 'tasks' } },
         { path: 'admin/credits', name: 'AdminCredits', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '积分管理', requiresAdmin: true, adminTab: 'credits' } },
         { path: 'admin/orders', name: 'AdminOrders', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '订单管理', requiresAdmin: true, adminTab: 'orders' } },
+        { path: 'admin/plans', name: 'AdminPlans', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '套餐管理', requiresAdmin: true, adminTab: 'plans' } },
         { path: 'admin/payments', name: 'AdminPayments', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '支付管理', requiresAdmin: true, adminTab: 'payments' } },
         { path: 'admin/settings', name: 'AdminSettings', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '系统设置', requiresAdmin: true, adminTab: 'settings' } },
         { path: 'admin/logs', name: 'AdminLogs', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '日志管理', requiresAdmin: true, adminTab: 'logs' } },
