@@ -21,6 +21,45 @@ class BillingService
         ['code' => 'pack_20000', 'name' => '品牌大卖包', 'amount' => 1399.00,'credits' => 20000, 'bonus' => 5000],
     ];
 
+    public function listActiveRechargePackages(): array
+    {
+        try {
+            $rows = Db::name('recharge_package')
+                ->where('status', 1)
+                ->order('sort_order', 'asc')
+                ->order('id', 'asc')
+                ->select()
+                ->toArray();
+            if (!empty($rows)) {
+                return array_map(static function (array $r): array {
+                    return [
+                        'id'          => (int)$r['id'],
+                        'code'        => (string)$r['code'],
+                        'name'        => (string)$r['name'],
+                        'description' => (string)($r['description'] ?? ''),
+                        'amount'      => (float)$r['amount'],
+                        'credits'     => (int)$r['credits'],
+                        'bonus'       => (int)$r['bonus'],
+                        'sort_order'  => (int)$r['sort_order'],
+                        'status'      => (int)$r['status'],
+                    ];
+                }, $rows);
+            }
+        } catch (\Throwable) {
+        }
+        return self::RECHARGE_PACKAGES;
+    }
+
+    public function findActiveRechargePackage(string $packageCode): ?array
+    {
+        foreach ($this->listActiveRechargePackages() as $item) {
+            if ((string)$item['code'] === $packageCode) {
+                return $item;
+            }
+        }
+        return null;
+    }
+
     public function listAdminChannels(): array
     {
         $rows = Db::name('payment_channel')->order('sort_order', 'asc')->order('id', 'asc')->select()->toArray();
@@ -203,13 +242,7 @@ class BillingService
 
     public function createRechargeOrder(int $tenantId, int $userId, string $packageCode, ?string $channelCode = null): array
     {
-        $pkg = null;
-        foreach (self::RECHARGE_PACKAGES as $item) {
-            if ($item['code'] === $packageCode) {
-                $pkg = $item;
-                break;
-            }
-        }
+        $pkg = $this->findActiveRechargePackage($packageCode);
         if (!$pkg) {
             throw new BizException('无效的积分充值档位', 42240, 422);
         }

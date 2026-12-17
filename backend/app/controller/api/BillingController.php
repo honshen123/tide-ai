@@ -25,7 +25,7 @@ class BillingController
         unset($p);
         return ApiResponse::success([
             'plans'             => $plans,
-            'recharge_packages' => BillingService::RECHARGE_PACKAGES,
+            'recharge_packages' => (new BillingService())->listActiveRechargePackages(),
         ]);
     }
 

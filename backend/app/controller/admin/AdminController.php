@@ -777,6 +777,76 @@ class AdminController
         return ApiResponse::success(Db::name('membership_plan')->where('id', $id)->find(), '套餐配置已保存');
     }
 
+    public function rechargePackages(): Response
+    {
+        $rows = Db::name('recharge_package')->order('sort_order', 'asc')->order('id', 'asc')->select()->toArray();
+        return ApiResponse::success($rows);
+    }
+
+    public function saveRechargePackage(Request $request): Response
+    {
+        $id = (int)$request->post('id', 0);
+        $name = trim((string)$request->post('name', ''));
+        if ($name === '' || mb_strlen($name) > 64) {
+            throw new BizException('充值包名称不能为空且不超过 64 字', 42282, 422);
+        }
+
+        $amount = round((float)$request->post('amount', 0), 2);
+        $credits = (int)$request->post('credits', 0);
+        $bonus = max(0, (int)$request->post('bonus', 0));
+        if ($amount <= 0 || $credits <= 0) {
+            throw new BizException('售价与基础积分必须大于 0', 42283, 422);
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $data = [
+            'name'        => $name,
+            'description' => mb_substr(trim((string)$request->post('description', '')), 0, 255),
+            'amount'      => $amount,
+            'credits'     => $credits,
+            'bonus'       => $bonus,
+            'sort_order'  => (int)$request->post('sort_order', 0),
+            'status'      => (int)$request->post('status', 1) === 1 ? 1 : 0,
+            'updated_at'  => $now,
+        ];
+
+        if ($id > 0) {
+            if (!Db::name('recharge_package')->where('id', $id)->find()) {
+                throw new BizException('充值包不存在', 40482, 404);
+            }
+            Db::name('recharge_package')->where('id', $id)->update($data);
+        } else {
+            $code = strtolower(trim((string)$request->post('code', '')));
+            if ($code === '') {
+                $code = 'pack_' . time();
+            }
+            if (!preg_match('/^[a-z0-9_-]{2,32}$/', $code)) {
+                throw new BizException('充值包编码需为 2-32 位小写字母、数字、下划线或短横线', 42284, 422);
+            }
+            if (Db::name('recharge_package')->where('code', $code)->find()) {
+                throw new BizException("充值包编码 {$code} 已存在", 40982, 409);
+            }
+            $data['code'] = $code;
+            $data['created_at'] = $now;
+            $id = (int)Db::name('recharge_package')->insertGetId($data);
+        }
+
+        Db::name('sys_operation_log')->insert([
+            'tenant_id'   => (int)$request->tenantId,
+            'user_id'     => (int)$request->userId,
+            'module'      => 'admin_recharge_package',
+            'action'      => 'save_recharge_package',
+            'method'      => 'POST',
+            'path'        => '/api/v1/admin/recharge-packages',
+            'ip'          => $request->ip(),
+            'params_json' => json_encode(['id' => $id, 'name' => $name, 'amount' => $amount, 'credits' => $credits, 'bonus' => $bonus], JSON_UNESCAPED_UNICODE),
+            'status_code' => 200,
+            'created_at'  => $now,
+        ]);
+
+        return ApiResponse::success(Db::name('recharge_package')->where('id', $id)->find(), '积分充值包已保存');
+    }
+
     public function orders(): Response
     {
         $payments = Db::name('payment_transaction')

@@ -501,6 +501,52 @@
         </el-table>
       </div>
 
+      <!-- 积分快捷充值管理 -->
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold">积分快捷充值管理</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">支持新增和编辑充值档位、售价、基础积分、赠送积分及上架状态，保存后实时同步到商家充值页</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="loadTab('orders')">刷新</el-button>
+            <el-button size="small" type="primary" @click="openRechargePkgEdit(null)">新增充值包</el-button>
+          </div>
+        </div>
+        <el-table :data="adminRechargePackages" size="small" stripe>
+          <el-table-column prop="sort_order" label="排序" width="60" />
+          <el-table-column label="充值包名称" min-width="150">
+            <template #default="{ row }">
+              <div class="font-semibold text-[#1A1D24]">{{ row.name }}</div>
+              <div class="text-[11px] text-[#9096A5] font-mono">{{ row.code }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="售价(¥)" width="105">
+            <template #default="{ row }">
+              <span class="font-medium text-[#1A1D24]">¥{{ Number(row.amount).toFixed(2) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="credits" label="基础积分" width="100" />
+          <el-table-column prop="bonus" label="赠送积分" width="100" />
+          <el-table-column label="合计到账" width="110">
+            <template #default="{ row }">
+              <span class="font-semibold text-[#3E5BFF]">{{ Number(row.credits) + Number(row.bonus) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
+          <el-table-column label="状态" width="75">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="85" fixed="right">
+            <template #default="{ row }">
+              <el-button text type="primary" size="small" @click="openRechargePkgEdit(row)">编辑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
       <div v-if="financeReport" class="tide-card p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1026,6 +1072,47 @@
       </template>
     </el-dialog>
 
+    <!-- 编辑 / 新增积分快捷充值包弹窗 -->
+    <el-dialog v-model="rechargePkgDialog" :title="rechargePkgForm.id ? `编辑积分充值包 - ${rechargePkgForm.name}` : '新增积分充值包'" width="540px">
+      <el-form :model="rechargePkgForm" label-position="top" size="default">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <el-form-item label="充值包编码 *">
+            <el-input v-model="rechargePkgForm.code" :disabled="Boolean(rechargePkgForm.id)" placeholder="如 pack_1000" />
+          </el-form-item>
+          <el-form-item label="充值包名称 *">
+            <el-input v-model="rechargePkgForm.name" placeholder="如 店铺常用包" />
+          </el-form-item>
+          <el-form-item label="排序权重">
+            <el-input-number v-model="rechargePkgForm.sort_order" :min="0" class="!w-full" />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="适用说明">
+          <el-input v-model="rechargePkgForm.description" placeholder="一句话说明适用场景" />
+        </el-form-item>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <el-form-item label="售价 (¥) *">
+            <el-input-number v-model="rechargePkgForm.amount" :min="0.01" :precision="2" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="基础积分 *">
+            <el-input-number v-model="rechargePkgForm.credits" :min="1" :step="100" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="赠送积分">
+            <el-input-number v-model="rechargePkgForm.bonus" :min="0" :step="50" class="!w-full" />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="上架状态">
+          <el-switch v-model="rechargePkgForm.status" :active-value="1" :inactive-value="0" active-text="上架销售" inactive-text="下架隐藏" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rechargePkgDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingRechargePkg" @click="submitRechargePkgEdit">保存充值包</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 积分调账弹窗 -->
     <el-dialog v-model="adjustDialog" :title="`积分人工调账 - ${adjustForm.tenant_name}`" width="440px">
       <el-form :model="adjustForm" label-position="top">
@@ -1309,6 +1396,20 @@ const queueMonitor = ref<any>({ pending_in_redis: 0, dead_letter_size: 0, worker
 const creditsData = ref<any>({ accounts: [], transactions: [] })
 const ordersData = ref<any>({ payments: [] })
 const adminPlans = ref<any[]>([])
+const adminRechargePackages = ref<any[]>([])
+const rechargePkgDialog = ref(false)
+const savingRechargePkg = ref(false)
+const rechargePkgForm = reactive<any>({
+  id: 0,
+  code: '',
+  name: '',
+  description: '',
+  amount: 49,
+  credits: 500,
+  bonus: 50,
+  sort_order: 1,
+  status: 1,
+})
 const planDialog = ref(false)
 const savingPlan = ref(false)
 const planForm = reactive<any>({
@@ -1679,16 +1780,18 @@ async function loadTab(name: string | number) {
   } else if (t === 'credits') {
     creditsData.value = await adminApi.credits()
   } else if (t === 'orders') {
-    const [ord, invs, fin, pls] = await Promise.all([
+    const [ord, invs, fin, pls, rpkgs] = await Promise.all([
       adminApi.orders(),
       adminApi.invoices(),
       adminApi.financeReconcile().catch(() => null),
       adminApi.plans().catch(() => []),
+      adminApi.rechargePackages().catch(() => []),
     ])
     ordersData.value = ord
     adminInvoices.value = invs || []
     financeReport.value = fin
     adminPlans.value = pls || []
+    adminRechargePackages.value = rpkgs || []
   } else if (t === 'payments') {
     paymentChannels.value = await adminApi.paymentChannels()
   } else if (t === 'settings' || t === 'logs') {
@@ -1960,6 +2063,57 @@ function openPlanEdit(row: any | null) {
     planForm.status = 1
   }
   planDialog.value = true
+}
+
+function openRechargePkgEdit(row: any | null) {
+  if (row) {
+    rechargePkgForm.id = Number(row.id)
+    rechargePkgForm.code = String(row.code || '')
+    rechargePkgForm.name = String(row.name || '')
+    rechargePkgForm.description = String(row.description || '')
+    rechargePkgForm.amount = Number(row.amount ?? 0)
+    rechargePkgForm.credits = Number(row.credits ?? 0)
+    rechargePkgForm.bonus = Number(row.bonus ?? 0)
+    rechargePkgForm.sort_order = Number(row.sort_order ?? 0)
+    rechargePkgForm.status = Number(row.status ?? 1)
+  } else {
+    rechargePkgForm.id = 0
+    rechargePkgForm.code = ''
+    rechargePkgForm.name = ''
+    rechargePkgForm.description = ''
+    rechargePkgForm.amount = 99
+    rechargePkgForm.credits = 1000
+    rechargePkgForm.bonus = 100
+    rechargePkgForm.sort_order = adminRechargePackages.value.length + 1
+    rechargePkgForm.status = 1
+  }
+  rechargePkgDialog.value = true
+}
+
+async function submitRechargePkgEdit() {
+  if (!rechargePkgForm.name.trim()) {
+    ElMessage.warning('请填写充值包名称')
+    return
+  }
+  savingRechargePkg.value = true
+  try {
+    await adminApi.saveRechargePackage({
+      id: rechargePkgForm.id,
+      code: rechargePkgForm.code,
+      name: rechargePkgForm.name.trim(),
+      description: rechargePkgForm.description.trim(),
+      amount: rechargePkgForm.amount,
+      credits: rechargePkgForm.credits,
+      bonus: rechargePkgForm.bonus,
+      sort_order: rechargePkgForm.sort_order,
+      status: rechargePkgForm.status,
+    })
+    ElMessage.success('积分充值包已保存并同步生效')
+    rechargePkgDialog.value = false
+    loadTab('orders')
+  } finally {
+    savingRechargePkg.value = false
+  }
 }
 
 async function submitPlanEdit() {
