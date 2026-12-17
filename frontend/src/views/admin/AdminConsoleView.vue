@@ -670,7 +670,7 @@
                     v-model="row.config_value"
                     type="password"
                     show-password
-                    :placeholder="configPlaceholder(row.config_key)"
+                    :placeholder="row.has_secret ? `已加密保存 (${row.secret_masked || '****'})，留空保持不变` : configPlaceholder(row.config_key)"
                   />
 
                   <el-input

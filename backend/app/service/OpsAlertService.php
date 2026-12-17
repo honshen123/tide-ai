@@ -138,4 +138,120 @@ class OpsAlertService
             'sent_at'   => date('Y-m-d H:i:s'),
         ];
     }
+
+    /**
+     * 定时巡检并按冷却窗口推送生产告警（供 deploy/scripts/ops_cron.sh 调用）
+     */
+    public function evaluateAndNotify(bool $force = false): array
+    {
+        $report = $this->inspectHealthAndAlerts();
+        $alerts = (array)($report['active_alerts'] ?? []);
+        if (empty($alerts)) {
+            return [
+                'checked_at'   => date('Y-m-d H:i:s'),
+                'alerts_count' => 0,
+                'notified'     => false,
+                'reason'       => 'all_healthy',
+            ];
+        }
+        if (empty($report['alert_enabled']) && !$force) {
+            return [
+                'checked_at'   => date('Y-m-d H:i:s'),
+                'alerts_count' => count($alerts),
+                'notified'     => false,
+                'reason'       => 'alert_disabled',
+            ];
+        }
+
+        $webhookUrl = trim((string)(Db::name('system_config')->where('config_key', 'alert_webhook_url')->value('config_value') ?? ''));
+        if ($webhookUrl === '') {
+            return [
+                'checked_at'   => date('Y-m-d H:i:s'),
+                'alerts_count' => count($alerts),
+                'notified'     => false,
+                'reason'       => 'webhook_not_configured',
+                'alerts'       => $alerts,
+            ];
+        }
+
+        // 10 分钟同告警摘要冷却去重，防止定时任务刷屏
+        $sig = hash('sha256', json_encode(array_column($alerts, 'code')));
+        $cooldownKey = "tide:alert:cooldown:{$sig}";
+        if (!$force) {
+            try {
+                $redis = RedisClient::instance();
+                if ($redis->get($cooldownKey)) {
+                    return [
+                        'checked_at'   => date('Y-m-d H:i:s'),
+                        'alerts_count' => count($alerts),
+                        'notified'     => false,
+                        'reason'       => 'cooldown_active',
+                    ];
+                }
+            } catch (Throwable) {
+                // Redis 不可达时继续推送 REDIS_UNREACHABLE 告警
+            }
+        }
+
+        $parsed = parse_url($webhookUrl);
+        $scheme = strtolower((string)($parsed['scheme'] ?? ''));
+        $host = strtolower((string)($parsed['host'] ?? ''));
+        if ($scheme !== 'https' || $host === '' || in_array($host, ['localhost', '127.0.0.1', '::1'], true)) {
+            return [
+                'checked_at'   => date('Y-m-d H:i:s'),
+                'alerts_count' => count($alerts),
+                'notified'     => false,
+                'reason'       => 'webhook_ssrf_blocked',
+            ];
+        }
+        $ip = gethostbyname($host);
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            return [
+                'checked_at'   => date('Y-m-d H:i:s'),
+                'alerts_count' => count($alerts),
+                'notified'     => false,
+                'reason'       => 'webhook_private_ip_blocked',
+            ];
+        }
+
+        $lines = ['[TIDE AI 生产异常告警] ' . date('Y-m-d H:i:s')];
+        foreach ($alerts as $a) {
+            $lines[] = sprintf('- [%s] %s', strtoupper((string)($a['level'] ?? 'WARN')), (string)($a['message'] ?? ''));
+        }
+        $text = implode("\n", $lines);
+        $payload = [
+            'msg_type' => 'text',
+            'msgtype'  => 'text',
+            'content'  => ['text' => $text],
+            'text'     => ['content' => $text],
+        ];
+
+        try {
+            $client = new Client(['timeout' => 6, 'http_errors' => false, 'allow_redirects' => false]);
+            $resp = $client->post($webhookUrl, ['json' => $payload]);
+            $code = $resp->getStatusCode();
+            $ok = $code >= 200 && $code < 300;
+            if ($ok) {
+                try {
+                    RedisClient::instance()->setex($cooldownKey, 600, '1');
+                } catch (Throwable) {
+                }
+            }
+            return [
+                'checked_at'   => date('Y-m-d H:i:s'),
+                'alerts_count' => count($alerts),
+                'notified'     => $ok,
+                'http_status'  => $code,
+                'alerts'       => $alerts,
+            ];
+        } catch (Throwable $e) {
+            return [
+                'checked_at'   => date('Y-m-d H:i:s'),
+                'alerts_count' => count($alerts),
+                'notified'     => false,
+                'reason'       => 'webhook_request_failed',
+                'error'        => $e->getMessage(),
+            ];
+        }
+    }
 }

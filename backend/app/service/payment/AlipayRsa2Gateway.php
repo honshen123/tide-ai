@@ -106,6 +106,96 @@ class AlipayRsa2Gateway implements PaymentGatewayInterface
         ];
     }
 
+    public function queryOrder(string $orderNo, array $channel, string $secret): array
+    {
+        $resp = $this->executeGatewayMethod('alipay.trade.query', ['out_trade_no' => $orderNo], $channel, $secret);
+        $node = (array)($resp['alipay_trade_query_response'] ?? []);
+        $code = (string)($node['code'] ?? '');
+        if ($code !== '10000') {
+            $subCode = (string)($node['sub_code'] ?? '');
+            if ($subCode === 'ACQ.TRADE_NOT_EXIST') {
+                return ['order_no' => $orderNo, 'channel_trade_no' => '', 'status' => 'pending', 'raw_payload' => $node];
+            }
+            $msg = (string)($node['sub_msg'] ?? $node['msg'] ?? '支付宝主动查单失败');
+            throw new BizException("支付宝查单失败: {$msg}", 50245, 502);
+        }
+        $tradeStatus = strtoupper((string)($node['trade_status'] ?? ''));
+        $status = match ($tradeStatus) {
+            'TRADE_SUCCESS', 'TRADE_FINISHED' => 'paid',
+            'WAIT_BUYER_PAY'                  => 'pending',
+            'TRADE_CLOSED'                    => 'closed',
+            default                           => 'failed',
+        };
+        return [
+            'order_no'         => $orderNo,
+            'channel_trade_no' => (string)($node['trade_no'] ?? ''),
+            'status'           => $status,
+            'raw_payload'      => $node,
+        ];
+    }
+
+    public function refund(array $refundReq, array $channel, string $secret): array
+    {
+        $orderNo = (string)$refundReq['order_no'];
+        $refundNo = (string)$refundReq['refund_no'];
+        $amount = number_format((float)$refundReq['amount'], 2, '.', '');
+        $reason = (string)($refundReq['reason'] ?? '商家申请退款');
+
+        $resp = $this->executeGatewayMethod('alipay.trade.refund', [
+            'out_trade_no'   => $orderNo,
+            'out_request_no' => $refundNo,
+            'refund_amount'  => $amount,
+            'refund_reason'  => mb_substr($reason, 0, 128),
+        ], $channel, $secret);
+
+        $node = (array)($resp['alipay_trade_refund_response'] ?? []);
+        if ((string)($node['code'] ?? '') !== '10000') {
+            $msg = (string)($node['sub_msg'] ?? $node['msg'] ?? '支付宝退款失败');
+            throw new BizException("支付宝原路退款失败: {$msg}", 50246, 502);
+        }
+        return [
+            'refund_no'         => $refundNo,
+            'channel_refund_no' => (string)($node['trade_no'] ?? $refundNo),
+            'status'            => 'succeeded',
+            'raw_payload'       => $node,
+        ];
+    }
+
+    private function executeGatewayMethod(string $method, array $bizData, array $channel, string $secret): array
+    {
+        $extra = json_decode((string)($channel['extra_json'] ?? '{}'), true) ?: [];
+        $gateway = (string)($extra['gateway_url'] ?? 'https://openapi.alipay.com/gateway.do');
+        $params = [
+            'app_id'      => (string)$channel['app_id'],
+            'method'      => $method,
+            'format'      => 'JSON',
+            'charset'     => 'utf-8',
+            'sign_type'   => 'RSA2',
+            'timestamp'   => date('Y-m-d H:i:s'),
+            'version'     => '1.0',
+            'biz_content' => json_encode($bizData, JSON_UNESCAPED_UNICODE),
+        ];
+
+        $privPem = self::normalizePem($secret, 'PRIVATE KEY');
+        $privKey = @openssl_pkey_get_private($privPem);
+        if ($privKey === false) {
+            throw new BizException('支付宝商户 RSA2 私钥格式无效', 42249, 422);
+        }
+        $signature = '';
+        if (!@openssl_sign(self::buildSignString($params), $signature, $privKey, OPENSSL_ALGO_SHA256)) {
+            throw new BizException('支付宝 RSA2 请求签名失败', 50047, 500);
+        }
+        $params['sign'] = base64_encode($signature);
+
+        $client = new \GuzzleHttp\Client(['timeout' => 15, 'http_errors' => false]);
+        $httpResp = $client->post($gateway, ['form_params' => $params]);
+        $decoded = json_decode((string)$httpResp->getBody(), true);
+        if (!is_array($decoded)) {
+            throw new BizException("支付宝网关返回异常 (HTTP {$httpResp->getStatusCode()})", 50247, 502);
+        }
+        return $decoded;
+    }
+
     public static function buildSignString(array $params): string
     {
         ksort($params);

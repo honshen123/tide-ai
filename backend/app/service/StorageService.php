@@ -411,7 +411,7 @@ class StorageService
             'region'             => $pickRaw(["{$prefix}_region"], ["{$envPrefix}_REGION", 'S3_REGION'], $defaultRegion),
             'bucket'             => $pickRaw(["{$prefix}_bucket"], ["{$envPrefix}_BUCKET", 'S3_BUCKET'], $driver === 's3' ? 'tide-assets' : ''),
             'access_key'         => $pickRaw(["{$prefix}_access_key"], ["{$envPrefix}_ACCESS_KEY", 'S3_ACCESS_KEY'], ''),
-            'secret_key'         => $pickRaw(["{$prefix}_secret_key"], ["{$envPrefix}_SECRET_KEY", 'S3_SECRET_KEY'], ''),
+            'secret_key'         => \app\common\Crypto::decryptAuto($pickRaw(["{$prefix}_secret_key"], ["{$envPrefix}_SECRET_KEY", 'S3_SECRET_KEY'], '')),
         ];
     }
 

@@ -506,4 +506,181 @@ class BillingService
             'sandbox_note'      => $defaultNote,
         ];
     }
+
+    /**
+     * P0-002: 主动向支付网关查单并自动补单入账（解决异步回调丢包/延迟）
+     */
+    public function syncOrderStatus(string $orderNo): array
+    {
+        $tx = Db::name('payment_transaction')->where('order_no', $orderNo)->order('id', 'desc')->find();
+        if (!$tx) {
+            throw new BizException("订单 {$orderNo} 不存在", 40471, 404);
+        }
+        if (in_array((string)$tx['status'], ['paid', 'succeeded', 'refunded'], true)) {
+            return [
+                'order_no' => $orderNo,
+                'status'   => (string)$tx['status'],
+                'synced'   => false,
+                'message'  => '订单已处于终态，无需重复查单',
+            ];
+        }
+
+        $channel = Db::name('payment_channel')->where('code', (string)$tx['channel'])->find();
+        if (!$channel) {
+            throw new BizException('订单关联支付渠道配置不存在', 40472, 404);
+        }
+        $driver = (string)($channel['driver'] ?? 'sandbox');
+        if ($driver === 'sandbox') {
+            return [
+                'order_no' => $orderNo,
+                'status'   => (string)$tx['status'],
+                'synced'   => false,
+                'message'  => '沙箱渠道不支持上游主动查单',
+            ];
+        }
+
+        $secret = $this->resolveChannelSecret((string)$channel['code']);
+        $queryRes = match ($driver) {
+            'alipay_rsa2' => (new AlipayRsa2Gateway())->queryOrder($orderNo, $channel, $secret),
+            'wechat_v3'   => (new WechatV3Gateway())->queryOrder($orderNo, $channel, $secret),
+            default       => throw new BizException("渠道 {$driver} 暂不支持主动查单", 42271, 422),
+        };
+
+        if (($queryRes['status'] ?? '') === 'paid') {
+            $this->settleVerifiedPayment(
+                $tx,
+                (string)($queryRes['channel_trade_no'] ?: ('SYNC_' . bin2hex(random_bytes(6)))),
+                'paid',
+                (array)($queryRes['raw_payload'] ?? [])
+            );
+            return [
+                'order_no'         => $orderNo,
+                'status'           => 'paid',
+                'synced'           => true,
+                'channel_trade_no' => (string)($queryRes['channel_trade_no'] ?? ''),
+                'message'          => '主动查单确认已支付，已完成幂等入账',
+            ];
+        }
+
+        return [
+            'order_no' => $orderNo,
+            'status'   => (string)($queryRes['status'] ?? 'pending'),
+            'synced'   => false,
+            'message'  => '上游订单当前状态：' . (string)($queryRes['status'] ?? 'pending'),
+        ];
+    }
+
+    /**
+     * P0-002: 管理员发起订单原路退款（校验状态、防重复退款、真实网关退款、积分回退与审计）
+     */
+    public function refundPaidOrder(string $orderNo, string $reason, int $adminUserId): array
+    {
+        $reason = trim($reason) ?: '管理员审核原路退款';
+        $tx = Db::name('payment_transaction')->where('order_no', $orderNo)->order('id', 'desc')->find();
+        if (!$tx) {
+            throw new BizException("订单 {$orderNo} 不存在", 40471, 404);
+        }
+        if (!in_array((string)$tx['status'], ['paid', 'succeeded'], true)) {
+            throw new BizException("仅已支付订单支持退款（当前状态：{$tx['status']}）", 40971, 409);
+        }
+        if (Db::name('payment_refund')->where('order_no', $orderNo)->whereIn('status', ['succeeded', 'processing'])->find()) {
+            throw new BizException('该订单已存在退款记录，禁止重复退款', 40972, 409);
+        }
+
+        $channel = Db::name('payment_channel')->where('code', (string)$tx['channel'])->find();
+        $driver = (string)($channel['driver'] ?? 'sandbox');
+        if ($driver === 'sandbox' && \app\common\SecurityConfig::isProduction()) {
+            throw new BizException('生产环境禁止模拟沙箱退款，请使用真实支付渠道', 42249, 422);
+        }
+        $refundNo = IdGenerator::generate('PRFD');
+        $amount = (float)$tx['amount'];
+
+        $gatewayRes = [
+            'refund_no'         => $refundNo,
+            'channel_refund_no' => 'SBX_RFD_' . bin2hex(random_bytes(6)),
+            'status'            => 'succeeded',
+            'raw_payload'       => ['driver' => $driver, 'sandbox' => true],
+        ];
+        if ($channel && in_array($driver, ['alipay_rsa2', 'wechat_v3'], true)) {
+            $secret = $this->resolveChannelSecret((string)$channel['code']);
+            $req = [
+                'order_no'     => $orderNo,
+                'refund_no'    => $refundNo,
+                'amount'       => $amount,
+                'total_amount' => $amount,
+                'reason'       => $reason,
+            ];
+            $gatewayRes = $driver === 'alipay_rsa2'
+                ? (new AlipayRsa2Gateway())->refund($req, $channel, $secret)
+                : (new WechatV3Gateway())->refund($req, $channel, $secret);
+        }
+
+        $now = date('Y-m-d H:i:s');
+        return Db::transaction(function () use ($tx, $orderNo, $refundNo, $amount, $reason, $adminUserId, $gatewayRes, $now) {
+            $lockedTx = Db::name('payment_transaction')->where('id', $tx['id'])->lock(true)->find();
+            if (!$lockedTx || !in_array((string)$lockedTx['status'], ['paid', 'succeeded'], true)) {
+                throw new BizException('订单状态已变更，无法重复退款', 40973, 409);
+            }
+
+            Db::name('payment_refund')->insert([
+                'refund_no'    => $refundNo,
+                'payment_no'   => (string)$lockedTx['payment_no'],
+                'order_no'     => $orderNo,
+                'tenant_id'    => (int)$lockedTx['tenant_id'],
+                'amount'       => $amount,
+                'reason'       => mb_substr($reason, 0, 255),
+                'status'       => (string)($gatewayRes['status'] ?? 'succeeded'),
+                'processed_at' => $now,
+                'created_at'   => $now,
+            ]);
+
+            Db::name('payment_transaction')->where('id', $lockedTx['id'])->update([
+                'status'     => 'refunded',
+                'updated_at' => $now,
+            ]);
+
+            $clawbackCredits = 0;
+            if ((string)$lockedTx['order_type'] === 'recharge') {
+                $ord = Db::name('recharge_order')->where('order_no', $orderNo)->find();
+                Db::name('recharge_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
+                $clawbackCredits = (int)($ord['credits'] ?? 0) + (int)($ord['bonus_credits'] ?? 0);
+            } else {
+                Db::name('membership_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
+            }
+
+            if ($clawbackCredits > 0) {
+                $acct = Db::name('credit_account')->where('tenant_id', (int)$lockedTx['tenant_id'])->lock(true)->find();
+                $deduct = min($clawbackCredits, max(0, (int)($acct['available_credits'] ?? 0)));
+                if ($deduct > 0) {
+                    (new CreditService())->adjust(
+                        (int)$lockedTx['tenant_id'],
+                        -$deduct,
+                        $adminUserId,
+                        "订单 {$orderNo} 原路退款回退积分（退款单 {$refundNo}）"
+                    );
+                }
+            }
+
+            Db::name('sys_operation_log')->insert([
+                'tenant_id'   => (int)$lockedTx['tenant_id'],
+                'user_id'     => $adminUserId,
+                'module'      => 'admin_order',
+                'action'      => 'refund_order',
+                'method'      => 'POST',
+                'path'        => "/api/v1/admin/orders/{$orderNo}/refund",
+                'ip'          => '127.0.0.1',
+                'params_json' => json_encode(['order_no' => $orderNo, 'refund_no' => $refundNo, 'amount' => $amount, 'reason' => $reason], JSON_UNESCAPED_UNICODE),
+                'status_code' => 200,
+                'created_at'  => $now,
+            ]);
+
+            return [
+                'order_no'          => $orderNo,
+                'refund_no'         => $refundNo,
+                'channel_refund_no' => (string)($gatewayRes['channel_refund_no'] ?? $refundNo),
+                'amount'            => $amount,
+                'status'            => (string)($gatewayRes['status'] ?? 'succeeded'),
+            ];
+        });
+    }
 }

@@ -110,10 +110,10 @@ class MailService
             'smtp_port'      => (int)$pick('smtp_port', 'SMTP_PORT', '465'),
             'smtp_encryption'=> strtolower($pick('smtp_encryption', 'SMTP_ENCRYPTION', 'ssl')),
             'smtp_username'  => $username,
-            'smtp_password'  => $pick('smtp_password', 'SMTP_PASSWORD', ''),
+            'smtp_password'  => \app\common\Crypto::decryptAuto($pick('smtp_password', 'SMTP_PASSWORD', '')),
             'from_address'   => $fromAddr,
             'from_name'      => $pick('smtp_from_name', 'SMTP_FROM_NAME', 'TIDE 潮汐 AI'),
-            'resend_api_key' => $pick('resend_api_key', 'RESEND_API_KEY', ''),
+            'resend_api_key' => \app\common\Crypto::decryptAuto($pick('resend_api_key', 'RESEND_API_KEY', '')),
             'resend_url'     => trim((string)EnvLoader::get('RESEND_API_URL', 'https://api.resend.com/emails')),
         ];
     }

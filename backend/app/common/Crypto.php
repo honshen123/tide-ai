@@ -61,6 +61,28 @@ class Crypto
         return substr($secret, 0, 4) . '****' . substr($secret, -4);
     }
 
+    public static function encryptTagged(string $plaintext): string
+    {
+        if ($plaintext === '') {
+            return '';
+        }
+        if (str_starts_with($plaintext, 'enc:v1:')) {
+            return $plaintext;
+        }
+        return 'enc:v1:' . self::encrypt($plaintext);
+    }
+
+    public static function decryptAuto(?string $stored): string
+    {
+        if ($stored === null || $stored === '') {
+            return '';
+        }
+        if (str_starts_with($stored, 'enc:v1:')) {
+            return self::decrypt(substr($stored, 7));
+        }
+        return $stored;
+    }
+
     public static function signHmac(string $payload, string $secret): string
     {
         return hash_hmac('sha256', $payload, $secret);

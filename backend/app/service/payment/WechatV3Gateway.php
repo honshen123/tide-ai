@@ -148,6 +148,107 @@ class WechatV3Gateway implements PaymentGatewayInterface
         ];
     }
 
+    public function queryOrder(string $orderNo, array $channel, string $secret): array
+    {
+        $mchId = trim((string)($channel['mch_id'] ?? ''));
+        $path = '/v3/pay/transactions/out-trade-no/' . rawurlencode($orderNo) . '?mchid=' . rawurlencode($mchId);
+        $data = $this->requestV3('GET', $path, '', $channel);
+        $state = strtoupper((string)($data['trade_state'] ?? ''));
+        $status = match ($state) {
+            'SUCCESS'              => 'paid',
+            'NOTPAY', 'USERPAYING' => 'pending',
+            'CLOSED', 'REVOKED'    => 'closed',
+            default                => 'failed',
+        };
+        return [
+            'order_no'         => $orderNo,
+            'channel_trade_no' => (string)($data['transaction_id'] ?? ''),
+            'status'           => $status,
+            'raw_payload'      => $data,
+        ];
+    }
+
+    public function refund(array $refundReq, array $channel, string $secret): array
+    {
+        $orderNo = (string)$refundReq['order_no'];
+        $refundNo = (string)$refundReq['refund_no'];
+        $refundFen = (int)round((float)$refundReq['amount'] * 100);
+        $totalFen = (int)round((float)($refundReq['total_amount'] ?? $refundReq['amount']) * 100);
+        $body = json_encode([
+            'out_trade_no'  => $orderNo,
+            'out_refund_no' => $refundNo,
+            'reason'        => mb_substr((string)($refundReq['reason'] ?? '商家退款'), 0, 80),
+            'amount'        => [
+                'refund'   => max(1, $refundFen),
+                'total'    => max(1, $totalFen),
+                'currency' => 'CNY',
+            ],
+        ], JSON_UNESCAPED_UNICODE);
+
+        $data = $this->requestV3('POST', '/v3/refund/domestic/refunds', (string)$body, $channel);
+        $wxStatus = strtoupper((string)($data['status'] ?? 'PROCESSING'));
+        $mapped = match ($wxStatus) {
+            'SUCCESS'    => 'succeeded',
+            'PROCESSING' => 'processing',
+            default      => 'failed',
+        };
+        return [
+            'refund_no'         => $refundNo,
+            'channel_refund_no' => (string)($data['refund_id'] ?? $refundNo),
+            'status'            => $mapped,
+            'raw_payload'       => $data,
+        ];
+    }
+
+    private function requestV3(string $method, string $path, string $body, array $channel): array
+    {
+        $extra = json_decode((string)($channel['extra_json'] ?? '{}'), true) ?: [];
+        $serialNo = trim((string)($extra['merchant_serial_no'] ?? ''));
+        $privateKeyRaw = trim((string)($extra['merchant_private_key'] ?? ''));
+        if ($serialNo === '' || $privateKeyRaw === '') {
+            throw new BizException('微信支付 V3 缺少商户证书序列号或商户私钥，请先在【支付配置】补全', 42250, 422);
+        }
+        $privKey = @openssl_pkey_get_private(AlipayRsa2Gateway::normalizePem($privateKeyRaw, 'PRIVATE KEY'));
+        if ($privKey === false) {
+            throw new BizException('微信支付商户私钥格式无效', 42250, 422);
+        }
+        $timestamp = (string)time();
+        $nonce = bin2hex(random_bytes(16));
+        $message = "{$method}\n{$path}\n{$timestamp}\n{$nonce}\n{$body}\n";
+        $signature = '';
+        if (!@openssl_sign($message, $signature, $privKey, OPENSSL_ALGO_SHA256)) {
+            throw new BizException('微信支付 V3 请求签名失败', 50049, 500);
+        }
+        $authHeader = sprintf(
+            'WECHATPAY2-SHA256-RSA2048 mchid="%s",nonce_str="%s",signature="%s",timestamp="%s",serial_no="%s"',
+            $channel['mch_id'],
+            $nonce,
+            base64_encode($signature),
+            $timestamp,
+            $serialNo
+        );
+
+        $client = new Client(['timeout' => 15, 'http_errors' => false]);
+        $opts = [
+            'headers' => [
+                'Authorization' => $authHeader,
+                'Accept'        => 'application/json',
+                'User-Agent'    => 'TIDE-AI-Workbench/1.3',
+            ],
+        ];
+        if ($method === 'POST') {
+            $opts['headers']['Content-Type'] = 'application/json';
+            $opts['body'] = $body;
+        }
+        $resp = $client->request($method, 'https://api.mch.weixin.qq.com' . $path, $opts);
+        $data = json_decode((string)$resp->getBody(), true) ?: [];
+        if ($resp->getStatusCode() >= 400) {
+            $err = (string)($data['message'] ?? ('HTTP ' . $resp->getStatusCode()));
+            throw new BizException("微信支付 V3 接口调用失败: {$err}", 50248, 502);
+        }
+        return $data;
+    }
+
     public static function decryptAes256Gcm(string $ciphertextB64, string $apiV3Key, string $nonce, string $aad): string
     {
         $bin = base64_decode($ciphertextB64, true);

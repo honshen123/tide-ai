@@ -729,35 +729,9 @@ class AdminController
 
     public function refundOrder(Request $request, string $orderNo): Response
     {
-        $reason = trim((string)$request->post('reason', '管理员审核退款'));
-        $payment = Db::name('payment_transaction')->where('order_no', $orderNo)->find();
-        if (!$payment || $payment['status'] !== 'succeeded') {
-            throw new BizException('订单不存在或当前状态不支持退款', 40940, 409);
-        }
-        if ($payment['channel'] !== 'sandbox' || \app\common\SecurityConfig::isProduction()) {
-            throw new BizException('真实退款必须通过支付服务商审核与对账，当前禁止模拟退款', 42249, 422);
-        }
-        $now = date('Y-m-d H:i:s');
-        Db::transaction(function () use ($payment, $orderNo, $reason, $now) {
-            Db::name('payment_transaction')->where('id', $payment['id'])->update(['status' => 'refunded', 'updated_at' => $now]);
-            if ($payment['order_type'] === 'recharge') {
-                Db::name('recharge_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
-            } else {
-                Db::name('membership_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
-            }
-            Db::name('payment_refund')->insert([
-                'refund_no'    => IdGenerator::generate('PRFD'),
-                'payment_no'   => $payment['payment_no'],
-                'order_no'     => $orderNo,
-                'tenant_id'    => (int)$payment['tenant_id'],
-                'amount'       => $payment['amount'],
-                'reason'       => $reason,
-                'status'       => 'succeeded',
-                'processed_at' => $now,
-                'created_at'   => $now,
-            ]);
-        });
-        return ApiResponse::success(['refunded' => true, 'order_no' => $orderNo], '订单退款已完成');
+        $reason = trim((string)$request->post('reason', '管理员审核原路退款'));
+        $res = (new \app\service\BillingService())->refundPaidOrder($orderNo, $reason, (int)$request->userId);
+        return ApiResponse::success($res + ['refunded' => true], '订单退款已完成');
     }
 
     public function assets(Request $request): Response
@@ -789,6 +763,15 @@ class AdminController
     public function settings(): Response
     {
         $configs = Db::name('system_config')->order('config_group', 'asc')->order('id', 'asc')->select()->toArray();
+        foreach ($configs as &$row) {
+            if ($this->isSecretConfigRow($row)) {
+                $plain = \app\common\Crypto::decryptAuto((string)($row['config_value'] ?? ''));
+                $row['has_secret'] = $plain !== '';
+                $row['secret_masked'] = \app\common\Crypto::maskSecret($plain);
+                $row['config_value'] = '';
+            }
+        }
+        unset($row);
         $opLogs = Db::name('sys_operation_log')->order('id', 'desc')->limit(80)->select()->toArray();
         return ApiResponse::success(['configs' => $configs, 'operation_logs' => $opLogs]);
     }
@@ -796,16 +779,40 @@ class AdminController
     public function saveSettings(Request $request): Response
     {
         $items = (array)$request->post('configs', []);
+        $existingRows = Db::name('system_config')->column('value_type', 'config_key');
         foreach ($items as $item) {
-            if (empty($item['config_key'])) {
+            $key = trim((string)($item['config_key'] ?? ''));
+            if ($key === '' || !array_key_exists($key, $existingRows)) {
                 continue;
             }
-            Db::name('system_config')->where('config_key', $item['config_key'])->update([
-                'config_value' => (string)($item['config_value'] ?? ''),
+            $val = (string)($item['config_value'] ?? '');
+            $isSecret = $this->isSecretConfigRow(['config_key' => $key, 'value_type' => $existingRows[$key]]);
+            if ($isSecret) {
+                $trimmed = trim($val);
+                if ($trimmed === '' || str_contains($trimmed, '****')) {
+                    // 留空或脱敏占位符时保持数据库既有加密密钥不变
+                    continue;
+                }
+                $val = \app\common\Crypto::encryptTagged($trimmed);
+            }
+            Db::name('system_config')->where('config_key', $key)->update([
+                'config_value' => $val,
                 'updated_at'   => date('Y-m-d H:i:s'),
             ]);
         }
         return ApiResponse::success(['saved' => true], '系统配置已保存');
+    }
+
+    private function isSecretConfigRow(array $row): bool
+    {
+        if (strtolower((string)($row['value_type'] ?? '')) === 'secret') {
+            return true;
+        }
+        $key = strtolower((string)($row['config_key'] ?? ''));
+        return str_ends_with($key, '_secret')
+            || str_ends_with($key, '_secret_key')
+            || str_ends_with($key, '_password')
+            || str_ends_with($key, '_api_key');
     }
 
     public function uploadLogo(Request $request): Response
@@ -875,6 +882,12 @@ class AdminController
     public function paymentChannels(): Response
     {
         return ApiResponse::success((new \app\service\BillingService())->listAdminChannels());
+    }
+
+    public function syncOrder(string $orderNo): Response
+    {
+        $res = (new \app\service\BillingService())->syncOrderStatus($orderNo);
+        return ApiResponse::success($res, (string)($res['message'] ?? '查单完成'));
     }
 
     public function updatePaymentChannel(Request $request, int $id): Response
