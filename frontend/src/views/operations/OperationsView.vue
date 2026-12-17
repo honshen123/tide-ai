@@ -321,7 +321,7 @@
       <div class="tide-card p-5 space-y-4 border-dashed">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
-            <el-tag size="small" type="warning">AI 趋势预测洞察（非真实第三方销量）</el-tag>
+            <el-tag size="small" type="warning">AI 趋势参考（基于模型分析，仅供参考）</el-tag>
             <span class="text-xs text-[#9096A5]">{{ aiPredictions.disclaimer }}</span>
           </div>
         </div>

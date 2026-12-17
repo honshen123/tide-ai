@@ -229,7 +229,7 @@
             v-if="selectedModel && !selectedModel.is_configured"
             class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed"
           >
-            提示：{{ selectedModel.display_name }} 尚未配置 API Key，提交后会返回明确配置错误并自动全额退还冻结积分；管理员可在【模型管理】中配置真实端点与密钥。
+            当前视频模型暂未启用，请联系管理员在后台完成配置；如生成失败，积分将自动退回。
           </div>
 
           <div class="text-[11.5px] text-[#8C93A4]">
@@ -683,7 +683,7 @@ async function submitVideo() {
       ...form,
       input_asset_ids: refAssets.value.map((a) => a.id),
     })
-    ElMessage.success('AI 视频任务已提交异步队列')
+    ElMessage.success('生成任务已提交，正在处理中')
     if (res?.task_no) {
       activeTask.value = res
     }

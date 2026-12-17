@@ -27,7 +27,7 @@
                 class="inline-block w-1.5 h-1.5 rounded-full"
                 :class="sseConnected ? 'bg-emerald-500' : 'border border-slate-400'"
               />
-              <span>{{ sseConnected ? 'SSE 实时推送已连接' : '自动同步' }}</span>
+              <span>{{ sseConnected ? '实时同步中' : '自动同步' }}</span>
             </span>
           </el-tag>
         </div>

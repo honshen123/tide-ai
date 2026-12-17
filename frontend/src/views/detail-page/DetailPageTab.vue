@@ -73,7 +73,7 @@
     <!-- 右侧长图连贯预览与切片下载 -->
     <div class="lg:col-span-7 tide-card p-5 flex flex-col">
       <div class="flex items-center justify-between mb-3">
-        <h3 class="text-base font-semibold">详情长图预览（支持在线文字排版与切片导出）</h3>
+        <h3 class="text-base font-semibold">详情长图预览</h3>
         <div class="flex items-center gap-2">
           <el-button size="small" plain @click="openBlankTextEditor">在线图文编辑器</el-button>
           <el-button v-if="activeTask?.results?.length" type="primary" size="small" @click="downloadZip(activeTask.task_no)">

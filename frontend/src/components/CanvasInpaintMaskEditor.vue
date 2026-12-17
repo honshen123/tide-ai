@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="局部重绘（Canvas 蒙版编辑器）"
+    title="局部重绘"
     width="760px"
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"

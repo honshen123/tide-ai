@@ -84,7 +84,7 @@
             <el-option v-for="m in models" :key="m.id" :label="m.display_name" :value="m.id">
               <div class="flex items-center justify-between w-full gap-2">
                 <span class="truncate">{{ m.display_name }}</span>
-                <el-tag v-if="m.is_sandbox" size="small" type="warning">测试沙箱</el-tag>
+                <el-tag v-if="m.is_sandbox" size="small" type="warning">测试模式</el-tag>
                 <el-tag v-else-if="m.is_configured" size="small" type="success">已就绪</el-tag>
                 <el-tag v-else size="small" type="info">待配置Key</el-tag>
               </div>
@@ -128,7 +128,7 @@
         </div>
 
         <div v-if="selectedModel && !selectedModel.is_configured && !selectedModel.is_sandbox" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-          提示：{{ selectedModel.display_name }} 尚未配置 API Key，提交后会返回明确配置错误并全额退还冻结积分；联调测试可切换为「沙箱联调测试适配器」。
+          当前模型暂未启用，请联系管理员在后台完成配置；如提交失败，积分将自动退回。
         </div>
 
         <div class="text-[11.5px] text-[#8C93A4]">
@@ -200,7 +200,7 @@
                 fit="cover"
                 class="w-full h-56 bg-slate-50"
               />
-              <el-tag v-if="res.is_sandbox_output" size="small" type="warning" class="absolute top-2 left-2">沙箱输出</el-tag>
+              <el-tag v-if="res.is_sandbox_output" size="small" type="warning" class="absolute top-2 left-2">测试样例</el-tag>
             </div>
             <div class="p-2.5 flex items-center justify-between text-xs gap-2">
               <span class="text-[#5B6275] truncate">{{ res.width }}×{{ res.height }}</span>
@@ -507,7 +507,7 @@ async function submitGeneration() {
       quality: form.quality,
     })
     activeTask.value = res.task
-    ElMessage.success('任务已提交异步队列')
+    ElMessage.success('生成任务已提交，正在处理中')
     await authStore.fetchProfile()
     startPolling(res.task.task_no)
     loadHistory()

@@ -3,7 +3,6 @@
     <div class="flex items-center justify-between">
       <div>
         <h2 class="text-lg font-bold text-[#20232B]">{{ sectionTitle }}</h2>
-        <p class="text-xs text-[#9096A5] mt-0.5">SaaS 平台运营中心 · 独立管理模块</p>
       </div>
     </div>
 
@@ -166,7 +165,7 @@
     <!-- 3. 用户管理 -->
     <div v-else-if="tab === 'users'" class="tide-card p-5 space-y-4">
       <div class="flex justify-between items-center">
-        <h3 class="text-base font-semibold">平台用户与 RBAC 角色分配</h3>
+        <h3 class="text-base font-semibold">平台用户管理</h3>
         <el-button size="small" @click="loadTab('users')">刷新</el-button>
       </div>
       <el-table :data="users" size="small" stripe>
@@ -217,7 +216,7 @@
     <div v-else-if="tab === 'roles'" class="tide-card p-5 space-y-4">
       <div class="flex justify-between items-center">
         <div>
-          <h3 class="text-base font-semibold">RBAC 角色与权限管理</h3>
+          <h3 class="text-base font-semibold">角色与权限</h3>
           <p class="text-xs text-[#9096A5] mt-0.5">支持新增自定义角色、按模块细粒度勾选后台接口权限码并实时生效</p>
         </div>
         <div class="flex gap-2">
@@ -266,7 +265,7 @@
     <!-- 4. 模型与密钥中心 -->
     <div v-else-if="tab === 'models'" class="space-y-5">
       <div class="tide-card p-5 space-y-3">
-        <h3 class="text-base font-semibold">AI 服务商配置（API Key 采用 AES-256-GCM 加密存库，前端脱敏展示）</h3>
+        <h3 class="text-base font-semibold">AI 服务商配置</h3>
         <el-table :data="modelsData.providers || []" size="small" border>
           <el-table-column prop="name" label="服务商名称" width="240" />
           <el-table-column prop="api_base_url" label="API 端点" min-width="230" show-overflow-tooltip />
@@ -335,11 +334,11 @@
     <div v-else-if="tab === 'tasks'" class="space-y-5">
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div class="tide-card p-4">
-          <div class="text-xs text-[#9096A5]">Redis 优先级队列待处理</div>
+          <div class="text-xs text-[#9096A5]">待处理任务</div>
           <div class="text-2xl font-bold text-[#405CFF] mt-1">{{ queueMonitor.pending_in_redis }}</div>
         </div>
         <div class="tide-card p-4">
-          <div class="text-xs text-[#9096A5]">死信队列任务数</div>
+          <div class="text-xs text-[#9096A5]">异常积压任务</div>
           <div class="text-2xl font-bold text-red-500 mt-1">{{ queueMonitor.dead_letter_size }}</div>
         </div>
         <div class="tide-card p-4">
@@ -400,7 +399,7 @@
     <!-- 6. 积分与规则管理 -->
     <div v-else-if="tab === 'credits'" class="space-y-5">
       <div class="tide-card p-5 space-y-3">
-        <h3 class="text-base font-semibold">租户积分账户（人工调账将追加不可篡改流水）</h3>
+        <h3 class="text-base font-semibold">商家积分账户</h3>
         <el-table :data="creditAccountsPager.paged.value" size="small" stripe>
           <el-table-column prop="tenant_id" label="租户ID" width="80" />
           <el-table-column prop="tenant_name" label="商家名称" />
@@ -570,7 +569,7 @@
     <div v-else-if="tab === 'payments'" class="tide-card p-5 space-y-4">
       <div class="flex items-center justify-between">
         <div>
-          <h3 class="text-base font-semibold">支付渠道配置（多渠道动态开关与密钥加密存库）</h3>
+          <h3 class="text-base font-semibold">支付渠道配置</h3>
           <p class="text-xs text-[#9096A5] mt-0.5">支持微信支付、支付宝、Stripe 与沙箱支付；启用生产渠道后商家收银台将自动切换</p>
         </div>
         <el-button size="small" @click="loadTab('payments')">刷新</el-button>
@@ -774,7 +773,7 @@
 
         <div v-if="alertsData" class="grid grid-cols-2 md:grid-cols-5 gap-3">
           <div class="p-3 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0]">
-            <div class="text-[11px] text-[#9096A5]">Redis 队列连接</div>
+            <div class="text-[11px] text-[#9096A5]">任务队列状态</div>
             <div class="text-base font-bold mt-1" :class="alertsData.metrics?.redis_ok ? 'text-emerald-600' : 'text-red-500'">
               {{ alertsData.metrics?.redis_ok ? '正常' : '异常' }}
             </div>
@@ -794,7 +793,7 @@
             </div>
           </div>
           <div class="p-3 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0]">
-            <div class="text-[11px] text-[#9096A5]">Outbox 死信数</div>
+            <div class="text-[11px] text-[#9096A5]">异常未投递任务</div>
             <div class="text-base font-bold mt-1" :class="(alertsData.metrics?.dead_outbox_count ?? 0) > 0 ? 'text-red-500' : 'text-emerald-600'">
               {{ alertsData.metrics?.dead_outbox_count ?? 0 }}
             </div>
@@ -927,10 +926,10 @@
             <el-input v-model="channelForm.mch_id" placeholder="微信商户号 / 支付宝PID 等" />
           </el-form-item>
         </div>
-        <el-form-item label="新商户密钥 / Webhook 验签密钥（留空保留已有加密密钥）">
+        <el-form-item label="商户密钥（留空不修改）">
           <el-input v-model="channelForm.secret" type="password" show-password placeholder="保存后服务端 AES-256-GCM 加密存库" />
         </el-form-item>
-        <el-form-item label="渠道公钥（可选，用于 RSA2 / 平台证书验签）">
+        <el-form-item label="平台公钥（选填）">
           <el-input v-model="channelForm.public_key" type="textarea" :rows="2" placeholder="可选填写支付宝公钥等" />
         </el-form-item>
         <div class="flex items-center gap-6">
@@ -1048,7 +1047,7 @@
           <el-form-item label="手机号"><el-input v-model="userForm.phone" /></el-form-item>
         </div>
         <el-form-item label="邮箱"><el-input v-model="userForm.email" /></el-form-item>
-        <el-form-item label="RBAC 角色（支持多选）">
+        <el-form-item label="所属角色">
           <el-select v-model="userForm.role_ids" multiple class="w-full" placeholder="选择角色">
             <el-option v-for="r in availableRoles" :key="r.id" :label="`${r.name} (${r.code})`" :value="r.id" />
           </el-select>
@@ -1193,10 +1192,10 @@ const settingGroupMeta: Record<string, { label: string; desc: string; order: num
   mail: { label: '邮件服务', desc: '用于注册验证码、找回密码与账单通知，支持认证 SMTP 与 Resend API', order: 3 },
   auth: { label: '账号与安全', desc: '管理商家注册开放状态、验证码校验与登录频率限制', order: 4 },
   queue: { label: '任务与并发', desc: '控制平台并发上限、单用户并发额度与子任务超时时间', order: 5 },
-  ai: { label: '网络白名单', desc: '限制允许访问的上游模型 HTTPS 域名，防止 SSRF 风险', order: 6 },
+  ai: { label: '网络白名单', desc: '仅允许访问以下白名单域名，保障服务器网络安全', order: 6 },
   payment: { label: '支付开关', desc: '控制沙箱测试通道开关', order: 7 },
   safety: { label: '内容安全', desc: '拦截高风险违规词，拦截后不扣除商家积分', order: 8 },
-  alert: { label: '告警通知', desc: '设置队列积压、失败率阈值及群机器人 Webhook 地址', order: 9 },
+  alert: { label: '告警通知', desc: '配置异常阈值及飞书、钉钉、企微群机器人通知', order: 9 },
 }
 
 function selectSettingTab(key: string) {

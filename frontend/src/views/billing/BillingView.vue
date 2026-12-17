@@ -217,7 +217,7 @@
         <el-button @click="payDialogVisible = false">关闭</el-button>
         <el-button v-if="pendingOrder?.checkout_url" type="primary" @click="openCheckout">前往安全收银台</el-button>
         <el-button v-if="pendingOrder?.confirm_supported" type="primary" :loading="confirmingPay" @click="confirmSandboxPay">
-          完成沙箱签名回调并入账
+          模拟支付成功（测试模式）
         </el-button>
       </template>
     </el-dialog>
