@@ -147,32 +147,20 @@ class AuthController
     {
         $tenantId = (int)$request->tenantId;
         $userId = (int)$request->userId;
-        $items = Db::name('system_notice')
-            ->where(function ($q) use ($tenantId, $userId) {
-                $q->where('user_id', $userId)
-                  ->whereOr(function ($q2) use ($tenantId) {
-                      $q2->where('tenant_id', $tenantId)->whereNull('user_id');
-                  })
-                  ->whereOr(function ($q3) {
-                      $q3->whereNull('tenant_id')->whereNull('user_id');
-                  });
-            })
-            ->order('id', 'desc')
-            ->limit(30)
-            ->select()
-            ->toArray();
+        $items = (new \app\service\NoticeService())->listForUser($tenantId, $userId, 30);
         return ApiResponse::success($items);
     }
 
     public function markNoticeRead(Request $request, int $id): Response
     {
-        Db::name('system_notice')
-            ->where('id', $id)
-            ->where(function ($q) use ($request) {
-                $q->where('user_id', (int)$request->userId)->whereOr('tenant_id', (int)$request->tenantId);
-            })
-            ->update(['is_read' => 1]);
-        return ApiResponse::success(['read' => true]);
+        $ok = (new \app\service\NoticeService())->markRead((int)$request->tenantId, (int)$request->userId, $id);
+        return ApiResponse::success(['read' => $ok]);
+    }
+
+    public function markAllNoticesRead(Request $request): Response
+    {
+        $count = (new \app\service\NoticeService())->markAllRead((int)$request->tenantId, (int)$request->userId);
+        return ApiResponse::success(['marked' => $count], '已全部标记为已读');
     }
 
     public function loginDevices(Request $request): Response

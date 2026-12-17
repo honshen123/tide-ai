@@ -714,6 +714,36 @@ class TaskQueueService
                 'last_error'  => $firstError,
             ]);
 
+            if (!$settlement['already_settled'] && (int)($task['user_id'] ?? 0) > 0) {
+                $isVideo = ($task['task_type'] ?? '') === 'video_gen';
+                $label = $isVideo ? 'AI 视频任务' : 'AI 图片任务';
+                if ($newStatus === 'succeeded') {
+                    NoticeService::sendToUser(
+                        (int)$task['tenant_id'],
+                        (int)$task['user_id'],
+                        "{$label}已完成",
+                        "任务 {$task['task_no']} 已全部生成完成（成功 {$succeeded}/{$total}，实扣 {$totalSettled} 积分），可前往任务中心或素材库查看下载。",
+                        'task'
+                    );
+                } elseif ($newStatus === 'partial_success') {
+                    NoticeService::sendToUser(
+                        (int)$task['tenant_id'],
+                        (int)$task['user_id'],
+                        "{$label}部分完成",
+                        "任务 {$task['task_no']} 成功 {$succeeded}/{$total}，失败部分已自动退还 {$totalRefunded} 积分，可前往任务中心一键重试失败项。",
+                        'task'
+                    );
+                } elseif ($newStatus === 'failed') {
+                    NoticeService::sendToUser(
+                        (int)$task['tenant_id'],
+                        (int)$task['user_id'],
+                        "{$label}生成失败",
+                        "任务 {$task['task_no']} 执行失败，已全额退还 {$totalRefunded} 积分。",
+                        'task'
+                    );
+                }
+            }
+
             if (!$settlement['already_settled']) {
                 $this->recordDailyStats($task, count($newlyBilledSubIds), $settlement['actual_credits'], $actualCost);
             }

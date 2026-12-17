@@ -24,6 +24,7 @@ export const authApi = {
   checkin: () => http.post('/user/checkin') as Promise<any>,
   notices: () => http.get('/user/notices') as Promise<any[]>,
   markNoticeRead: (id: number) => http.post(`/user/notices/${id}/read`) as Promise<any>,
+  markAllNoticesRead: () => http.post('/user/notices/read-all') as Promise<any>,
   devices: () => http.get('/user/devices') as Promise<any>,
   sessions: () => http.get('/user/sessions') as Promise<any[]>,
   revokeSession: (jti: string) => http.delete(`/user/sessions/${jti}`) as Promise<any>,

@@ -540,6 +540,14 @@ class AdminController
             ->field('id,tenant_id,username,email,phone,nickname,is_super_admin,status,created_at')
             ->find();
 
+        \app\service\NoticeService::sendToUser(
+            $tenantId,
+            $userId,
+            '账号已开通',
+            "您的登录账号「{$username}」已由平台管理员创建，欢迎登录使用。",
+            'system'
+        );
+
         return ApiResponse::success([
             'user'     => $createdUser,
             'role_ids' => $roleIds,
@@ -997,6 +1005,15 @@ class AdminController
         $delta = (int)$request->post('delta', 0);
         $remark = trim((string)$request->post('remark', '管理员人工调账'));
         $res = (new CreditService())->adminAdjust($tenantId, (int)$request->userId, $delta, $remark);
+        if ($delta !== 0) {
+            $sign = $delta > 0 ? "+{$delta}" : (string)$delta;
+            \app\service\NoticeService::sendToTenantOwner(
+                $tenantId,
+                $delta > 0 ? '积分到账通知' : '积分扣减通知',
+                "平台管理员已为您的账户调整积分 {$sign}（原因：{$remark}）。",
+                'billing'
+            );
+        }
         return ApiResponse::success($res, '积分调整成功（已写入不可篡改流水）');
     }
 

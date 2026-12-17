@@ -424,18 +424,7 @@ class AuthService
             ->where('ur.user_id', $userId)
             ->column('p.code');
 
-        $unreadNotices = (int)Db::name('system_notice')
-            ->where(function ($q) use ($user) {
-                $q->where('user_id', (int)$user['id'])
-                  ->whereOr(function ($q2) use ($user) {
-                      $q2->where('tenant_id', (int)$user['tenant_id'])->whereNull('user_id');
-                  })
-                  ->whereOr(function ($q3) {
-                      $q3->whereNull('tenant_id')->whereNull('user_id');
-                  });
-            })
-            ->where('is_read', 0)
-            ->count();
+        $unreadNotices = (new NoticeService())->countUnread((int)$user['tenant_id'], (int)$user['id']);
 
         return [
             'user'           => $user,

@@ -55,6 +55,7 @@ Route::group('api/v1', function () {
         Route::put('user/profile', 'api.AuthController/updateProfile');
         Route::post('user/checkin', 'api.AuthController/checkin');
         Route::get('user/notices', 'api.AuthController/notices');
+        Route::post('user/notices/read-all', 'api.AuthController/markAllNoticesRead');
         Route::post('user/notices/:id/read', 'api.AuthController/markNoticeRead');
         Route::get('user/devices', 'api.AuthController/loginDevices');
         Route::get('user/sessions', 'api.AuthController/sessions');

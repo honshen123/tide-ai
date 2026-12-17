@@ -389,6 +389,13 @@ class BillingService
                     "积分充值 [{$order['package_name']}] 到账 {$totalCredits} 积分",
                     "order_pay:{$orderNo}"
                 );
+                NoticeService::sendToUser(
+                    (int)$order['tenant_id'],
+                    (int)$order['user_id'],
+                    '积分充值到账',
+                    "您购买的「{$order['package_name']}」已支付成功，{$totalCredits} 积分已实时到账（订单号：{$orderNo}）。",
+                    'billing'
+                );
             } else {
                 $order = Db::name('membership_order')->where('order_no', $orderNo)->lock(true)->find();
                 $plan = Db::name('membership_plan')->where('id', (int)$order['plan_id'])->find();
@@ -428,6 +435,14 @@ class BillingService
                         "order_pay:{$orderNo}"
                     );
                 }
+                $planDisplayName = (string)($plan['name'] ?? '订阅套餐');
+                NoticeService::sendToUser(
+                    (int)$order['tenant_id'],
+                    (int)$order['user_id'],
+                    '订阅套餐已生效',
+                    "您已成功开通「{$planDisplayName}」，有效期至 " . substr($expireAt, 0, 10) . "（订单号：{$orderNo}）。",
+                    'billing'
+                );
             }
 
             // 更新营收统计

@@ -174,15 +174,32 @@
               </span>
             </div>
 
-            <el-popover placement="bottom-end" :width="340" trigger="click" @show="loadNotices">
+            <el-popover placement="bottom-end" :width="360" trigger="click" @show="loadNotices">
               <template #reference>
                 <el-badge :value="authStore.profile?.unread_notices || 0" :hidden="!authStore.profile?.unread_notices">
                   <el-button circle size="small" :icon="Bell" />
                 </el-badge>
               </template>
               <div class="space-y-2 max-h-80 overflow-y-auto">
-                <div class="font-semibold text-sm pb-2 border-b border-[#E8EAF0]">消息通知</div>
-                <div v-if="notices.length === 0" class="text-xs text-[#9096A5] py-4 text-center">暂无系统消息</div>
+                <div class="flex items-center justify-between pb-2 border-b border-[#E8EAF0]">
+                  <span class="font-semibold text-sm text-[#1A1D24]">
+                    消息通知
+                    <span v-if="authStore.profile?.unread_notices" class="text-xs font-normal text-[#3E5BFF] ml-1">
+                      ({{ authStore.profile.unread_notices }} 条未读)
+                    </span>
+                  </span>
+                  <el-button
+                    v-if="(authStore.profile?.unread_notices || 0) > 0 || notices.some((n) => !n.is_read)"
+                    text
+                    type="primary"
+                    size="small"
+                    :loading="markingAllRead"
+                    @click="readAllNotices"
+                  >
+                    全部已读
+                  </el-button>
+                </div>
+                <div v-if="notices.length === 0" class="text-xs text-[#9096A5] py-5 text-center">暂无消息通知</div>
                 <div
                   v-for="n in notices"
                   :key="n.id"
@@ -190,9 +207,12 @@
                   :class="n.is_read ? 'border-[#E8EAF0] bg-white' : 'border-[#3E5BFF]/30 bg-[#F5F7FF]'"
                   @click="readNotice(n)"
                 >
-                  <div class="font-medium text-[#20232B] flex justify-between">
-                    <span>{{ n.title }}</span>
-                    <span v-if="!n.is_read" class="text-[#3E5BFF]">未读</span>
+                  <div class="font-medium text-[#20232B] flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <el-tag size="small" :type="noticeTypeTag(n.notice_type)" effect="plain">{{ noticeTypeLabel(n.notice_type) }}</el-tag>
+                      <span class="truncate">{{ n.title }}</span>
+                    </div>
+                    <span v-if="!n.is_read" class="text-[#3E5BFF] shrink-0">未读</span>
                   </div>
                   <div class="text-[#666E80] mt-1 leading-relaxed">{{ n.content }}</div>
                   <div class="text-[10px] text-[#9096A5] mt-1">{{ n.created_at }}</div>
@@ -211,7 +231,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -249,6 +269,7 @@ const authStore = useAuthStore()
 const siteStore = useSiteStore()
 const checkingIn = ref(false)
 const notices = ref<any[]>([])
+const markingAllRead = ref(false)
 
 const workspaceNav = [
   { path: '/home', label: '首页', icon: House },
@@ -333,8 +354,28 @@ async function handleCheckin() {
   }
 }
 
+function noticeTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    task: '任务',
+    billing: '账单',
+    security: '安全',
+    system: '系统',
+  }
+  return map[t] || '系统'
+}
+
+function noticeTypeTag(t: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
+  if (t === 'billing') return 'success'
+  if (t === 'task') return 'primary'
+  if (t === 'security') return 'danger'
+  return 'info'
+}
+
 async function loadNotices() {
   notices.value = await authApi.notices()
+  if (authStore.profile) {
+    authStore.profile.unread_notices = notices.value.filter((n) => !n.is_read).length
+  }
 }
 
 async function readNotice(n: any) {
@@ -345,11 +386,34 @@ async function readNotice(n: any) {
   }
 }
 
+async function readAllNotices() {
+  markingAllRead.value = true
+  try {
+    await authApi.markAllNoticesRead()
+    for (const n of notices.value) n.is_read = 1
+    if (authStore.profile) {
+      authStore.profile.unread_notices = 0
+    }
+    await authStore.fetchProfile()
+    ElMessage.success('已全部标记为已读')
+  } finally {
+    markingAllRead.value = false
+  }
+}
+
+watch(
+  () => authStore.user?.id,
+  () => {
+    notices.value = []
+  }
+)
+
 async function onUserCommand(cmd: string) {
   if (cmd === 'checkin') await handleCheckin()
   else if (cmd === 'billing') router.push('/billing')
   else if (cmd === 'admin') router.push('/admin')
   else if (cmd === 'logout') {
+    notices.value = []
     await authStore.logout()
     router.push('/login')
   }
