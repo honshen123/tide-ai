@@ -38,8 +38,11 @@
     <div v-else-if="tab === 'tenants'" class="space-y-5">
       <div class="tide-card p-5 space-y-4">
         <div class="flex justify-between items-center">
-          <h3 class="text-base font-semibold">多租户商家管理</h3>
-          <el-button size="small" @click="loadTab('tenants')">刷新</el-button>
+          <h3 class="text-base font-semibold">商家管理</h3>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="loadTab('tenants')">刷新</el-button>
+            <el-button v-if="authStore.hasPermission('admin:tenant:create')" size="small" type="primary" @click="openTenantCreate">新增商家</el-button>
+          </div>
         </div>
         <el-table :data="tenants" size="small" stripe>
         <el-table-column prop="id" label="ID" width="60" />
@@ -166,7 +169,10 @@
     <div v-else-if="tab === 'users'" class="tide-card p-5 space-y-4">
       <div class="flex justify-between items-center">
         <h3 class="text-base font-semibold">平台用户管理</h3>
-        <el-button size="small" @click="loadTab('users')">刷新</el-button>
+        <div class="flex items-center gap-2">
+          <el-button size="small" @click="loadTab('users')">刷新</el-button>
+          <el-button v-if="authStore.hasPermission('admin:user:create')" size="small" type="primary" @click="openUserCreate">新增用户</el-button>
+        </div>
       </div>
       <el-table :data="users" size="small" stripe>
         <el-table-column prop="id" label="ID" width="60" />
@@ -1202,6 +1208,139 @@
       </div>
     </el-drawer>
 
+    <!-- 新增商家弹窗 -->
+    <el-dialog v-model="tenantCreateDialog" title="新增商家开户" width="600px">
+      <el-form :model="tenantCreateForm" label-position="top">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-form-item label="商家名称 *">
+            <el-input v-model="tenantCreateForm.name" placeholder="请输入商家或店铺名称" />
+          </el-form-item>
+          <el-form-item label="主营类目">
+            <el-input v-model="tenantCreateForm.industry" placeholder="如：女装、美妆、数码" />
+          </el-form-item>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-form-item label="主管理员账号 *">
+            <el-input v-model="tenantCreateForm.username" placeholder="3~50 位字母、数字或下划线" />
+          </el-form-item>
+          <el-form-item label="主管理员邮箱 *">
+            <el-input v-model="tenantCreateForm.email" placeholder="用于登录及接收开户通知" />
+          </el-form-item>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-form-item label="初始密码 *">
+            <div class="flex gap-2 w-full">
+              <el-input v-model="tenantCreateForm.password" type="password" show-password placeholder="至少 8 位" />
+              <el-button @click="tenantCreateForm.password = generateStrongPassword()">随机生成</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="联系人姓名">
+            <el-input v-model="tenantCreateForm.contact_name" placeholder="选填，默认同账号名" />
+          </el-form-item>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <el-form-item label="订阅套餐">
+            <el-select v-model="tenantCreateForm.plan_id" class="w-full" placeholder="选择初始套餐">
+              <el-option v-for="p in adminPlans" :key="p.id" :label="`${p.name} (¥${p.price_monthly}/月)`" :value="Number(p.id)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="套餐到期日期">
+            <el-date-picker
+              v-model="tenantCreateForm.plan_expire_at"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="选择到期日"
+              class="!w-full"
+            />
+          </el-form-item>
+          <el-form-item label="初始赠送积分">
+            <el-input-number v-model="tenantCreateForm.initial_credits" :min="0" :step="100" class="!w-full" />
+          </el-form-item>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-form-item label="联系电话">
+            <el-input v-model="tenantCreateForm.contact_phone" placeholder="选填" />
+          </el-form-item>
+          <el-form-item label="商家状态">
+            <div class="flex items-center gap-4">
+              <el-switch v-model="tenantCreateForm.status" :active-value="1" :inactive-value="0" active-text="正常" inactive-text="禁用" />
+              <el-checkbox v-model="tenantCreateForm.send_welcome_email">发送开户邮件</el-checkbox>
+            </div>
+          </el-form-item>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="tenantCreateDialog = false">取消</el-button>
+        <el-button type="primary" :loading="creatingTenant" @click="submitTenantCreate">确认开户</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新增用户弹窗 -->
+    <el-dialog v-model="userCreateDialog" title="新增用户" width="540px">
+      <el-form :model="userCreateForm" label-position="top">
+        <el-form-item label="账号类型">
+          <el-radio-group v-model="userCreateForm.account_type">
+            <el-radio-button value="platform_admin">平台内部管理员</el-radio-button>
+            <el-radio-button value="merchant_member">商家子账号</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <div v-if="userCreateForm.account_type === 'merchant_member'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-form-item label="归属商家 *">
+            <el-select v-model="userCreateForm.tenant_id" filterable class="w-full" placeholder="选择归属商家">
+              <el-option v-for="t in tenantOptions" :key="t.id" :label="`${t.name} (${t.tenant_code})`" :value="Number(t.id)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="商家内角色">
+            <el-select v-model="userCreateForm.member_role" class="w-full">
+              <el-option label="管理员" value="admin" />
+              <el-option label="运营" value="operator" />
+              <el-option label="普通成员" value="member" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-form-item label="登录账号 *">
+            <el-input v-model="userCreateForm.username" placeholder="3~50 位字母、数字或下划线" />
+          </el-form-item>
+          <el-form-item label="昵称">
+            <el-input v-model="userCreateForm.nickname" placeholder="选填，默认同账号名" />
+          </el-form-item>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-form-item label="邮箱 *">
+            <el-input v-model="userCreateForm.email" placeholder="请输入有效邮箱" />
+          </el-form-item>
+          <el-form-item label="手机号">
+            <el-input v-model="userCreateForm.phone" placeholder="选填" />
+          </el-form-item>
+        </div>
+        <el-form-item label="初始密码 *">
+          <div class="flex gap-2 w-full">
+            <el-input v-model="userCreateForm.password" type="password" show-password placeholder="至少 8 位" />
+            <el-button @click="userCreateForm.password = generateStrongPassword()">随机生成</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="分配角色">
+          <el-select v-model="userCreateForm.role_ids" multiple class="w-full" placeholder="选择系统角色">
+            <el-option
+              v-for="r in availableRoles"
+              :key="r.id"
+              :label="r.name"
+              :value="Number(r.id)"
+              :disabled="!isSuperAdmin && r.code === 'super_admin'"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="账号状态">
+          <el-switch v-model="userCreateForm.status" :active-value="1" :inactive-value="0" active-text="正常" inactive-text="禁用" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="userCreateDialog = false">取消</el-button>
+        <el-button type="primary" :loading="creatingUser" @click="submitUserCreate">确认创建</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 商家编辑弹窗 -->
     <el-dialog v-model="tenantEditDialog" title="编辑商家信息与配额" width="540px">
       <el-form :model="tenantForm" label-position="top">
@@ -1331,10 +1470,13 @@ import * as echarts from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, modelApi } from '@/api'
 import { useClientPager } from '@/composables/usePager'
+import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 
 const route = useRoute()
+const authStore = useAuthStore()
 const siteStore = useSiteStore()
+const isSuperAdmin = computed(() => Number(authStore.user?.is_super_admin) === 1)
 const tab = computed(() => String(route.meta.adminTab || 'dashboard'))
 const sectionTitleMap: Record<string, string> = {
   dashboard: '控制台',
@@ -1717,6 +1859,178 @@ const channelForm = reactive<any>({
 
 const providerDialog = ref(false)
 const providerForm = reactive({ id: 0, name: '', api_base_url: '', api_key: '', max_concurrency: 10, timeout_seconds: 120 })
+
+const tenantCreateDialog = ref(false)
+const creatingTenant = ref(false)
+const tenantCreateForm = reactive({
+  name: '',
+  industry: '',
+  username: '',
+  email: '',
+  password: '',
+  contact_name: '',
+  contact_phone: '',
+  plan_id: 1,
+  plan_expire_at: '',
+  initial_credits: 0,
+  status: 1,
+  send_welcome_email: false,
+})
+
+const userCreateDialog = ref(false)
+const creatingUser = ref(false)
+const tenantOptions = ref<any[]>([])
+const userCreateForm = reactive({
+  account_type: 'platform_admin' as 'platform_admin' | 'merchant_member',
+  tenant_id: undefined as number | undefined,
+  member_role: 'member',
+  username: '',
+  nickname: '',
+  email: '',
+  phone: '',
+  password: '',
+  role_ids: [] as number[],
+  status: 1,
+})
+
+function generateStrongPassword(len = 12): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$%'
+  let pwd = ''
+  for (let i = 0; i < len; i++) {
+    pwd += chars.charAt(Math.floor(Math.random() * chars.length))
+  }
+  return pwd
+}
+
+function defaultExpireDate(days = 30): string {
+  const d = new Date(Date.now() + days * 86400 * 1000)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+async function openTenantCreate() {
+  if (!adminPlans.value.length) {
+    adminPlans.value = await adminApi.plans().catch(() => [])
+  }
+  const freePlan = adminPlans.value.find((p: any) => p.code === 'free') || adminPlans.value[0]
+  tenantCreateForm.name = ''
+  tenantCreateForm.industry = ''
+  tenantCreateForm.username = ''
+  tenantCreateForm.email = ''
+  tenantCreateForm.password = generateStrongPassword()
+  tenantCreateForm.contact_name = ''
+  tenantCreateForm.contact_phone = ''
+  tenantCreateForm.plan_id = freePlan ? Number(freePlan.id) : 1
+  tenantCreateForm.plan_expire_at = defaultExpireDate(30)
+  tenantCreateForm.initial_credits = 0
+  tenantCreateForm.status = 1
+  tenantCreateForm.send_welcome_email = false
+  tenantCreateDialog.value = true
+}
+
+async function submitTenantCreate() {
+  if (!tenantCreateForm.name.trim()) {
+    ElMessage.warning('请填写商家名称')
+    return
+  }
+  if (!tenantCreateForm.username.trim() || !tenantCreateForm.email.trim()) {
+    ElMessage.warning('请填写主管理员账号和邮箱')
+    return
+  }
+  if (tenantCreateForm.password.length < 8) {
+    ElMessage.warning('初始密码至少 8 位')
+    return
+  }
+  creatingTenant.value = true
+  try {
+    const res = await adminApi.createTenant({
+      name: tenantCreateForm.name.trim(),
+      industry: tenantCreateForm.industry.trim(),
+      username: tenantCreateForm.username.trim(),
+      email: tenantCreateForm.email.trim(),
+      password: tenantCreateForm.password,
+      contact_name: tenantCreateForm.contact_name.trim(),
+      contact_phone: tenantCreateForm.contact_phone.trim(),
+      plan_id: tenantCreateForm.plan_id,
+      plan_expire_at: tenantCreateForm.plan_expire_at,
+      initial_credits: tenantCreateForm.initial_credits,
+      status: tenantCreateForm.status,
+      send_welcome_email: tenantCreateForm.send_welcome_email,
+    })
+    tenantCreateDialog.value = false
+    const code = res?.tenant?.tenant_code || ''
+    const mailNote = tenantCreateForm.send_welcome_email
+      ? (res?.email_sent ? '，开户邮件已发送' : '，开户邮件发送未成功（请检查邮件服务配置）')
+      : ''
+    await ElMessageBox.alert(
+      `商家「${tenantCreateForm.name}」已开通（编号：${code}）${mailNote}。\n登录账号：${tenantCreateForm.username}\n初始密码：${tenantCreateForm.password}\n请及时妥善交付客户并提醒登录后修改密码。`,
+      '开户成功',
+      { confirmButtonText: '我知道了', type: 'success' }
+    )
+    loadTab('tenants')
+  } finally {
+    creatingTenant.value = false
+  }
+}
+
+async function openUserCreate() {
+  if (!tenantOptions.value.length) {
+    const res = await adminApi.tenants({ page: 1, page_size: 100 }).catch(() => ({ items: [] }))
+    tenantOptions.value = res?.items || []
+  }
+  userCreateForm.account_type = 'platform_admin'
+  userCreateForm.tenant_id = undefined
+  userCreateForm.member_role = 'member'
+  userCreateForm.username = ''
+  userCreateForm.nickname = ''
+  userCreateForm.email = ''
+  userCreateForm.phone = ''
+  userCreateForm.password = generateStrongPassword()
+  userCreateForm.role_ids = []
+  userCreateForm.status = 1
+  userCreateDialog.value = true
+}
+
+async function submitUserCreate() {
+  if (!userCreateForm.username.trim() || !userCreateForm.email.trim()) {
+    ElMessage.warning('请填写登录账号和邮箱')
+    return
+  }
+  if (userCreateForm.password.length < 8) {
+    ElMessage.warning('初始密码至少 8 位')
+    return
+  }
+  if (userCreateForm.account_type === 'merchant_member' && !userCreateForm.tenant_id) {
+    ElMessage.warning('请选择归属商家')
+    return
+  }
+  creatingUser.value = true
+  try {
+    await adminApi.createUser({
+      account_type: userCreateForm.account_type,
+      tenant_id: userCreateForm.account_type === 'merchant_member' ? userCreateForm.tenant_id : undefined,
+      member_role: userCreateForm.member_role,
+      username: userCreateForm.username.trim(),
+      nickname: userCreateForm.nickname.trim(),
+      email: userCreateForm.email.trim(),
+      phone: userCreateForm.phone.trim(),
+      password: userCreateForm.password,
+      role_ids: userCreateForm.role_ids,
+      status: userCreateForm.status,
+    })
+    userCreateDialog.value = false
+    await ElMessageBox.alert(
+      `用户「${userCreateForm.username}」已创建。\n登录邮箱：${userCreateForm.email}\n初始密码：${userCreateForm.password}\n请妥善通知并提醒首次登录后修改密码。`,
+      '创建成功',
+      { confirmButtonText: '我知道了', type: 'success' }
+    )
+    loadTab('users')
+  } finally {
+    creatingUser.value = false
+  }
+}
 
 const adjustDialog = ref(false)
 const adjustForm = reactive({ tenant_id: 0, tenant_name: '', delta: 500, remark: '平台运营赠送积分' })

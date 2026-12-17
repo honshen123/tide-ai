@@ -114,6 +114,217 @@ class AdminController
         return ApiResponse::paginated($items, $total, $page, $pageSize);
     }
 
+    public function createTenant(Request $request): Response
+    {
+        $name = trim((string)$request->param('name', ''));
+        $username = trim((string)$request->param('username', ''));
+        $email = strtolower(trim((string)$request->param('email', '')));
+        $password = (string)$request->param('password', '');
+        $nickname = trim((string)$request->param('nickname', '')) ?: $username;
+        $contactName = trim((string)$request->param('contact_name', '')) ?: $nickname;
+        $contactPhone = trim((string)$request->param('contact_phone', ''));
+        $industry = trim((string)$request->param('industry', ''));
+        $planId = (int)$request->param('plan_id', 0);
+        $planExpireAt = trim((string)$request->param('plan_expire_at', ''));
+        $initialCredits = max(0, (int)$request->param('initial_credits', 0));
+        $status = (int)$request->param('status', 1) === 1 ? 1 : 0;
+        $auditStatus = trim((string)$request->param('audit_status', 'approved')) ?: 'approved';
+        if (!in_array($auditStatus, ['pending', 'approved', 'rejected'], true)) {
+            $auditStatus = 'approved';
+        }
+        $sendWelcomeEmail = (bool)$request->param('send_welcome_email', false);
+
+        if ($name === '' || mb_strlen($name) < 2 || mb_strlen($name) > 100) {
+            throw new BizException('商家名称长度需在 2 至 100 个字符之间', 42263, 422);
+        }
+        if ($username === '' || strlen($username) < 3 || strlen($username) > 50 || !preg_match('/^[a-zA-Z0-9_.-]+$/', $username)) {
+            throw new BizException('主管理员账号需为 3~50 位字母、数字或下划线组合', 42264, 422);
+        }
+        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new BizException('请输入有效的主管理员邮箱', 42261, 422);
+        }
+        if (strlen($password) < 8) {
+            throw new BizException('初始密码长度不能少于 8 位', 42262, 422);
+        }
+
+        if (Db::name('sys_user')->where('username', $username)->find()) {
+            throw new BizException('该登录账号已被占用', 40901, 409);
+        }
+        if (Db::name('sys_user')->where('email', $email)->find()) {
+            throw new BizException('该邮箱已被注册', 40902, 409);
+        }
+
+        $plan = $planId > 0
+            ? Db::name('membership_plan')->where('id', $planId)->find()
+            : Db::name('membership_plan')->where('code', 'free')->find();
+        if (!$plan) {
+            $plan = Db::name('membership_plan')->order('id', 'asc')->find();
+        }
+        $resolvedPlanId = $plan ? (int)$plan['id'] : 1;
+        $defaultStorageBytes = ($plan ? (int)$plan['storage_quota_gb'] : 5) * 1024 * 1024 * 1024;
+        $defaultConcurrency = $plan ? (int)$plan['max_concurrency'] : 2;
+        $defaultMaxMembers = $plan ? (int)$plan['max_team_members'] : 1;
+
+        $maxConcurrency = $request->has('max_concurrency') && (int)$request->param('max_concurrency') > 0
+            ? (int)$request->param('max_concurrency')
+            : $defaultConcurrency;
+        $maxMembers = $request->has('max_members') && (int)$request->param('max_members') > 0
+            ? (int)$request->param('max_members')
+            : $defaultMaxMembers;
+        $storageQuotaBytes = $request->has('storage_quota_gb') && (int)$request->param('storage_quota_gb') > 0
+            ? (int)$request->param('storage_quota_gb') * 1024 * 1024 * 1024
+            : $defaultStorageBytes;
+
+        if ($planExpireAt === '') {
+            $planExpireAt = date('Y-m-d H:i:s', strtotime('+30 days'));
+        } elseif (strlen($planExpireAt) === 10) {
+            $planExpireAt .= ' 23:59:59';
+        }
+
+        $operatorId = (int)($request->userId ?? 0);
+        $creditService = new CreditService();
+
+        $created = Db::transaction(function () use (
+            $name, $username, $email, $password, $nickname, $contactName, $contactPhone, $industry,
+            $resolvedPlanId, $planExpireAt, $storageQuotaBytes, $maxConcurrency, $maxMembers,
+            $status, $auditStatus, $initialCredits, $operatorId, $creditService
+        ) {
+            $now = date('Y-m-d H:i:s');
+            $tenantCode = 'MCH_' . strtoupper(bin2hex(random_bytes(4)));
+
+            $tenantId = (int)Db::name('sys_tenant')->insertGetId([
+                'tenant_code'         => $tenantCode,
+                'name'                => $name,
+                'contact_name'        => $contactName,
+                'contact_phone'       => $contactPhone !== '' ? $contactPhone : null,
+                'contact_email'       => $email,
+                'industry'            => $industry !== '' ? $industry : null,
+                'audit_status'        => $auditStatus,
+                'plan_id'             => $resolvedPlanId,
+                'plan_expire_at'      => $planExpireAt,
+                'storage_quota_bytes' => $storageQuotaBytes,
+                'storage_used_bytes'  => 0,
+                'max_concurrency'     => $maxConcurrency,
+                'max_members'         => $maxMembers,
+                'status'              => $status,
+                'created_at'          => $now,
+                'updated_at'          => $now,
+            ]);
+
+            $userId = (int)Db::name('sys_user')->insertGetId([
+                'tenant_id'      => $tenantId,
+                'username'       => $username,
+                'email'          => $email,
+                'phone'          => $contactPhone !== '' ? $contactPhone : null,
+                'password_hash'  => password_hash($password, PASSWORD_BCRYPT),
+                'nickname'       => $nickname,
+                'is_super_admin' => 0,
+                'status'         => $status,
+                'created_at'     => $now,
+                'updated_at'     => $now,
+            ]);
+
+            Db::name('sys_tenant_user')->insert([
+                'tenant_id'   => $tenantId,
+                'user_id'     => $userId,
+                'is_owner'    => 1,
+                'member_role' => 'owner',
+                'status'      => $status,
+                'created_at'  => $now,
+                'updated_at'  => $now,
+            ]);
+
+            $merchantRole = Db::name('sys_role')->where('code', 'merchant_owner')->find();
+            if ($merchantRole) {
+                Db::name('sys_user_role')->insert([
+                    'user_id'    => $userId,
+                    'role_id'    => (int)$merchantRole['id'],
+                    'created_at' => $now,
+                ]);
+            }
+
+            Db::name('credit_account')->insert([
+                'tenant_id'         => $tenantId,
+                'available_credits' => 0,
+                'frozen_credits'    => 0,
+                'total_recharged'   => 0,
+                'total_consumed'    => 0,
+                'total_gifted'      => 0,
+                'version'           => 1,
+                'created_at'        => $now,
+                'updated_at'        => $now,
+            ]);
+
+            if ($initialCredits > 0) {
+                $creditService->grantCredits(
+                    $tenantId,
+                    $operatorId > 0 ? $operatorId : $userId,
+                    'admin_adjust',
+                    $initialCredits,
+                    'admin_create_tenant',
+                    $tenantCode,
+                    '平台管理员开户赠送初始积分',
+                    "admin_create_tenant:{$tenantId}"
+                );
+            }
+
+            Db::name('system_notice')->insert([
+                'tenant_id'   => $tenantId,
+                'user_id'     => $userId,
+                'title'       => '商家空间已开通',
+                'content'     => $initialCredits > 0
+                    ? "您的商家空间已由平台开通，已发放 {$initialCredits} 初始积分，欢迎登录开始创作。"
+                    : '您的商家空间已由平台开通，欢迎登录开始创作。',
+                'notice_type' => 'system',
+                'is_read'     => 0,
+                'created_at'  => $now,
+            ]);
+
+            $today = date('Y-m-d');
+            Db::execute(
+                'INSERT INTO statistics_daily (stat_date, new_tenants) VALUES (?, 1) ON DUPLICATE KEY UPDATE new_tenants = new_tenants + 1',
+                [$today]
+            );
+
+            return [
+                'tenant_id'   => $tenantId,
+                'tenant_code' => $tenantCode,
+                'owner_id'    => $userId,
+            ];
+        });
+
+        $emailSent = false;
+        if ($sendWelcomeEmail) {
+            try {
+                $mail = new \app\service\MailService();
+                $siteName = (string)(Db::name('system_config')->where('config_key', 'site_name')->value('config_value') ?: 'TIDE 潮汐');
+                $subject = "【{$siteName}】您的商家空间已开通";
+                $html = "<p>您好，{$contactName}：</p>"
+                    . "<p>您的商家空间「<strong>" . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . "</strong>」已开通。</p>"
+                    . "<p>登录账号：<code>" . htmlspecialchars($username, ENT_QUOTES, 'UTF-8') . "</code><br/>"
+                    . "登录邮箱：<code>" . htmlspecialchars($email, ENT_QUOTES, 'UTF-8') . "</code><br/>"
+                    . "初始密码：<code>" . htmlspecialchars($password, ENT_QUOTES, 'UTF-8') . "</code></p>"
+                    . "<p>为保障账号安全，请登录后及时修改密码。</p>";
+                $res = $mail->send($email, $subject, $html);
+                $emailSent = !empty($res['sent']);
+            } catch (Throwable $e) {
+                $emailSent = false;
+            }
+        }
+
+        $tenantRow = Db::name('sys_tenant')->where('id', $created['tenant_id'])->find();
+        return ApiResponse::success([
+            'tenant'     => $tenantRow,
+            'owner'      => [
+                'id'       => $created['owner_id'],
+                'username' => $username,
+                'email'    => $email,
+                'nickname' => $nickname,
+            ],
+            'email_sent' => $emailSent,
+        ], '商家开户成功', 201);
+    }
+
     public function tenantDetail(int $id): Response
     {
         $tenant = Db::name('sys_tenant')
@@ -208,6 +419,131 @@ class AdminController
 
         $roles = Db::name('sys_role')->where('status', 1)->order('id', 'asc')->select()->toArray();
         return ApiResponse::paginated($items, $total, $page, $pageSize, ['roles' => $roles]);
+    }
+
+    public function createUser(Request $request): Response
+    {
+        $username = trim((string)$request->param('username', ''));
+        $email = strtolower(trim((string)$request->param('email', '')));
+        $password = (string)$request->param('password', '');
+        $nickname = trim((string)$request->param('nickname', '')) ?: $username;
+        $phone = trim((string)$request->param('phone', ''));
+        $accountType = trim((string)$request->param('account_type', 'platform_admin'));
+        if (!in_array($accountType, ['platform_admin', 'merchant_member'], true)) {
+            $accountType = 'platform_admin';
+        }
+        $status = (int)$request->param('status', 1) === 1 ? 1 : 0;
+        $memberRole = trim((string)$request->param('member_role', 'member'));
+        if (!in_array($memberRole, ['admin', 'operator', 'member'], true)) {
+            $memberRole = 'member';
+        }
+
+        if ($username === '' || strlen($username) < 3 || strlen($username) > 50 || !preg_match('/^[a-zA-Z0-9_.-]+$/', $username)) {
+            throw new BizException('登录账号需为 3~50 位字母、数字或下划线组合', 42264, 422);
+        }
+        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            throw new BizException('邮箱格式不正确', 42261, 422);
+        }
+        if (strlen($password) < 8) {
+            throw new BizException('初始密码长度不能少于 8 位', 42262, 422);
+        }
+        if (Db::name('sys_user')->where('username', $username)->find()) {
+            throw new BizException('该登录账号已被占用', 40901, 409);
+        }
+        if (Db::name('sys_user')->where('email', $email)->find()) {
+            throw new BizException('该邮箱已被注册', 40902, 409);
+        }
+
+        $tenantId = (int)$request->param('tenant_id', 0);
+        if ($accountType === 'merchant_member') {
+            if ($tenantId <= 0) {
+                throw new BizException('创建商家子账号时必须指定归属商家', 42265, 422);
+            }
+        } else {
+            if ($tenantId <= 0) {
+                $tenantId = (int)($request->tenantId ?? 1);
+            }
+        }
+        $tenant = Db::name('sys_tenant')->where('id', $tenantId)->whereNull('deleted_at')->find();
+        if (!$tenant) {
+            throw new BizException('指定的归属商家不存在', 40460, 404);
+        }
+
+        $roleIds = [];
+        if ($request->has('role_ids') && is_array($request->param('role_ids'))) {
+            $roleIds = array_values(array_unique(array_filter(array_map('intval', $request->param('role_ids')))));
+        } elseif ($request->has('role_id') && (int)$request->param('role_id') > 0) {
+            $roleIds = [(int)$request->param('role_id')];
+        }
+
+        if ($accountType === 'merchant_member' && empty($roleIds)) {
+            $defaultMerchantRoleId = (int)Db::name('sys_role')->where('code', 'merchant_member')->value('id');
+            if ($defaultMerchantRoleId > 0) {
+                $roleIds = [$defaultMerchantRoleId];
+            }
+        }
+
+        if (!empty($roleIds)) {
+            $isSuper = (int)($request->authUser['is_super_admin'] ?? 0) === 1;
+            $targetRoles = Db::name('sys_role')->whereIn('id', $roleIds)->select()->toArray();
+            if (count($targetRoles) !== count($roleIds)) {
+                throw new BizException('部分目标角色不存在', 40462, 404);
+            }
+            foreach ($targetRoles as $tr) {
+                if (!$isSuper && $tr['code'] === 'super_admin') {
+                    throw new BizException('仅平台超级管理员可分配超级管理员角色', 40360, 403);
+                }
+            }
+        }
+
+        $userId = Db::transaction(function () use (
+            $tenantId, $username, $email, $phone, $password, $nickname,
+            $status, $accountType, $memberRole, $roleIds
+        ) {
+            $now = date('Y-m-d H:i:s');
+            $uid = (int)Db::name('sys_user')->insertGetId([
+                'tenant_id'      => $tenantId,
+                'username'       => $username,
+                'email'          => $email,
+                'phone'          => $phone !== '' ? $phone : null,
+                'password_hash'  => password_hash($password, PASSWORD_BCRYPT),
+                'nickname'       => $nickname,
+                'is_super_admin' => 0,
+                'status'         => $status,
+                'created_at'     => $now,
+                'updated_at'     => $now,
+            ]);
+
+            Db::name('sys_tenant_user')->insert([
+                'tenant_id'   => $tenantId,
+                'user_id'     => $uid,
+                'is_owner'    => 0,
+                'member_role' => $accountType === 'merchant_member' ? $memberRole : 'admin',
+                'status'      => $status,
+                'created_at'  => $now,
+                'updated_at'  => $now,
+            ]);
+
+            foreach ($roleIds as $rid) {
+                Db::name('sys_user_role')->insert([
+                    'user_id'    => $uid,
+                    'role_id'    => $rid,
+                    'created_at' => $now,
+                ]);
+            }
+
+            return $uid;
+        });
+
+        $createdUser = Db::name('sys_user')
+            ->where('id', $userId)
+            ->field('id,tenant_id,username,email,phone,nickname,is_super_admin,status,created_at')
+            ->find();
+
+        return ApiResponse::success([
+            'user'     => $createdUser,
+            'role_ids' => $roleIds,
+        ], '用户创建成功', 201);
     }
 
     public function userDetail(int $id): Response

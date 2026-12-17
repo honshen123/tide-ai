@@ -156,6 +156,8 @@ Route::group('api/v1', function () {
 
             Route::get('tenants', 'admin.AdminController/tenants')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::post('tenants', 'admin.AdminController/createTenant')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:create');
             Route::get('tenants/:id', 'admin.AdminController/tenantDetail')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:view');
             Route::put('tenants/:id', 'admin.AdminController/updateTenant')
@@ -175,6 +177,8 @@ Route::group('api/v1', function () {
 
             Route::get('users', 'admin.AdminController/users')
                 ->middleware(RbacMiddleware::class, 'admin:user:view');
+            Route::post('users', 'admin.AdminController/createUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:create');
             Route::get('users/:id', 'admin.AdminController/userDetail')
                 ->middleware(RbacMiddleware::class, 'admin:user:view');
             Route::put('users/:id', 'admin.AdminController/updateUser')
