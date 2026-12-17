@@ -448,105 +448,8 @@
       </div>
     </div>
 
-    <!-- 7. 套餐与支付订单 + 财务对账 + 电子发票审核 -->
+    <!-- 7. 财务对账 + 支付订单 + 电子发票审核 -->
     <div v-else-if="tab === 'orders'" class="space-y-4">
-      <!-- 订阅套餐全项配置管理 -->
-      <div class="tide-card p-5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="text-base font-semibold">订阅套餐管理</h3>
-            <p class="text-xs text-[#9096A5] mt-0.5">支持编辑各版本价格、周期、积分、图片/视频额度、并发、席位、存储、模型权限与权益文案，保存后同步生效至官网与订购页</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <el-button size="small" @click="loadTab('orders')">刷新</el-button>
-            <el-button size="small" type="primary" @click="openPlanEdit(null)">+ 新增套餐</el-button>
-          </div>
-        </div>
-        <el-table :data="adminPlans" size="small" stripe>
-          <el-table-column prop="sort_order" label="排序" width="60" />
-          <el-table-column label="套餐名称" min-width="150">
-            <template #default="{ row }">
-              <div class="font-semibold text-[#1A1D24]">{{ row.name }}</div>
-              <div class="text-[11px] text-[#9096A5] font-mono">{{ row.code }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="月付 / 年付(¥)" width="145">
-            <template #default="{ row }">
-              <span class="font-medium">¥{{ row.price_monthly }}</span> / <span class="text-[#3E5BFF] font-medium">¥{{ row.price_yearly }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="duration_days" label="周期(天)" width="80" />
-          <el-table-column prop="monthly_credits" label="每月积分" width="90" />
-          <el-table-column label="图片 / 视频额度" width="120">
-            <template #default="{ row }">{{ row.image_quota }} / {{ row.video_quota }}</template>
-          </el-table-column>
-          <el-table-column label="并发 / 席位 / 存储" width="145">
-            <template #default="{ row }">
-              {{ row.max_concurrency }}并发 · {{ row.max_team_members }}人 · {{ row.storage_quota_gb }}GB
-            </template>
-          </el-table-column>
-          <el-table-column label="单文件上限" width="90">
-            <template #default="{ row }">{{ row.max_upload_mb }} MB</template>
-          </el-table-column>
-          <el-table-column label="状态" width="75">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="85" fixed="right">
-            <template #default="{ row }">
-              <el-button text type="primary" size="small" @click="openPlanEdit(row)">编辑</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
-
-      <!-- 积分快捷充值管理 -->
-      <div class="tide-card p-5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="text-base font-semibold">积分快捷充值管理</h3>
-            <p class="text-xs text-[#9096A5] mt-0.5">支持新增和编辑充值档位、售价、基础积分、赠送积分及上架状态，保存后实时同步到商家充值页</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <el-button size="small" @click="loadTab('orders')">刷新</el-button>
-            <el-button size="small" type="primary" @click="openRechargePkgEdit(null)">新增充值包</el-button>
-          </div>
-        </div>
-        <el-table :data="adminRechargePackages" size="small" stripe>
-          <el-table-column prop="sort_order" label="排序" width="60" />
-          <el-table-column label="充值包名称" min-width="150">
-            <template #default="{ row }">
-              <div class="font-semibold text-[#1A1D24]">{{ row.name }}</div>
-              <div class="text-[11px] text-[#9096A5] font-mono">{{ row.code }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="售价(¥)" width="105">
-            <template #default="{ row }">
-              <span class="font-medium text-[#1A1D24]">¥{{ Number(row.amount).toFixed(2) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="credits" label="基础积分" width="100" />
-          <el-table-column prop="bonus" label="赠送积分" width="100" />
-          <el-table-column label="合计到账" width="110">
-            <template #default="{ row }">
-              <span class="font-semibold text-[#3E5BFF]">{{ Number(row.credits) + Number(row.bonus) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
-          <el-table-column label="状态" width="75">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="85" fixed="right">
-            <template #default="{ row }">
-              <el-button text type="primary" size="small" @click="openRechargePkgEdit(row)">编辑</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
-
       <div v-if="financeReport" class="tide-card p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -662,33 +565,132 @@
       </div>
     </div>
 
-    <!-- 8. 支付渠道配置 -->
-    <div v-else-if="tab === 'payments'" class="tide-card p-5 space-y-4">
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="text-base font-semibold">支付渠道配置</h3>
-          <p class="text-xs text-[#9096A5] mt-0.5">支持微信支付、支付宝、Stripe 与沙箱支付；启用生产渠道后商家收银台将自动切换</p>
+    <!-- 8. 支付渠道配置 + 订阅套餐管理 + 积分快捷充值管理 -->
+    <div v-else-if="tab === 'payments'" class="space-y-4">
+      <div class="tide-card p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-base font-semibold">支付渠道配置</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">支持微信支付、支付宝、Stripe 与沙箱支付；启用生产渠道后商家收银台将自动切换</p>
+          </div>
+          <el-button size="small" @click="loadTab('payments')">刷新</el-button>
         </div>
-        <el-button size="small" @click="loadTab('payments')">刷新</el-button>
+        <el-table :data="paymentChannels" size="small" border>
+          <el-table-column prop="code" label="渠道编码" width="110" />
+          <el-table-column prop="name" label="渠道名称" width="190" />
+          <el-table-column prop="driver" label="驱动" width="130" />
+          <el-table-column prop="app_id" label="AppID / PubKey" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="secret_masked" label="商户密钥" width="140" />
+          <el-table-column label="状态" width="150">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.is_enabled ? 'success' : 'info'">{{ row.is_enabled ? '已启用' : '未启用' }}</el-tag>
+              <el-tag v-if="row.is_default" size="small" type="primary" class="ml-1">默认</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" type="primary" plain @click="openChannelEdit(row)">配置</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
       </div>
-      <el-table :data="paymentChannels" size="small" border>
-        <el-table-column prop="code" label="渠道编码" width="110" />
-        <el-table-column prop="name" label="渠道名称" width="190" />
-        <el-table-column prop="driver" label="驱动" width="130" />
-        <el-table-column prop="app_id" label="AppID / PubKey" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="secret_masked" label="商户密钥" width="140" />
-        <el-table-column label="状态" width="150">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.is_enabled ? 'success' : 'info'">{{ row.is_enabled ? '已启用' : '未启用' }}</el-tag>
-            <el-tag v-if="row.is_default" size="small" type="primary" class="ml-1">默认</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
-          <template #default="{ row }">
-            <el-button size="small" type="primary" plain @click="openChannelEdit(row)">配置</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+
+      <!-- 订阅套餐管理 -->
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold">订阅套餐管理</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">支持编辑各版本价格、周期、积分、图片/视频额度、并发、席位、存储、模型权限与权益文案，保存后同步生效至官网与订购页</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="loadTab('payments')">刷新</el-button>
+            <el-button size="small" type="primary" @click="openPlanEdit(null)">新增套餐</el-button>
+          </div>
+        </div>
+        <el-table :data="adminPlans" size="small" stripe>
+          <el-table-column prop="sort_order" label="排序" width="60" />
+          <el-table-column label="套餐名称" min-width="150">
+            <template #default="{ row }">
+              <div class="font-semibold text-[#1A1D24]">{{ row.name }}</div>
+              <div class="text-[11px] text-[#9096A5] font-mono">{{ row.code }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="月付 / 年付(¥)" width="145">
+            <template #default="{ row }">
+              <span class="font-medium">¥{{ row.price_monthly }}</span> / <span class="text-[#3E5BFF] font-medium">¥{{ row.price_yearly }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="duration_days" label="周期(天)" width="80" />
+          <el-table-column prop="monthly_credits" label="每月积分" width="90" />
+          <el-table-column label="图片 / 视频额度" width="120">
+            <template #default="{ row }">{{ row.image_quota }} / {{ row.video_quota }}</template>
+          </el-table-column>
+          <el-table-column label="并发 / 席位 / 存储" width="145">
+            <template #default="{ row }">
+              {{ row.max_concurrency }}并发 · {{ row.max_team_members }}人 · {{ row.storage_quota_gb }}GB
+            </template>
+          </el-table-column>
+          <el-table-column label="单文件上限" width="90">
+            <template #default="{ row }">{{ row.max_upload_mb }} MB</template>
+          </el-table-column>
+          <el-table-column label="状态" width="75">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="85" fixed="right">
+            <template #default="{ row }">
+              <el-button text type="primary" size="small" @click="openPlanEdit(row)">编辑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <!-- 积分快捷充值管理 -->
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold">积分快捷充值管理</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">支持新增和编辑充值档位、售价、基础积分、赠送积分及上架状态，保存后实时同步到商家充值页</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="loadTab('payments')">刷新</el-button>
+            <el-button size="small" type="primary" @click="openRechargePkgEdit(null)">新增充值包</el-button>
+          </div>
+        </div>
+        <el-table :data="adminRechargePackages" size="small" stripe>
+          <el-table-column prop="sort_order" label="排序" width="60" />
+          <el-table-column label="充值包名称" min-width="150">
+            <template #default="{ row }">
+              <div class="font-semibold text-[#1A1D24]">{{ row.name }}</div>
+              <div class="text-[11px] text-[#9096A5] font-mono">{{ row.code }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="售价(¥)" width="105">
+            <template #default="{ row }">
+              <span class="font-medium text-[#1A1D24]">¥{{ Number(row.amount).toFixed(2) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="credits" label="基础积分" width="100" />
+          <el-table-column prop="bonus" label="赠送积分" width="100" />
+          <el-table-column label="合计到账" width="110">
+            <template #default="{ row }">
+              <span class="font-semibold text-[#3E5BFF]">{{ Number(row.credits) + Number(row.bonus) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
+          <el-table-column label="状态" width="75">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="85" fixed="right">
+            <template #default="{ row }">
+              <el-button text type="primary" size="small" @click="openRechargePkgEdit(row)">编辑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
     </div>
 
     <!-- 9. 系统设置（一体化选项卡卡片 + 底部保存栏） -->
@@ -1780,20 +1782,23 @@ async function loadTab(name: string | number) {
   } else if (t === 'credits') {
     creditsData.value = await adminApi.credits()
   } else if (t === 'orders') {
-    const [ord, invs, fin, pls, rpkgs] = await Promise.all([
+    const [ord, invs, fin] = await Promise.all([
       adminApi.orders(),
       adminApi.invoices(),
       adminApi.financeReconcile().catch(() => null),
-      adminApi.plans().catch(() => []),
-      adminApi.rechargePackages().catch(() => []),
     ])
     ordersData.value = ord
     adminInvoices.value = invs || []
     financeReport.value = fin
+  } else if (t === 'payments') {
+    const [chs, pls, rpkgs] = await Promise.all([
+      adminApi.paymentChannels(),
+      adminApi.plans().catch(() => []),
+      adminApi.rechargePackages().catch(() => []),
+    ])
+    paymentChannels.value = chs || []
     adminPlans.value = pls || []
     adminRechargePackages.value = rpkgs || []
-  } else if (t === 'payments') {
-    paymentChannels.value = await adminApi.paymentChannels()
   } else if (t === 'settings' || t === 'logs') {
     const [cfg, al] = await Promise.all([adminApi.settings(), adminApi.alerts()])
     settingsData.value = cfg
@@ -2110,7 +2115,7 @@ async function submitRechargePkgEdit() {
     })
     ElMessage.success('积分充值包已保存并同步生效')
     rechargePkgDialog.value = false
-    loadTab('orders')
+    loadTab('payments')
   } finally {
     savingRechargePkg.value = false
   }
@@ -2151,7 +2156,7 @@ async function submitPlanEdit() {
     })
     ElMessage.success('订阅套餐已保存并同步生效')
     planDialog.value = false
-    loadTab('orders')
+    loadTab('payments')
   } finally {
     savingPlan.value = false
   }
