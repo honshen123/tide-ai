@@ -133,41 +133,46 @@
 
           <!-- 3. 双胶囊参数选择行：选择模型 + 分辨率·比例·时长 -->
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <el-select
-              v-model="form.model_id"
-              placeholder="选择模型"
-              size="large"
-              class="w-full"
-              @change="onModelChange"
-            >
-              <el-option v-for="m in videoModels" :key="m.id" :label="m.display_name" :value="m.id">
-                <div class="flex items-center justify-between w-full gap-2">
-                  <span class="truncate">{{ m.display_name }}</span>
-                  <el-tag v-if="m.is_configured" size="small" type="success">已就绪</el-tag>
-                  <el-tag v-else size="small" type="info">待配置Key</el-tag>
-                </div>
-              </el-option>
-            </el-select>
+            <div>
+              <div class="text-xs font-medium text-[#5B6275] mb-1.5">选择模型</div>
+              <el-select
+                v-model="form.model_id"
+                placeholder="选择模型"
+                size="large"
+                class="w-full"
+                @change="onModelChange"
+              >
+                <el-option v-for="m in videoModels" :key="m.id" :label="m.display_name" :value="m.id">
+                  <div class="flex items-center justify-between w-full gap-2">
+                    <span class="truncate">{{ m.display_name }}</span>
+                    <el-tag v-if="m.is_configured" size="small" type="success">已就绪</el-tag>
+                    <el-tag v-else size="small" type="info">待配置Key</el-tag>
+                  </div>
+                </el-option>
+              </el-select>
+            </div>
 
-            <el-popover placement="bottom-end" :width="310" trigger="click">
-              <template #reference>
-                <button class="w-full h-10 px-4 rounded-xl border border-[#E5E8F0] hover:border-[#3E5BFF] bg-white flex items-center justify-between text-[13.5px] text-[#20232B] transition">
-                  <span class="font-medium truncate">
-                    {{ form.resolution }} · {{ form.aspect_ratio }} · {{ form.duration }}s{{ selectedModel?.capabilities?.supports_audio && form.with_audio ? ' · 音效' : '' }}
-                  </span>
-                  <TideIcon name="chevron-down" :size="14" class="text-[#9096A5] ml-2" />
-                </button>
-              </template>
-              <div class="space-y-3.5 text-xs">
-                <div>
-                  <div class="text-[#666E80] font-medium mb-1.5">输出清晰度</div>
-                  <el-radio-group v-model="form.resolution" size="small" @change="refreshEstimate">
-                    <el-radio-button value="720p">720p</el-radio-button>
-                    <el-radio-button value="1080p">1080p</el-radio-button>
-                  </el-radio-group>
-                </div>
-                <div>
-                  <div class="text-[#666E80] font-medium mb-1.5">画面比例</div>
+            <div>
+              <div class="text-xs font-medium text-[#5B6275] mb-1.5">输出规格</div>
+              <el-popover placement="bottom-end" :width="310" trigger="click">
+                <template #reference>
+                  <button class="w-full h-10 px-4 rounded-xl border border-[#E5E8F0] hover:border-[#3E5BFF] bg-white flex items-center justify-between text-[13.5px] text-[#20232B] transition">
+                    <span class="font-medium truncate">
+                      {{ form.resolution }} · {{ form.aspect_ratio }} · {{ form.duration }}s{{ selectedModel?.capabilities?.supports_audio && form.with_audio ? ' · 音效' : '' }}
+                    </span>
+                    <TideIcon name="chevron-down" :size="14" class="text-[#9096A5] ml-2" />
+                  </button>
+                </template>
+                <div class="space-y-3.5 text-xs">
+                  <div>
+                    <div class="text-[#666E80] font-medium mb-1.5">输出清晰度</div>
+                    <el-radio-group v-model="form.resolution" size="small" @change="refreshEstimate">
+                      <el-radio-button value="720p">720p</el-radio-button>
+                      <el-radio-button value="1080p">1080p</el-radio-button>
+                    </el-radio-group>
+                  </div>
+                  <div>
+                    <div class="text-[#666E80] font-medium mb-1.5">画面比例</div>
                   <div class="grid grid-cols-3 gap-1.5">
                     <button
                       v-for="ar in ['9:16', '16:9', '1:1']"
@@ -214,6 +219,7 @@
                 </div>
               </div>
             </el-popover>
+            </div>
           </div>
 
           <div
