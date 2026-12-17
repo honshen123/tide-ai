@@ -827,7 +827,7 @@
                 <div class="min-w-0 space-y-0.5" :class="isLongTextConfig(row) ? '' : 'sm:max-w-[46%]'">
                   <div class="flex items-center gap-2">
                     <span class="text-[13.5px] font-medium text-[#1A1D24]">
-                      {{ row.config_key === 'site_logo' ? '品牌 Logo' : (row.description || row.config_key) }}
+                      {{ configLabel(row) }}
                     </span>
                     <span
                       v-if="isConfigDirty(row)"
@@ -1713,9 +1713,16 @@ const settingSelectOptions: Record<string, Array<{ label: string; value: string 
   ],
 }
 
+function configLabel(row: any): string {
+  if (row.config_key === 'site_logo') return '品牌 Logo'
+  if (row.config_key === 'sandbox_enabled') return '沙箱测试通道开关'
+  return row.description || row.config_key
+}
+
 function configHelperHint(key: string): string {
   const map: Record<string, string> = {
     site_logo: '支持 PNG、JPG、WEBP 格式，建议透明背景横版图标，大小不超过 5MB',
+    sandbox_enabled: '开启后允许使用测试支付通道完成模拟下单与充值，正式上线运营时请关闭',
     storage_presigned_download: '开启后，大图片、视频下载与工作台预览直接走对象存储/CDN 短时签名直链，不占用服务器带宽',
     s3_endpoint: 'MinIO 或兼容 S3 服务接入地址，例如 http://minio:9000 或 https://s3.amazonaws.com',
     s3_public_endpoint: '可选，绑定公网或 CDN 加速域名后填写，留空则使用接入端点',
@@ -1781,9 +1788,19 @@ const settingGroups = computed(() => {
   const configs: any[] = settingsData.value.configs || []
   const map = new Map<string, any[]>()
   for (const item of configs) {
-    const g = String(item.config_group || 'other')
+    const g = item.config_key === 'sandbox_enabled' ? 'site' : String(item.config_group || 'other')
     if (!map.has(g)) map.set(g, [])
     map.get(g)!.push(item)
+  }
+  const siteItems = map.get('site')
+  if (siteItems && siteItems.length > 1) {
+    const sandboxIdx = siteItems.findIndex((i) => i.config_key === 'sandbox_enabled')
+    const logoIdx = siteItems.findIndex((i) => i.config_key === 'site_logo')
+    if (sandboxIdx !== -1 && logoIdx !== -1 && sandboxIdx !== logoIdx + 1) {
+      const [sandboxItem] = siteItems.splice(sandboxIdx, 1)
+      const newLogoIdx = siteItems.findIndex((i) => i.config_key === 'site_logo')
+      siteItems.splice(newLogoIdx + 1, 0, sandboxItem)
+    }
   }
   const groups = Array.from(map.entries())
     .map(([key, items]) => {
