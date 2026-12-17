@@ -720,7 +720,93 @@
         </div>
 
         <!-- 表单内容区 -->
-        <div v-if="visibleSettingGroups.length === 0" class="py-12">
+        <div v-if="activeSettingGroup === 'pricing'" class="divide-y divide-[#ECEEF4]">
+          <!-- AI 图片生成扣费标准 -->
+          <section>
+            <div class="px-6 pt-5 pb-3 flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h4 class="text-sm font-semibold text-[#1A1D24]">AI 图片生成扣费标准</h4>
+                <p class="text-xs text-[#8C93A4] mt-0.5">按模型、创作类型与输出清晰度设置单张图片扣除的积分数量，保存后立即生效</p>
+              </div>
+              <el-checkbox v-model="showSandboxPrices" size="small">显示测试通道</el-checkbox>
+            </div>
+            <div v-if="visibleImagePrices.length === 0" class="py-8">
+              <el-empty description="暂无图片计费项" :image-size="60" />
+            </div>
+            <div v-else class="divide-y divide-[#F0F2F7]">
+              <div
+                v-for="row in visibleImagePrices"
+                :key="row.id"
+                class="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-[#FAFBFD]/60 transition"
+              >
+                <div class="min-w-0 flex items-center flex-wrap gap-2">
+                  <span class="text-[13.5px] font-medium text-[#1A1D24]">{{ row.display_name }}</span>
+                  <span class="px-2 py-0.5 rounded-md bg-[#F2F4F9] text-xs text-[#4B5262]">{{ taskTypeLabel(row.task_type) }}</span>
+                  <span class="px-2 py-0.5 rounded-md bg-[#EEF1FF] text-xs font-medium text-[#3E5BFF]">{{ row.resolution }}</span>
+                  <span v-if="Number(row.is_sandbox) === 1" class="px-2 py-0.5 rounded-md bg-amber-50 text-[11px] text-amber-700">测试通道</span>
+                  <span
+                    v-if="isPriceDirty(row)"
+                    class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"
+                    title="已修改未保存"
+                  />
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <el-input-number
+                    v-model="row.credits_per_unit"
+                    :min="1"
+                    :max="10000"
+                    :step="1"
+                    controls-position="right"
+                    style="width: 150px"
+                  />
+                  <span class="text-xs text-[#8C93A4] w-14">积分 / 张</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- AI 视频生成扣费标准 -->
+          <section>
+            <div class="px-6 pt-5 pb-3">
+              <h4 class="text-sm font-semibold text-[#1A1D24]">AI 视频生成扣费标准</h4>
+              <p class="text-xs text-[#8C93A4] mt-0.5">视频按每 5 秒为一个计费单位向上取整（例如 8 秒视频按 2 个计费单位扣除），保存后立即生效</p>
+            </div>
+            <div v-if="visibleVideoPrices.length === 0" class="py-8">
+              <el-empty description="暂无视频计费项" :image-size="60" />
+            </div>
+            <div v-else class="divide-y divide-[#F0F2F7]">
+              <div
+                v-for="row in visibleVideoPrices"
+                :key="row.id"
+                class="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-[#FAFBFD]/60 transition"
+              >
+                <div class="min-w-0 flex items-center flex-wrap gap-2">
+                  <span class="text-[13.5px] font-medium text-[#1A1D24]">{{ row.display_name }}</span>
+                  <span class="px-2 py-0.5 rounded-md bg-[#EEF1FF] text-xs font-medium text-[#3E5BFF]">{{ row.resolution }}</span>
+                  <span v-if="Number(row.is_sandbox) === 1" class="px-2 py-0.5 rounded-md bg-amber-50 text-[11px] text-amber-700">测试通道</span>
+                  <span
+                    v-if="isPriceDirty(row)"
+                    class="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block"
+                    title="已修改未保存"
+                  />
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <el-input-number
+                    v-model="row.credits_per_unit"
+                    :min="1"
+                    :max="10000"
+                    :step="5"
+                    controls-position="right"
+                    style="width: 150px"
+                  />
+                  <span class="text-xs text-[#8C93A4] w-14">积分 / 5秒</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div v-else-if="visibleSettingGroups.length === 0" class="py-12">
           <el-empty description="未找到匹配的设置项" />
         </div>
 
@@ -1577,8 +1663,10 @@ const planForm = reactive<any>({
   status: 1,
 })
 const adminInvoices = ref<any[]>([])
-const settingsData = ref<any>({ configs: [], operation_logs: [] })
+const settingsData = ref<any>({ configs: [], model_prices: [], operation_logs: [] })
 const settingsSnapshot = ref<Record<string, string>>({})
+const priceSnapshot = ref<Record<number, number>>({})
+const showSandboxPrices = ref(false)
 const activeSettingGroup = ref('site')
 const settingKeyword = ref('')
 const savingConfigs = ref(false)
@@ -1697,13 +1785,50 @@ const settingGroups = computed(() => {
     if (!map.has(g)) map.set(g, [])
     map.get(g)!.push(item)
   }
-  return Array.from(map.entries())
+  const groups = Array.from(map.entries())
     .map(([key, items]) => {
       const meta = settingGroupMeta[key] || { label: `其他配置 (${key})`, desc: '扩展系统运行参数', order: 99 }
       return { key, label: meta.label, desc: meta.desc, order: meta.order, items }
     })
-    .sort((a, b) => a.order - b.order)
+  groups.push({
+    key: 'pricing',
+    label: '积分计费',
+    desc: '设置制作 AI 图片与 AI 视频时每次扣除的积分数量',
+    order: 1.5,
+    items: [],
+  })
+  return groups.sort((a, b) => a.order - b.order)
 })
+
+const visibleImagePrices = computed(() => {
+  const rows: any[] = settingsData.value.model_prices || []
+  return rows.filter((r) => r.model_type !== 'video_gen' && (showSandboxPrices.value || Number(r.is_sandbox) !== 1))
+})
+
+const visibleVideoPrices = computed(() => {
+  const rows: any[] = settingsData.value.model_prices || []
+  return rows.filter((r) => r.model_type === 'video_gen' && (showSandboxPrices.value || Number(r.is_sandbox) !== 1))
+})
+
+function taskTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    image_gen: '创意生图',
+    main_image: '商品主图',
+    product_set: '商品套图',
+    detail_page: '详情长图',
+    sku_batch: 'SKU 批量图',
+    replicate: '爆款复刻',
+    inpaint: '局部重绘',
+    video_gen: 'AI 视频',
+    default: '通用生图',
+  }
+  return map[t] || t
+}
+
+function isPriceDirty(row: any): boolean {
+  const orig = priceSnapshot.value[Number(row.id)]
+  return orig !== undefined && orig !== Number(row.credits_per_unit)
+}
 
 const visibleSettingGroups = computed(() => {
   const kw = settingKeyword.value.trim().toLowerCase()
@@ -1770,12 +1895,20 @@ const settingsDirtyCount = computed(() => {
   return (settingsData.value.configs || []).filter((r: any) => isConfigDirty(r)).length
 })
 
-function captureSettingsSnapshot(configs: any[]) {
+function captureSettingsSnapshot(configs: any[], modelPrices?: any[]) {
   const next: Record<string, string> = {}
   for (const c of configs || []) {
     next[String(c.config_key)] = String(c.config_value ?? '')
   }
   settingsSnapshot.value = next
+  if (modelPrices) {
+    const pSnap: Record<number, number> = {}
+    for (const p of modelPrices) {
+      p.credits_per_unit = Number(p.credits_per_unit || 1)
+      pSnap[Number(p.id)] = p.credits_per_unit
+    }
+    priceSnapshot.value = pSnap
+  }
 }
 
 function resetConfigs() {
@@ -2116,7 +2249,7 @@ async function loadTab(name: string | number) {
   } else if (t === 'settings' || t === 'logs') {
     const [cfg, al] = await Promise.all([adminApi.settings(), adminApi.alerts()])
     settingsData.value = cfg
-    captureSettingsSnapshot(cfg?.configs || [])
+    captureSettingsSnapshot(cfg?.configs || [], cfg?.model_prices || [])
     alertsData.value = al
   }
 }
@@ -2519,8 +2652,11 @@ async function handleReviewInvoice(row: any, status: 'issued' | 'rejected') {
 async function saveConfigs() {
   savingConfigs.value = true
   try {
-    await adminApi.saveSettings(settingsData.value.configs || [])
-    captureSettingsSnapshot(settingsData.value.configs || [])
+    const dirtyPrices = (settingsData.value.model_prices || [])
+      .filter((p: any) => isPriceDirty(p))
+      .map((p: any) => ({ id: Number(p.id), credits_per_unit: Number(p.credits_per_unit) }))
+    await adminApi.saveSettings(settingsData.value.configs || [], dirtyPrices.length ? dirtyPrices : undefined)
+    captureSettingsSnapshot(settingsData.value.configs || [], settingsData.value.model_prices || [])
     await siteStore.refresh()
     ElMessage.success('系统配置已保存')
     alertsData.value = await adminApi.alerts()

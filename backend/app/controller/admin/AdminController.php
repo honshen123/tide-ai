@@ -1243,12 +1243,29 @@ class AdminController
         }
         unset($row);
         $opLogs = Db::name('sys_operation_log')->order('id', 'desc')->limit(80)->select()->toArray();
-        return ApiResponse::success(['configs' => $configs, 'operation_logs' => $opLogs]);
+        $modelPrices = Db::name('ai_model_price')
+            ->alias('p')
+            ->join('ai_model m', 'm.id = p.model_id')
+            ->where('m.status', 1)
+            ->where('p.status', 1)
+            ->field('p.id, p.model_id, m.model_code, m.display_name, m.model_type, m.is_sandbox, p.task_type, p.resolution, p.credits_per_unit, p.provider_unit_cost, p.updated_at')
+            ->order('m.is_sandbox', 'asc')
+            ->order('m.sort_order', 'asc')
+            ->order('p.task_type', 'asc')
+            ->order('p.resolution', 'asc')
+            ->select()
+            ->toArray();
+        return ApiResponse::success([
+            'configs'        => $configs,
+            'model_prices'   => $modelPrices,
+            'operation_logs' => $opLogs,
+        ]);
     }
 
     public function saveSettings(Request $request): Response
     {
         $items = (array)$request->post('configs', []);
+        $priceItems = (array)$request->post('model_prices', []);
         $existingRows = Db::name('system_config')->column('value_type', 'config_key');
         foreach ($items as $item) {
             $key = trim((string)($item['config_key'] ?? ''));
@@ -1270,6 +1287,29 @@ class AdminController
                 'updated_at'   => date('Y-m-d H:i:s'),
             ]);
         }
+
+        if (!empty($priceItems)) {
+            $now = date('Y-m-d H:i:s');
+            foreach ($priceItems as $pr) {
+                $priceId = (int)($pr['id'] ?? 0);
+                $credits = (int)($pr['credits_per_unit'] ?? 0);
+                if ($priceId <= 0) {
+                    continue;
+                }
+                if ($credits <= 0) {
+                    throw new BizException('AI 图片/视频单次扣除积分必须为大于 0 的整数', 42281, 422);
+                }
+                $upd = [
+                    'credits_per_unit' => $credits,
+                    'updated_at'       => $now,
+                ];
+                if (array_key_exists('provider_unit_cost', $pr) && $pr['provider_unit_cost'] !== '' && $pr['provider_unit_cost'] !== null) {
+                    $upd['provider_unit_cost'] = max(0.0, round((float)$pr['provider_unit_cost'], 4));
+                }
+                Db::name('ai_model_price')->where('id', $priceId)->update($upd);
+            }
+        }
+
         return ApiResponse::success(['saved' => true], '系统配置已保存');
     }
 

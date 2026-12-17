@@ -184,7 +184,8 @@ export const adminApi = {
   markViolation: (id: number, isViolation: number, reason: string) =>
     http.post(`/admin/assets/${id}/violation`, { is_violation: isViolation, violation_reason: reason }) as Promise<any>,
   settings: () => http.get('/admin/settings') as Promise<any>,
-  saveSettings: (configs: any[]) => http.put('/admin/settings', { configs }) as Promise<any>,
+  saveSettings: (configs: any[], modelPrices?: any[]) =>
+    http.put('/admin/settings', { configs, ...(modelPrices ? { model_prices: modelPrices } : {}) }) as Promise<any>,
   uploadLogo: (file: File) => {
     const fd = new FormData()
     fd.append('file', file)
