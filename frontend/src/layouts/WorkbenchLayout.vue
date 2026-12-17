@@ -89,8 +89,25 @@
         </div>
       </nav>
 
-      <!-- 底部用户与积分信息栏（对齐参考截图左下角） -->
-      <div class="p-3 border-t border-[#E6E8F0]">
+      <!-- 底部用户与套餐信息栏（左下角） -->
+      <div class="p-3 border-t border-[#E6E8F0] space-y-2">
+        <!-- 商家身份显示当前套餐与到期时间 -->
+        <div
+          v-if="!authStore.isAdmin && authStore.profile"
+          class="rounded-xl bg-white border border-[#E6E8F0] hover:border-[#3E5BFF]/50 px-3 py-2.5 cursor-pointer transition"
+          @click="router.push('/billing')"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-[#1A1D24] truncate">{{ planDisplayName }}</span>
+            <span class="text-[11px] font-medium text-[#3E5BFF] shrink-0">
+              {{ authStore.plan?.code === 'free' ? '升级' : '续费' }}
+            </span>
+          </div>
+          <div class="text-[11px] mt-1 truncate" :class="planExpireClass">
+            {{ planExpireText }}
+          </div>
+        </div>
+
         <el-dropdown trigger="click" placement="top-start" class="w-full" @command="onUserCommand">
           <div class="w-full flex items-center justify-between px-2 py-2 rounded-xl hover:bg-white/80 cursor-pointer transition">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -268,6 +285,35 @@ const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创
 const shortPlanName = computed(() => {
   const n = authStore.plan?.name || '轻享'
   return n.replace('体验版', '').replace('版', '') || '轻享'
+})
+
+const planDisplayName = computed(() => authStore.plan?.name || '免费体验版')
+
+const planExpireMeta = computed(() => {
+  const raw = String(authStore.tenant?.plan_expire_at || '').trim()
+  if (!raw) {
+    return { text: '长期有效', status: 'normal' as const }
+  }
+  const dateOnly = raw.slice(0, 10)
+  const expireTs = new Date(raw.replace(' ', 'T')).getTime()
+  if (Number.isNaN(expireTs)) {
+    return { text: `到期：${dateOnly}`, status: 'normal' as const }
+  }
+  const diffDays = Math.ceil((expireTs - Date.now()) / 86400000)
+  if (diffDays < 0) {
+    return { text: `已到期：${dateOnly}`, status: 'expired' as const }
+  }
+  if (diffDays <= 7) {
+    return { text: `即将到期：${dateOnly}`, status: 'warning' as const }
+  }
+  return { text: `到期：${dateOnly}`, status: 'normal' as const }
+})
+
+const planExpireText = computed(() => planExpireMeta.value.text)
+const planExpireClass = computed(() => {
+  if (planExpireMeta.value.status === 'expired') return 'text-red-500 font-medium'
+  if (planExpireMeta.value.status === 'warning') return 'text-amber-600 font-medium'
+  return 'text-[#8C93A4]'
 })
 
 function isActive(path: string) {
