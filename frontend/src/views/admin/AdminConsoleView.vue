@@ -1345,7 +1345,7 @@ const sectionTitleMap: Record<string, string> = {
   tasks: '任务监控',
   credits: '积分管理',
   orders: '订单管理',
-  payments: '支付配置',
+  payments: '支付管理',
   settings: '系统设置',
   logs: '日志管理',
 }
