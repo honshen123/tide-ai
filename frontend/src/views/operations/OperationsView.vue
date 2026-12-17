@@ -272,13 +272,13 @@
           <p class="text-xs text-[#9096A5] mt-0.5">严格分离【真实平台数据】与【AI 趋势预测洞察】</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <el-select v-model="trendFilter.platform" placeholder="全部平台" clearable size="small" style="width: 130px" @change="loadTrends">
+          <el-select v-model="trendFilter.platform" placeholder="全部平台" clearable size="small" style="width: 130px" @change="() => loadTrends(false)">
             <el-option v-for="p in ['TikTok Shop', '天猫', '淘宝', '京东', '抖音', 'Shopee', 'Lazada']" :key="p" :label="p" :value="p" />
           </el-select>
-          <el-select v-model="trendFilter.market" placeholder="国家市场" clearable size="small" style="width: 120px" @change="loadTrends">
+          <el-select v-model="trendFilter.market" placeholder="国家市场" clearable size="small" style="width: 120px" @change="() => loadTrends(false)">
             <el-option v-for="m in ['印尼', '中国', '泰国', '越南', '马来西亚', '新加坡', '美国']" :key="m" :label="m" :value="m" />
           </el-select>
-          <el-select v-model="trendFilter.category" placeholder="商品/创作分类" clearable size="small" style="width: 130px" @change="loadTrends">
+          <el-select v-model="trendFilter.category" placeholder="商品/创作分类" clearable size="small" style="width: 130px" @change="() => loadTrends(false)">
             <el-option label="商品主图" value="image_gen" />
             <el-option label="商品套图" value="product_set" />
             <el-option label="详情长图" value="detail_page" />
@@ -306,7 +306,7 @@
             </div>
             <div class="flex items-center justify-between mt-3 pt-2 border-t border-[#ECEEF4] text-xs">
               <span class="text-[#9096A5]">真实引用 {{ tpl.usage_count }} 次</span>
-              <el-button text type="primary" size="small" @click="router.push('/ai-image')">
+              <el-button text type="primary" size="small" @click="goGenerateWithPrompt(tpl.prompt_content)">
                 <span class="inline-flex items-center gap-1">
                   <span>立即使用</span>
                   <TideIcon name="arrow-right" :size="12" />
@@ -318,38 +318,54 @@
       </div>
 
       <!-- 区块 B：AI 趋势预测洞察（关键词分析 + 爆款视觉分析） -->
-      <div class="tide-card p-5 space-y-4 border-dashed">
+      <div v-loading="loadingTrends" class="tide-card p-5 space-y-4 border-dashed">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-2">
-            <el-tag size="small" type="warning">AI 趋势参考（基于模型分析，仅供参考）</el-tag>
+          <div class="flex flex-wrap items-center gap-2">
+            <el-tag size="small" :type="aiPredictions.llm_used ? 'success' : 'warning'">
+              {{ aiPredictions.llm_used ? 'AI 大模型实时洞察' : '平台策略趋势分析' }}
+            </el-tag>
             <span class="text-xs text-[#9096A5]">{{ aiPredictions.disclaimer }}</span>
+            <span v-if="aiPredictions.generated_at" class="text-[11px] text-[#9096A5]">更新于 {{ aiPredictions.generated_at }}</span>
           </div>
+          <el-button size="small" plain :loading="loadingTrends" @click="loadTrends(true)">重新分析</el-button>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <!-- 关键词分析 -->
           <div class="space-y-2">
-            <div class="text-xs font-semibold text-[#20232B]">AI 预测高潜力视觉关键词分析</div>
+            <div class="text-xs font-semibold text-[#20232B]">高潜力视觉关键词分析（{{ aiPredictions.platform || '综合平台' }} · {{ aiPredictions.market || '综合市场' }}）</div>
             <el-table :data="aiPredictions.keywords || []" size="small" border>
-              <el-table-column prop="keyword" label="关键词" />
-              <el-table-column prop="heat_index" label="预测热度" width="85" />
-              <el-table-column prop="growth" label="趋势增幅" width="85" />
-              <el-table-column prop="scene" label="适用场景" />
+              <el-table-column prop="keyword" label="关键词" min-width="115" />
+              <el-table-column prop="heat_index" label="热度" width="62" />
+              <el-table-column prop="growth" label="增幅" width="68" />
+              <el-table-column prop="scene" label="适用场景" min-width="115" show-overflow-tooltip />
+              <el-table-column label="操作" width="90" fixed="right">
+                <template #default="{ row }">
+                  <el-button text type="primary" size="small" @click="goGenerateWithPrompt(row.recommended_prompt || row.keyword)">
+                    带入生图
+                  </el-button>
+                </template>
+              </el-table-column>
             </el-table>
           </div>
 
           <!-- 爆款视觉分析 -->
           <div class="space-y-2">
-            <div class="text-xs font-semibold text-[#20232B]">AI 爆款视觉结构分析</div>
-            <div v-for="(v, idx) in aiPredictions.visual_analysis || []" :key="idx" class="p-3 rounded-xl border border-[#E8EAF0] bg-[#FAFBFD] text-xs space-y-1.5">
-              <div class="font-semibold text-[#20232B] flex justify-between">
+            <div class="text-xs font-semibold text-[#20232B]">爆款视觉结构分析</div>
+            <div v-for="(v, idx) in aiPredictions.visual_analysis || []" :key="idx" class="p-3.5 rounded-xl border border-[#E8EAF0] bg-[#FAFBFD] text-xs space-y-2">
+              <div class="font-semibold text-[#20232B] flex items-center justify-between gap-2">
                 <span>{{ v.title }}</span>
                 <el-tag size="small" effect="plain">{{ v.ratio }}</el-tag>
               </div>
               <div class="text-[#5B6275]"><strong>光影：</strong>{{ v.lighting }} · <strong>构图：</strong>{{ v.composition }}</div>
-              <div class="flex items-center gap-1.5">
-                <span class="text-[#9096A5]">主色板：</span>
-                <span v-for="c in v.palette" :key="c" class="w-4 h-4 rounded-full border inline-block" :style="{ backgroundColor: c }" :title="c" />
+              <div class="flex items-center justify-between gap-2 pt-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[#9096A5]">主色板：</span>
+                  <span v-for="c in v.palette" :key="c" class="w-4 h-4 rounded-full border inline-block" :style="{ backgroundColor: c }" :title="c" />
+                </div>
+                <el-button text type="primary" size="small" @click="goGenerateWithPrompt(v.recommended_prompt || v.title)">
+                  一键带入生图
+                </el-button>
               </div>
             </div>
           </div>
@@ -405,30 +421,49 @@ const memberForm = reactive({ username: '', email: '', nickname: '', password: '
 const editForm = reactive({ id: 0, nickname: '', member_role: 'member', is_owner: false })
 const inviteForm = reactive({ email: '', member_role: 'member' })
 const trendFilter = reactive({ platform: '', market: '', category: '' })
+const loadingTrends = ref(false)
 
-async function loadTrends() {
-  const res = await authApi.trends({
-    platform: trendFilter.platform || undefined,
-    market: trendFilter.market || undefined,
-    category: trendFilter.category || undefined,
-  })
-  realTemplates.value = res?.real_data?.templates || []
-  heatTrend.value = res?.real_data?.heat_trend_7d || []
-  aiPredictions.value = res?.ai_predictions || {}
-  await nextTick()
-  if (heatChartRef.value) {
-    const chart = echarts.init(heatChartRef.value)
-    chart.setOption({
-      tooltip: { trigger: 'axis' },
-      legend: { data: ['每日任务量', '生成图片数'] },
-      grid: { left: 38, right: 20, top: 32, bottom: 24 },
-      xAxis: { type: 'category', data: heatTrend.value.map((x: any) => x.stat_date) },
-      yAxis: { type: 'value' },
-      series: [
-        { name: '每日任务量', type: 'bar', data: heatTrend.value.map((x: any) => x.tasks_total), itemStyle: { color: '#3E5BFF' } },
-        { name: '生成图片数', type: 'line', smooth: true, data: heatTrend.value.map((x: any) => x.images_generated), itemStyle: { color: '#10B981' } },
-      ],
+function goGenerateWithPrompt(prompt?: string) {
+  const text = String(prompt || '').trim()
+  if (text) {
+    router.push({ path: '/ai-image', query: { tab: 'image', prompt: text } })
+  } else {
+    router.push('/ai-image')
+  }
+}
+
+async function loadTrends(forceRefresh = false) {
+  loadingTrends.value = true
+  try {
+    const res = await authApi.trends({
+      platform: trendFilter.platform || undefined,
+      market: trendFilter.market || undefined,
+      category: trendFilter.category || undefined,
+      refresh: forceRefresh === true ? 1 : undefined,
     })
+    realTemplates.value = res?.real_data?.templates || []
+    heatTrend.value = res?.real_data?.heat_trend_7d || []
+    aiPredictions.value = res?.ai_predictions || {}
+    await nextTick()
+    if (heatChartRef.value) {
+      const chart = echarts.getInstanceByDom(heatChartRef.value) || echarts.init(heatChartRef.value)
+      chart.setOption({
+        tooltip: { trigger: 'axis' },
+        legend: { data: ['每日任务量', '生成图片数'] },
+        grid: { left: 38, right: 20, top: 32, bottom: 24 },
+        xAxis: { type: 'category', data: heatTrend.value.map((x: any) => x.stat_date) },
+        yAxis: { type: 'value' },
+        series: [
+          { name: '每日任务量', type: 'bar', data: heatTrend.value.map((x: any) => x.tasks_total), itemStyle: { color: '#3E5BFF' } },
+          { name: '生成图片数', type: 'line', smooth: true, data: heatTrend.value.map((x: any) => x.images_generated), itemStyle: { color: '#10B981' } },
+        ],
+      })
+    }
+    if (forceRefresh === true) {
+      ElMessage.success('已更新最新趋势洞察')
+    }
+  } finally {
+    loadingTrends.value = false
   }
 }
 

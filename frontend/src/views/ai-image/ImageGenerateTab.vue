@@ -371,6 +371,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { assetApi, creditApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
@@ -634,7 +635,12 @@ function statusTagType(s: string) {
   return 'primary'
 }
 
+const route = useRoute()
+
 onMounted(async () => {
+  if (typeof route.query.prompt === 'string' && route.query.prompt.trim()) {
+    form.prompt = route.query.prompt.trim()
+  }
   loadHistory()
   templates.value = await generationApi.templates('image_gen')
 })
