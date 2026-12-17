@@ -2,9 +2,16 @@
   <div class="min-h-screen flex bg-[#F4F5F9] text-[#20232B]">
     <!-- 左侧固定导航栏（还原 TIDE 参考截图：柔和灰底 + 实心品牌蓝选中胶囊 + 底部账号积分栏） -->
     <aside class="w-[216px] shrink-0 bg-[#F4F5F9] flex flex-col fixed inset-y-0 left-0 z-30 select-none">
-      <!-- TIDE 品牌 Logo -->
+      <!-- 品牌 Logo -->
       <div class="h-16 px-5 flex items-center cursor-pointer" @click="router.push('/home')">
-        <span class="text-[24px] font-black tracking-tight text-[#3E5BFF]">TIDE</span>
+        <img
+          v-if="siteStore.hasCustomLogo"
+          :src="siteStore.siteLogo"
+          :alt="siteStore.siteName"
+          class="max-h-8 max-w-[160px] object-contain"
+          @error="siteStore.logoFailed = true"
+        />
+        <span v-else class="text-[24px] font-black tracking-tight text-[#3E5BFF]">TIDE</span>
       </div>
 
       <!-- 导航分组 -->
@@ -214,12 +221,14 @@ import {
   Wallet,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
+import { useSiteStore } from '@/stores/site'
 import { authApi } from '@/api'
 import TideIcon from '@/components/TideIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const siteStore = useSiteStore()
 const checkingIn = ref(false)
 const notices = ref<any[]>([])
 
@@ -299,6 +308,7 @@ async function onUserCommand(cmd: string) {
 }
 
 onMounted(() => {
+  siteStore.load()
   if (!authStore.profile) authStore.fetchProfile()
 })
 </script>

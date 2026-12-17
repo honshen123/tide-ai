@@ -9,6 +9,7 @@ export const authApi = {
   resetPassword: (data: { email: string; verify_code: string; new_password: string }) =>
     http.post('/auth/reset-password', data) as Promise<any>,
   legalDocuments: () => http.get('/legal/documents') as Promise<any>,
+  siteConfig: () => http.get('/public/site-config') as Promise<any>,
   submitEnterpriseLead: (data: {
     contact_name: string
     company_name: string

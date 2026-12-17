@@ -4,13 +4,22 @@
     <header class="sticky top-0 z-40 border-b border-slate-200/70 bg-white/80 backdrop-blur-xl">
       <div class="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 lg:px-8">
         <router-link to="/" class="flex items-center gap-2.5 group">
-          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B44E7] via-[#405CFF] to-[#0EA5E9] text-base font-black text-white shadow-md shadow-[#405CFF]/30 transition group-hover:scale-105">
-            T
-          </div>
-          <div class="leading-tight">
-            <span class="text-lg font-extrabold tracking-tight text-[#0F172A]">TIDE 潮汐 AI</span>
-            <span class="ml-1.5 hidden rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-semibold text-[#405CFF] sm:inline-block">商业视觉引擎</span>
-          </div>
+          <img
+            v-if="siteStore.hasCustomLogo"
+            :src="siteStore.siteLogo"
+            :alt="siteStore.siteName"
+            class="h-9 max-w-[160px] object-contain"
+            @error="siteStore.logoFailed = true"
+          />
+          <template v-else>
+            <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#2B44E7] via-[#405CFF] to-[#0EA5E9] text-base font-black text-white shadow-md shadow-[#405CFF]/30 transition group-hover:scale-105">
+              T
+            </div>
+            <div class="leading-tight">
+              <span class="text-lg font-extrabold tracking-tight text-[#0F172A]">{{ siteStore.shortBrandName }}</span>
+              <span class="ml-1.5 hidden rounded-full border border-[#405CFF]/20 bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-semibold text-[#405CFF] sm:inline-block">商业视觉引擎</span>
+            </div>
+          </template>
         </router-link>
 
         <nav class="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
@@ -1049,9 +1058,11 @@ import {
 } from '@element-plus/icons-vue'
 import { authApi, billingApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useSiteStore } from '@/stores/site'
 import TideIcon from '@/components/TideIcon.vue'
 
 const authStore = useAuthStore()
+const siteStore = useSiteStore()
 
 const navItems = [
   { id: 'cases', label: '出图案例' },
@@ -1542,6 +1553,7 @@ async function loadPlans() {
 }
 
 onMounted(() => {
+  siteStore.load()
   loadPlans()
   window.addEventListener('scroll', onWindowScroll, { passive: true })
   setTimeout(runIntroSplitDemo, 650)

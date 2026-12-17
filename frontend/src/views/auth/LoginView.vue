@@ -3,16 +3,25 @@
     <!-- 左侧品牌视觉展示 -->
     <div class="hidden lg:flex lg:w-[46%] bg-gradient-to-br from-[#2B44E7] via-[#405CFF] to-[#6880FF] text-white p-12 flex-col justify-between">
       <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-white/20 backdrop-blur flex items-center justify-center font-bold text-xl">T</div>
-        <div>
-          <div class="text-xl font-bold tracking-wide">TIDE 潮汐 AI</div>
-          <div class="text-xs text-white/80">商业级 AI 电商内容生产 SaaS 平台</div>
-        </div>
+        <img
+          v-if="siteStore.hasCustomLogo"
+          :src="siteStore.siteLogo"
+          :alt="siteStore.siteName"
+          class="h-10 max-w-[180px] object-contain rounded-lg bg-white/95 px-2.5 py-1"
+          @error="siteStore.logoFailed = true"
+        />
+        <template v-else>
+          <div class="w-10 h-10 rounded-xl bg-white/20 backdrop-blur flex items-center justify-center font-bold text-xl">T</div>
+          <div>
+            <div class="text-xl font-bold tracking-wide">{{ siteStore.shortBrandName }}</div>
+            <div class="text-xs text-white/80">商业级 AI 电商内容生产 SaaS 平台</div>
+          </div>
+        </template>
       </div>
 
       <div class="space-y-6 max-w-lg">
         <h1 class="text-4xl font-bold leading-snug">
-          开启你的 AI 带货模式<br />一站式商品视觉内容工作台
+          {{ siteStore.siteSlogan }}<br />一站式商品视觉内容工作台
         </h1>
         <p class="text-white/85 text-sm leading-relaxed">
           面向淘宝、天猫、拼多多、抖音、TikTok Shop、Shopee、Lazada 商家。上传商品图与卖点，即可自动生成高转化主图、商品套图、详情长图、SKU 批量图、爆款复刻与带货视频。
@@ -181,10 +190,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElNotification, type FormInstance } from 'element-plus'
 import { authApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useSiteStore } from '@/stores/site'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const siteStore = useSiteStore()
 
 const mode = ref<'login' | 'register' | 'reset'>('login')
 const submitting = ref(false)
@@ -231,6 +242,7 @@ const activeLegalContent = computed(() =>
 )
 
 onMounted(() => {
+  siteStore.load()
   const qInv = route?.query?.invite
   const inv = typeof qInv === 'string' ? qInv.trim() : ''
   if (inv) {

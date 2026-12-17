@@ -1043,8 +1043,10 @@ import * as echarts from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, modelApi } from '@/api'
 import { useClientPager } from '@/composables/usePager'
+import { useSiteStore } from '@/stores/site'
 
 const route = useRoute()
+const siteStore = useSiteStore()
 const tab = computed(() => String(route.meta.adminTab || 'dashboard'))
 const sectionTitleMap: Record<string, string> = {
   dashboard: '控制台',
@@ -1303,6 +1305,7 @@ async function onLogoFileChange(e: Event, row: any) {
       logoImgError.value = false
       row.config_value = res.logo_url
       settingsSnapshot.value[row.config_key] = res.logo_url
+      await siteStore.refresh()
       ElMessage.success('品牌 Logo 已上传并更新')
     }
   } finally {
@@ -1647,6 +1650,7 @@ async function saveConfigs() {
   try {
     await adminApi.saveSettings(settingsData.value.configs || [])
     captureSettingsSnapshot(settingsData.value.configs || [])
+    await siteStore.refresh()
     ElMessage.success('系统配置已保存')
     alertsData.value = await adminApi.alerts()
   } finally {

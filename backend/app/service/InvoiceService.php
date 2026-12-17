@@ -156,7 +156,7 @@ class InvoiceService
             throw new BizException('驳回开票申请时必须填写驳回原因', 42270, 422);
         }
 
-        return Db::transaction(function () use ($adminUserId, $invoiceId, $status, $invoiceCode, $rejectReason) {
+        $updated = Db::transaction(function () use ($adminUserId, $invoiceId, $status, $invoiceCode, $rejectReason) {
             $row = Db::name('invoice_request')->where('id', $invoiceId)->lock(true)->find();
             if (!$row) {
                 throw new BizException('开票申请不存在', 40461, 404);
@@ -207,5 +207,57 @@ class InvoiceService
 
             return Db::name('invoice_request')->where('id', $invoiceId)->find();
         });
+
+        // 事务提交后通过 MailService 真实投递电子发票/审核结果邮件（发信失败不回滚已落库的审核结果）
+        $mailDelivered = false;
+        $mailChannel = 'none';
+        $mailError = '';
+        $receiverEmail = trim((string)($updated['receiver_email'] ?? ''));
+        if ($receiverEmail !== '' && filter_var($receiverEmail, FILTER_VALIDATE_EMAIL)) {
+            $subject = $status === 'issued'
+                ? "【TIDE 潮汐 AI】电子发票已开具（订单 {$updated['order_no']}）"
+                : "【TIDE 潮汐 AI】开票申请审核未通过（订单 {$updated['order_no']}）";
+            if ($status === 'issued') {
+                $textBody = "您好，您申请的电子发票已开具：\n"
+                    . "申请单号：{$updated['invoice_no']}\n"
+                    . "关联订单：{$updated['order_no']}\n"
+                    . "发票抬头：{$updated['title']}\n"
+                    . "开票金额：¥{$updated['amount']}\n"
+                    . "发票号/下载链接：{$updated['invoice_code']}\n"
+                    . "感谢您使用 TIDE 潮汐 AI。";
+                $htmlBody = "<div style=\"font-family:sans-serif;padding:20px;color:#1A1D24;line-height:1.7\">"
+                    . "<h3 style=\"margin:0 0 12px;color:#3E5BFF\">电子发票已开具</h3>"
+                    . "<p>申请单号：<strong>{$updated['invoice_no']}</strong><br/>"
+                    . "关联订单：{$updated['order_no']}<br/>"
+                    . "发票抬头：{$updated['title']}<br/>"
+                    . "开票金额：<strong>¥{$updated['amount']}</strong><br/>"
+                    . "发票号/下载链接：<strong>" . htmlspecialchars((string)$updated['invoice_code'], ENT_QUOTES, 'UTF-8') . "</strong></p>"
+                    . "<p style=\"font-size:12px;color:#6D7485\">如有疑问请联系平台客服。</p></div>";
+            } else {
+                $textBody = "您好，您的电子发票申请（{$updated['invoice_no']}，订单 {$updated['order_no']}）未通过审核。\n"
+                    . "驳回原因：{$updated['reject_reason']}\n"
+                    . "您可在工作台【套餐与积分】修正抬头或税号信息后重新提交。";
+                $htmlBody = "<div style=\"font-family:sans-serif;padding:20px;color:#1A1D24;line-height:1.7\">"
+                    . "<h3 style=\"margin:0 0 12px;color:#D97706\">开票申请未通过审核</h3>"
+                    . "<p>申请单号：{$updated['invoice_no']}<br/>关联订单：{$updated['order_no']}<br/>"
+                    . "驳回原因：<strong>" . htmlspecialchars((string)$updated['reject_reason'], ENT_QUOTES, 'UTF-8') . "</strong></p>"
+                    . "<p style=\"font-size:12px;color:#6D7485\">您可在工作台【套餐与积分】修正信息后重新提交申请。</p></div>";
+            }
+
+            try {
+                $mailRes = (new MailService())->send($receiverEmail, $subject, $textBody, $htmlBody);
+                $mailDelivered = (bool)($mailRes['delivered'] ?? false);
+                $mailChannel = (string)($mailRes['channel'] ?? 'none');
+            } catch (\Throwable $e) {
+                $mailError = $e->getMessage();
+            }
+        }
+
+        $updated['mail_delivered'] = $mailDelivered;
+        $updated['mail_channel'] = $mailChannel;
+        if ($mailError !== '') {
+            $updated['mail_error'] = $mailError;
+        }
+        return $updated;
     }
 }

@@ -21,6 +21,7 @@ Route::group('api/v1', function () {
     Route::get('health', 'api.InternalController/health');
     Route::get('openapi.json', 'api.InternalController/openapi');
     Route::get('dicts', 'api.AuthController/dicts');
+    Route::get('public/site-config', 'api.AuthController/siteConfig');
     Route::get('brand/logo/:filename', 'admin.AdminController/serveBrandLogo');
     Route::get('legal/documents', 'api.AuthController/legalDocuments');
     Route::post('leads/enterprise', 'api.AuthController/submitEnterpriseLead')

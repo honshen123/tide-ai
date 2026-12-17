@@ -51,6 +51,28 @@ class AuthController
         return ApiResponse::success((new AuthService())->legalDocuments());
     }
 
+    /**
+     * 公开站点基础品牌配置（仅白名单字段：平台名称、标语、品牌 Logo、注册开关）
+     */
+    public function siteConfig(): Response
+    {
+        $rows = Db::name('system_config')
+            ->whereIn('config_key', ['site_name', 'site_slogan', 'site_logo', 'allow_register'])
+            ->select()
+            ->toArray();
+        $map = [];
+        foreach ($rows as $r) {
+            $map[(string)$r['config_key']] = (string)($r['config_value'] ?? '');
+        }
+        $allowRaw = strtolower(trim($map['allow_register'] ?? 'true'));
+        return ApiResponse::success([
+            'site_name'      => trim($map['site_name'] ?? '') ?: 'TIDE 潮汐 AI 电商内容工作台',
+            'site_slogan'    => trim($map['site_slogan'] ?? '') ?: '开启你的 AI 带货模式',
+            'site_logo'      => trim($map['site_logo'] ?? '') ?: '/logo-tide.svg',
+            'allow_register' => in_array($allowRaw, ['1', 'true', 'yes'], true),
+        ]);
+    }
+
     public function submitEnterpriseLead(Request $request): Response
     {
         $lead = (new \app\service\EnterpriseLeadService())->submitLead(

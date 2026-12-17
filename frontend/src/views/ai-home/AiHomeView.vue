@@ -3,7 +3,7 @@
     <div class="relative z-10 max-w-3xl mx-auto space-y-6">
       <!-- 顶部居中主标语与模式切换（高保真还原参考截图3） -->
       <div class="text-center pt-6 pb-2 space-y-3">
-        <h1 class="text-[34px] md:text-[38px] font-bold tracking-tight text-[#1A1D24]">开启你的 AI 带货模式</h1>
+        <h1 class="text-[34px] md:text-[38px] font-bold tracking-tight text-[#1A1D24]">{{ siteStore.siteSlogan }}</h1>
         <p class="text-[14px] text-[#7D8496]">描述你的想法，开启视频 / 图片创作 / 分析提示词等</p>
 
         <div class="pt-3 flex justify-center">
@@ -291,11 +291,13 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { agentApi, assetApi, generationApi, modelApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useSiteStore } from '@/stores/site'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 import TideIcon from '@/components/TideIcon.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+const siteStore = useSiteStore()
 
 const workMode = ref<'create' | 'operate'>('create')
 const promptInput = ref('')
