@@ -234,29 +234,61 @@
               历史 ({{ historyList.length }})
             </button>
           </div>
-          <div v-if="bottomTab === 'templates'" class="flex items-center gap-4 text-xs">
-            <span class="font-semibold text-[#1A1D24] border-b-2 border-[#1A1D24] pb-1">精选模版</span>
-            <span class="text-[#9096A5]">商品卖点</span>
+          <div v-if="bottomTab === 'templates'" class="text-xs text-[#8C93A4]">
+            共 {{ filteredTemplates.length }} 种商业风格
           </div>
         </div>
 
-        <div v-if="bottomTab === 'templates'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div
-            v-for="tpl in templates"
-            :key="tpl.id"
-            class="p-4 rounded-2xl border border-[#ECEEF4] hover:border-[#3E5BFF] cursor-pointer transition bg-[#FAFBFD] flex flex-col justify-between"
-            @click="applyTemplate(tpl)"
-          >
-            <div>
-              <div class="flex items-center justify-between gap-2 mb-1.5">
-                <span class="font-semibold text-sm text-[#1A1D24]">{{ tpl.title }}</span>
-                <span class="text-[11px] px-2 py-0.5 rounded-full bg-white border border-[#E5E8F0] text-[#5B6275]">{{ tpl.style_tag }}</span>
+        <div v-if="bottomTab === 'templates'" class="space-y-3">
+          <div v-if="templateStyleTags.length > 1" class="flex flex-wrap gap-1.5">
+            <button
+              class="px-2.5 py-1 rounded-full text-[11.5px] border transition"
+              :class="
+                selectedStyleTag === ''
+                  ? 'border-[#3E5BFF] bg-[#EEF1FF] text-[#3E5BFF] font-medium'
+                  : 'border-[#E5E8F0] bg-white text-[#5B6275] hover:border-[#3E5BFF]/50'
+              "
+              @click="selectedStyleTag = ''"
+            >
+              全部风格
+            </button>
+            <button
+              v-for="tag in templateStyleTags"
+              :key="tag"
+              class="px-2.5 py-1 rounded-full text-[11.5px] border transition"
+              :class="
+                selectedStyleTag === tag
+                  ? 'border-[#3E5BFF] bg-[#EEF1FF] text-[#3E5BFF] font-medium'
+                  : 'border-[#E5E8F0] bg-white text-[#5B6275] hover:border-[#3E5BFF]/50'
+              "
+              @click="selectedStyleTag = tag"
+            >
+              {{ tag }}
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div
+              v-for="tpl in filteredTemplates"
+              :key="tpl.id"
+              class="p-4 rounded-2xl border border-[#ECEEF4] hover:border-[#3E5BFF] cursor-pointer transition bg-[#FAFBFD] flex flex-col justify-between"
+              @click="applyTemplate(tpl)"
+            >
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <span class="font-semibold text-sm text-[#1A1D24]">{{ tpl.title }}</span>
+                  <span class="text-[11px] px-2 py-0.5 rounded-full bg-white border border-[#E5E8F0] text-[#5B6275] shrink-0">{{ tpl.style_tag }}</span>
+                </div>
+                <p class="text-xs text-[#6D7485] line-clamp-3 leading-relaxed">{{ tpl.prompt_content }}</p>
               </div>
-              <p class="text-xs text-[#6D7485] line-clamp-3 leading-relaxed">{{ tpl.prompt_content }}</p>
-            </div>
-            <div class="inline-flex items-center gap-1 text-[11px] text-[#3E5BFF] font-medium mt-3">
-              <span>使用此模版</span>
-              <TideIcon name="arrow-right" :size="12" />
+              <div class="flex items-center justify-between mt-3">
+                <span v-if="tpl.platform_tag" class="text-[11px] text-[#9096A5]">适用 {{ tpl.platform_tag }}</span>
+                <span v-else />
+                <span class="inline-flex items-center gap-1 text-[11px] text-[#3E5BFF] font-medium">
+                  <span>使用此模版</span>
+                  <TideIcon name="arrow-right" :size="12" />
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -399,6 +431,19 @@ const activeTask = ref<any>(null)
 const historyList = ref<any[]>([])
 const historyPager = useClientPager(historyList, 6)
 const templates = ref<any[]>([])
+const selectedStyleTag = ref('')
+const templateStyleTags = computed(() => {
+  const set = new Set<string>()
+  for (const t of templates.value) {
+    const tag = String(t.style_tag || '').trim()
+    if (tag) set.add(tag)
+  }
+  return Array.from(set)
+})
+const filteredTemplates = computed(() => {
+  if (!selectedStyleTag.value) return templates.value
+  return templates.value.filter((t) => String(t.style_tag || '').trim() === selectedStyleTag.value)
+})
 const compareVisible = ref(false)
 const versionDrawer = ref(false)
 const inpaintVisible = ref(false)

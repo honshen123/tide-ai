@@ -37,7 +37,17 @@ class OperationsController
         if ($market !== '') {
             $tplQuery->where('title|description|prompt_content', 'like', "%{$market}%");
         }
-        $templates = $tplQuery->order('usage_count', 'desc')->select()->toArray();
+        $rawTemplates = $tplQuery->order('usage_count', 'desc')->order('id', 'asc')->select()->toArray();
+        $templates = [];
+        $seenTpl = [];
+        foreach ($rawTemplates as $t) {
+            $k = ($t['category'] ?? '') . '::' . trim((string)($t['title'] ?? ''));
+            if (isset($seenTpl[$k])) {
+                continue;
+            }
+            $seenTpl[$k] = true;
+            $templates[] = $t;
+        }
 
         $dailyRows = Db::name('statistics_daily')
             ->where('stat_date', '>=', date('Y-m-d', strtotime('-6 days')))
