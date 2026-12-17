@@ -450,6 +450,57 @@
 
     <!-- 7. 套餐与支付订单 + 财务对账 + 电子发票审核 -->
     <div v-else-if="tab === 'orders'" class="space-y-4">
+      <!-- 订阅套餐全项配置管理 -->
+      <div class="tide-card p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold">订阅套餐管理</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">支持编辑各版本价格、周期、积分、图片/视频额度、并发、席位、存储、模型权限与权益文案，保存后同步生效至官网与订购页</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" @click="loadTab('orders')">刷新</el-button>
+            <el-button size="small" type="primary" @click="openPlanEdit(null)">+ 新增套餐</el-button>
+          </div>
+        </div>
+        <el-table :data="adminPlans" size="small" stripe>
+          <el-table-column prop="sort_order" label="排序" width="60" />
+          <el-table-column label="套餐名称" min-width="150">
+            <template #default="{ row }">
+              <div class="font-semibold text-[#1A1D24]">{{ row.name }}</div>
+              <div class="text-[11px] text-[#9096A5] font-mono">{{ row.code }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="月付 / 年付(¥)" width="145">
+            <template #default="{ row }">
+              <span class="font-medium">¥{{ row.price_monthly }}</span> / <span class="text-[#3E5BFF] font-medium">¥{{ row.price_yearly }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="duration_days" label="周期(天)" width="80" />
+          <el-table-column prop="monthly_credits" label="每月积分" width="90" />
+          <el-table-column label="图片 / 视频额度" width="120">
+            <template #default="{ row }">{{ row.image_quota }} / {{ row.video_quota }}</template>
+          </el-table-column>
+          <el-table-column label="并发 / 席位 / 存储" width="145">
+            <template #default="{ row }">
+              {{ row.max_concurrency }}并发 · {{ row.max_team_members }}人 · {{ row.storage_quota_gb }}GB
+            </template>
+          </el-table-column>
+          <el-table-column label="单文件上限" width="90">
+            <template #default="{ row }">{{ row.max_upload_mb }} MB</template>
+          </el-table-column>
+          <el-table-column label="状态" width="75">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="85" fixed="right">
+            <template #default="{ row }">
+              <el-button text type="primary" size="small" @click="openPlanEdit(row)">编辑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
       <div v-if="financeReport" class="tide-card p-5 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -891,6 +942,90 @@
       </template>
     </el-dialog>
 
+    <!-- 编辑 / 新增订阅套餐全项弹窗 -->
+    <el-dialog v-model="planDialog" :title="planForm.id ? `编辑订阅套餐 - ${planForm.name}` : '新增订阅套餐'" width="680px">
+      <el-form :model="planForm" label-position="top" size="default">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <el-form-item label="套餐编码 *">
+            <el-input v-model="planForm.code" :disabled="Boolean(planForm.id)" placeholder="如 starter / pro" />
+          </el-form-item>
+          <el-form-item label="套餐名称 *">
+            <el-input v-model="planForm.name" placeholder="如 专业版" />
+          </el-form-item>
+          <el-form-item label="排序权重（越小越靠前）">
+            <el-input-number v-model="planForm.sort_order" :min="0" class="!w-full" />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="套餐简介">
+          <el-input v-model="planForm.description" placeholder="一句话说明适用商家规模与核心卖点" />
+        </el-form-item>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <el-form-item label="月付价格 (¥)">
+            <el-input-number v-model="planForm.price_monthly" :min="0" :precision="2" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="年付价格 (¥)">
+            <el-input-number v-model="planForm.price_yearly" :min="0" :precision="2" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="单周期有效天数">
+            <el-input-number v-model="planForm.duration_days" :min="1" :max="3650" class="!w-full" />
+          </el-form-item>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <el-form-item label="每月赠送积分">
+            <el-input-number v-model="planForm.monthly_credits" :min="0" :step="100" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="图片生成额度">
+            <el-input-number v-model="planForm.image_quota" :min="0" :step="100" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="视频生成额度">
+            <el-input-number v-model="planForm.video_quota" :min="0" :step="10" class="!w-full" />
+          </el-form-item>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <el-form-item label="最大并发数">
+            <el-input-number v-model="planForm.max_concurrency" :min="1" :max="200" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="最大团队席位">
+            <el-input-number v-model="planForm.max_team_members" :min="1" :max="500" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="存储空间 (GB)">
+            <el-input-number v-model="planForm.storage_quota_gb" :min="1" :max="10000" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="单文件上限 (MB)">
+            <el-input-number v-model="planForm.max_upload_mb" :min="1" :max="500" class="!w-full" />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="允许使用的模型编码（英文逗号分隔，留空表示不限制）">
+          <el-input
+            v-model="planForm.allowed_models_text"
+            placeholder="例如：seedream-5.0-pro, video-sora-2, video-seedance-pro"
+          />
+        </el-form-item>
+
+        <el-form-item label="套餐核心权益亮点（每行一条，同步展示在官网与套餐订购页）">
+          <el-input
+            v-model="planForm.features_text"
+            type="textarea"
+            :rows="4"
+            placeholder="每行输入一条权益描述，例如：&#10;每月 3000 创作积分&#10;支持 4K 超清商品套图与详情长图&#10;支持最多 10 名团队成员协作"
+          />
+        </el-form-item>
+
+        <el-form-item label="上架状态">
+          <el-switch v-model="planForm.status" :active-value="1" :inactive-value="0" active-text="上架销售" inactive-text="下架隐藏" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="planDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingPlan" @click="submitPlanEdit">保存套餐</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 积分调账弹窗 -->
     <el-dialog v-model="adjustDialog" :title="`积分人工调账 - ${adjustForm.tenant_name}`" width="440px">
       <el-form :model="adjustForm" label-position="top">
@@ -1173,6 +1308,29 @@ const platformTasks = ref<any[]>([])
 const queueMonitor = ref<any>({ pending_in_redis: 0, dead_letter_size: 0, workers: [] })
 const creditsData = ref<any>({ accounts: [], transactions: [] })
 const ordersData = ref<any>({ payments: [] })
+const adminPlans = ref<any[]>([])
+const planDialog = ref(false)
+const savingPlan = ref(false)
+const planForm = reactive<any>({
+  id: 0,
+  code: '',
+  name: '',
+  description: '',
+  price_monthly: 0,
+  price_yearly: 0,
+  duration_days: 30,
+  monthly_credits: 0,
+  image_quota: 100,
+  video_quota: 0,
+  max_concurrency: 3,
+  max_upload_mb: 30,
+  storage_quota_gb: 10,
+  max_team_members: 5,
+  allowed_models_text: '',
+  features_text: '',
+  sort_order: 0,
+  status: 1,
+})
 const adminInvoices = ref<any[]>([])
 const settingsData = ref<any>({ configs: [], operation_logs: [] })
 const settingsSnapshot = ref<Record<string, string>>({})
@@ -1521,14 +1679,16 @@ async function loadTab(name: string | number) {
   } else if (t === 'credits') {
     creditsData.value = await adminApi.credits()
   } else if (t === 'orders') {
-    const [ord, invs, fin] = await Promise.all([
+    const [ord, invs, fin, pls] = await Promise.all([
       adminApi.orders(),
       adminApi.invoices(),
       adminApi.financeReconcile().catch(() => null),
+      adminApi.plans().catch(() => []),
     ])
     ordersData.value = ord
     adminInvoices.value = invs || []
     financeReport.value = fin
+    adminPlans.value = pls || []
   } else if (t === 'payments') {
     paymentChannels.value = await adminApi.paymentChannels()
   } else if (t === 'settings' || t === 'logs') {
@@ -1744,6 +1904,103 @@ async function syncOrder(orderNo: string) {
   const res = await adminApi.syncOrder(orderNo)
   ElMessage.success(res?.message || '查单完成')
   loadTab('orders')
+}
+
+function parseJsonArray(raw: any): string[] {
+  if (Array.isArray(raw)) return raw.map((x) => String(x))
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed.map((x) => String(x))
+    } catch {
+      return raw.split(',').map((s) => s.trim()).filter(Boolean)
+    }
+  }
+  return []
+}
+
+function openPlanEdit(row: any | null) {
+  if (row) {
+    planForm.id = Number(row.id)
+    planForm.code = String(row.code || '')
+    planForm.name = String(row.name || '')
+    planForm.description = String(row.description || '')
+    planForm.price_monthly = Number(row.price_monthly ?? 0)
+    planForm.price_yearly = Number(row.price_yearly ?? 0)
+    planForm.duration_days = Number(row.duration_days ?? 30)
+    planForm.monthly_credits = Number(row.monthly_credits ?? 0)
+    planForm.image_quota = Number(row.image_quota ?? 100)
+    planForm.video_quota = Number(row.video_quota ?? 0)
+    planForm.max_concurrency = Number(row.max_concurrency ?? 3)
+    planForm.max_upload_mb = Number(row.max_upload_mb ?? 30)
+    planForm.storage_quota_gb = Number(row.storage_quota_gb ?? 10)
+    planForm.max_team_members = Number(row.max_team_members ?? 5)
+    planForm.allowed_models_text = parseJsonArray(row.allowed_models_json).join(', ')
+    planForm.features_text = parseJsonArray(row.features_json).join('\n')
+    planForm.sort_order = Number(row.sort_order ?? 0)
+    planForm.status = Number(row.status ?? 1)
+  } else {
+    planForm.id = 0
+    planForm.code = ''
+    planForm.name = ''
+    planForm.description = ''
+    planForm.price_monthly = 99
+    planForm.price_yearly = 999
+    planForm.duration_days = 30
+    planForm.monthly_credits = 1000
+    planForm.image_quota = 500
+    planForm.video_quota = 20
+    planForm.max_concurrency = 5
+    planForm.max_upload_mb = 30
+    planForm.storage_quota_gb = 20
+    planForm.max_team_members = 5
+    planForm.allowed_models_text = ''
+    planForm.features_text = ''
+    planForm.sort_order = (adminPlans.value.length + 1) * 10
+    planForm.status = 1
+  }
+  planDialog.value = true
+}
+
+async function submitPlanEdit() {
+  if (!planForm.name.trim()) {
+    ElMessage.warning('请填写套餐名称')
+    return
+  }
+  savingPlan.value = true
+  try {
+    await adminApi.savePlan({
+      id: planForm.id,
+      code: planForm.code,
+      name: planForm.name.trim(),
+      description: planForm.description.trim(),
+      price_monthly: planForm.price_monthly,
+      price_yearly: planForm.price_yearly,
+      duration_days: planForm.duration_days,
+      monthly_credits: planForm.monthly_credits,
+      image_quota: planForm.image_quota,
+      video_quota: planForm.video_quota,
+      max_concurrency: planForm.max_concurrency,
+      max_upload_mb: planForm.max_upload_mb,
+      storage_quota_gb: planForm.storage_quota_gb,
+      max_team_members: planForm.max_team_members,
+      allowed_models_json: planForm.allowed_models_text
+        .split(',')
+        .map((s: string) => s.trim())
+        .filter(Boolean),
+      features_json: planForm.features_text
+        .split(/\r?\n/)
+        .map((s: string) => s.trim())
+        .filter(Boolean),
+      sort_order: planForm.sort_order,
+      status: planForm.status,
+    })
+    ElMessage.success('订阅套餐已保存并同步生效')
+    planDialog.value = false
+    loadTab('orders')
+  } finally {
+    savingPlan.value = false
+  }
 }
 
 function exportFinanceCsv() {

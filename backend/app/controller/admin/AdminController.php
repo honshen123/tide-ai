@@ -689,27 +689,91 @@ class AdminController
     public function savePlan(Request $request): Response
     {
         $id = (int)$request->post('id', 0);
+        $name = trim((string)$request->post('name', ''));
+        if ($name === '' || mb_strlen($name) > 64) {
+            throw new BizException('套餐名称不能为空且不超过 64 字', 42280, 422);
+        }
+
+        $allowedModelsRaw = $request->post('allowed_models_json', null);
+        if (is_string($allowedModelsRaw)) {
+            $decoded = json_decode($allowedModelsRaw, true);
+            $allowedModels = is_array($decoded)
+                ? array_values(array_filter(array_map('trim', $decoded), static fn($v) => $v !== ''))
+                : array_values(array_filter(array_map('trim', explode(',', $allowedModelsRaw)), static fn($v) => $v !== ''));
+        } elseif (is_array($allowedModelsRaw)) {
+            $allowedModels = array_values(array_filter(array_map(static fn($v) => trim((string)$v), $allowedModelsRaw), static fn($v) => $v !== ''));
+        } else {
+            $allowedModels = [];
+        }
+
+        $featuresRaw = $request->post('features_json', null);
+        if (is_string($featuresRaw)) {
+            $decoded = json_decode($featuresRaw, true);
+            $features = is_array($decoded)
+                ? array_values(array_filter(array_map(static fn($v) => trim((string)$v), $decoded), static fn($v) => $v !== ''))
+                : array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $featuresRaw) ?: []), static fn($v) => $v !== ''));
+        } elseif (is_array($featuresRaw)) {
+            $features = array_values(array_filter(array_map(static fn($v) => trim((string)$v), $featuresRaw), static fn($v) => $v !== ''));
+        } else {
+            $features = [];
+        }
+
+        $now = date('Y-m-d H:i:s');
         $data = [
-            'name'             => trim((string)$request->post('name', '')),
-            'description'      => (string)$request->post('description', ''),
-            'price_monthly'    => (float)$request->post('price_monthly', 0),
-            'price_yearly'     => (float)$request->post('price_yearly', 0),
-            'monthly_credits'  => (int)$request->post('monthly_credits', 0),
-            'image_quota'      => (int)$request->post('image_quota', 100),
-            'video_quota'      => (int)$request->post('video_quota', 0),
-            'max_concurrency'  => (int)$request->post('max_concurrency', 3),
-            'storage_quota_gb' => (int)$request->post('storage_quota_gb', 10),
-            'max_team_members' => (int)$request->post('max_team_members', 5),
-            'status'           => (int)$request->post('status', 1),
-            'updated_at'       => date('Y-m-d H:i:s'),
+            'name'                => $name,
+            'description'         => mb_substr(trim((string)$request->post('description', '')), 0, 255),
+            'price_monthly'       => max(0, round((float)$request->post('price_monthly', 0), 2)),
+            'price_yearly'        => max(0, round((float)$request->post('price_yearly', 0), 2)),
+            'duration_days'       => max(1, (int)$request->post('duration_days', 30)),
+            'monthly_credits'     => max(0, (int)$request->post('monthly_credits', 0)),
+            'image_quota'         => max(0, (int)$request->post('image_quota', 100)),
+            'video_quota'         => max(0, (int)$request->post('video_quota', 0)),
+            'max_concurrency'     => max(1, (int)$request->post('max_concurrency', 3)),
+            'max_upload_mb'       => max(1, (int)$request->post('max_upload_mb', 30)),
+            'storage_quota_gb'    => max(1, (int)$request->post('storage_quota_gb', 10)),
+            'max_team_members'    => max(1, (int)$request->post('max_team_members', 5)),
+            'allowed_models_json' => json_encode($allowedModels, JSON_UNESCAPED_UNICODE),
+            'features_json'       => json_encode($features, JSON_UNESCAPED_UNICODE),
+            'sort_order'          => (int)$request->post('sort_order', 0),
+            'status'              => (int)$request->post('status', 1) === 1 ? 1 : 0,
+            'updated_at'          => $now,
         ];
+
         if ($id > 0) {
+            $exists = Db::name('membership_plan')->where('id', $id)->find();
+            if (!$exists) {
+                throw new BizException('套餐不存在', 40480, 404);
+            }
             Db::name('membership_plan')->where('id', $id)->update($data);
         } else {
-            $data['code'] = trim((string)$request->post('code', 'plan_' . time()));
-            $data['created_at'] = date('Y-m-d H:i:s');
+            $code = strtolower(trim((string)$request->post('code', '')));
+            if ($code === '') {
+                $code = 'plan_' . time();
+            }
+            if (!preg_match('/^[a-z0-9_-]{2,32}$/', $code)) {
+                throw new BizException('套餐编码需为 2-32 位小写字母、数字、下划线或短横线', 42281, 422);
+            }
+            if (Db::name('membership_plan')->where('code', $code)->find()) {
+                throw new BizException("套餐编码 {$code} 已存在", 40980, 409);
+            }
+            $data['code'] = $code;
+            $data['created_at'] = $now;
             $id = (int)Db::name('membership_plan')->insertGetId($data);
         }
+
+        Db::name('sys_operation_log')->insert([
+            'tenant_id'   => (int)$request->tenantId,
+            'user_id'     => (int)$request->userId,
+            'module'      => 'admin_plan',
+            'action'      => 'save_plan',
+            'method'      => 'POST',
+            'path'        => '/api/v1/admin/plans',
+            'ip'          => $request->ip(),
+            'params_json' => json_encode(['plan_id' => $id, 'name' => $name, 'price_monthly' => $data['price_monthly'], 'price_yearly' => $data['price_yearly']], JSON_UNESCAPED_UNICODE),
+            'status_code' => 200,
+            'created_at'  => $now,
+        ]);
+
         return ApiResponse::success(Db::name('membership_plan')->where('id', $id)->find(), '套餐配置已保存');
     }
 
