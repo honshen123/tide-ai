@@ -162,8 +162,16 @@ Route::group('api/v1', function () {
                 ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
             Route::get('leads', 'admin.AdminController/leads')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::get('leads/summary', 'admin.AdminController/leadsSummary')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:view');
             Route::put('leads/:id', 'admin.AdminController/updateLead')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
+            Route::post('membership/process-expirations', 'admin.AdminController/processMembershipExpirations')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
+            Route::get('finance/reconcile', 'admin.AdminController/financeReconcile')
+                ->middleware(RbacMiddleware::class, 'admin:credit:view');
+            Route::get('finance/reconcile/export', 'admin.AdminController/exportFinanceReconcile')
+                ->middleware(RbacMiddleware::class, 'admin:credit:view');
 
             Route::get('users', 'admin.AdminController/users')
                 ->middleware(RbacMiddleware::class, 'admin:user:view');

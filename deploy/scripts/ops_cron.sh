@@ -2,9 +2,10 @@
 # TIDE 潮汐 AI 电商内容工作台 - 生产环境定时运维脚本
 #
 # 推荐 Crontab 配置（宿主机 crontab -e）：
-#   */5 * * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh alert  >> /var/log/tide-ops-alert.log 2>&1
-#   0   3 * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh backup >> /var/log/tide-ops-backup.log 2>&1
-#   30  4 * * 0  /opt/tide-ai/deploy/scripts/ops_cron.sh gc     >> /var/log/tide-ops-gc.log 2>&1
+#   */5 * * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh alert      >> /var/log/tide-ops-alert.log 2>&1
+#   0   2 * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh membership >> /var/log/tide-ops-membership.log 2>&1
+#   0   3 * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh backup     >> /var/log/tide-ops-backup.log 2>&1
+#   30  4 * * 0  /opt/tide-ai/deploy/scripts/ops_cron.sh gc         >> /var/log/tide-ops-gc.log 2>&1
 
 set -euo pipefail
 
@@ -28,6 +29,19 @@ case "$MODE" in
       $app->initialize();
       $svc = new \app\service\OpsAlertService();
       $res = $svc->evaluateAndNotify(false);
+      echo json_encode($res, JSON_UNESCAPED_UNICODE) . PHP_EOL;
+    '
+    ;;
+
+  membership)
+    log "Processing membership expiration reminders and automatic downgrades..."
+    cd "$ROOT_DIR"
+    $COMPOSE_CMD exec -T backend php -r '
+      require "vendor/autoload.php";
+      $app = new \think\App();
+      $app->initialize();
+      $svc = new \app\service\MembershipLifecycleService();
+      $res = $svc->processExpirationsAndReminders(7);
       echo json_encode($res, JSON_UNESCAPED_UNICODE) . PHP_EOL;
     '
     ;;

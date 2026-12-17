@@ -104,4 +104,32 @@ class EnterpriseLeadService
         ]);
         return Db::name('enterprise_lead')->where('id', $id)->find();
     }
+
+    public function funnelSummary(): array
+    {
+        $rows = Db::name('enterprise_lead')
+            ->field('status, COUNT(*) AS cnt')
+            ->group('status')
+            ->select()
+            ->toArray();
+        $map = ['new' => 0, 'contacted' => 0, 'converted' => 0, 'closed' => 0];
+        $total = 0;
+        foreach ($rows as $r) {
+            $st = (string)($r['status'] ?? '');
+            $c = (int)($r['cnt'] ?? 0);
+            $total += $c;
+            if (isset($map[$st])) {
+                $map[$st] = $c;
+            }
+        }
+        $conversionRate = $total > 0 ? round(($map['converted'] / $total) * 100, 1) : 0.0;
+        return [
+            'total'           => $total,
+            'new'             => $map['new'],
+            'contacted'       => $map['contacted'],
+            'converted'       => $map['converted'],
+            'closed'          => $map['closed'],
+            'conversion_rate' => $conversionRate,
+        ];
+    }
 }

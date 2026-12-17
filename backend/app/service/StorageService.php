@@ -215,10 +215,44 @@ class StorageService
         }
 
         $publicBase = $this->getPublicBaseUrl();
-        $fileUrl = "{$publicBase}/" . ltrim($storageKey, '/');
-        $previewUrl = $previewKey ? "{$publicBase}/" . ltrim($previewKey, '/') : $fileUrl;
-        $thumbUrl = $thumbKey ? "{$publicBase}/" . ltrim($thumbKey, '/') : $fileUrl;
+        $cleanOrigKey = ltrim($storageKey, '/');
+        $cleanPreviewKey = $previewKey ? ltrim($previewKey, '/') : null;
+        $cleanThumbKey = $thumbKey ? ltrim($thumbKey, '/') : null;
+
+        $fileUrl = "{$publicBase}/{$cleanOrigKey}";
+        $previewUrl = $cleanPreviewKey ? "{$publicBase}/{$cleanPreviewKey}" : $fileUrl;
+        $thumbUrl = $cleanThumbKey ? "{$publicBase}/{$cleanThumbKey}" : $fileUrl;
         $fileNo = IdGenerator::generate('GEN');
+
+        // 商业闭环：AI 生成的图片与视频同步上传至已配置的云对象存储（S3/MinIO、阿里云 OSS、腾讯云 COS）
+        $storageCfg = $this->resolveStorageConfig();
+        $actualDriver = 'local';
+        if ($this->isCloudDriver($storageCfg['driver']) && is_file($absPath)) {
+            $body = file_get_contents($absPath);
+            if ($body !== false) {
+                $cloudUrl = $this->uploadToCloud($cleanOrigKey, $body, $mimeType, $storageCfg);
+                if ($cloudUrl !== '') {
+                    $actualDriver = $storageCfg['driver'];
+                    $fileUrl = $cloudUrl;
+                    if ($cleanPreviewKey && is_file("{$localRoot}/{$cleanPreviewKey}")) {
+                        $pBody = file_get_contents("{$localRoot}/{$cleanPreviewKey}");
+                        if ($pBody !== false) {
+                            $previewUrl = $this->uploadToCloud($cleanPreviewKey, $pBody, 'image/jpeg', $storageCfg) ?: $fileUrl;
+                        }
+                    } else {
+                        $previewUrl = $fileUrl;
+                    }
+                    if ($cleanThumbKey && is_file("{$localRoot}/{$cleanThumbKey}")) {
+                        $tBody = file_get_contents("{$localRoot}/{$cleanThumbKey}");
+                        if ($tBody !== false) {
+                            $thumbUrl = $this->uploadToCloud($cleanThumbKey, $tBody, 'image/jpeg', $storageCfg) ?: $fileUrl;
+                        }
+                    } else {
+                        $thumbUrl = $fileUrl;
+                    }
+                }
+            }
+        }
 
         $id = (int)Db::name('asset_file')->insertGetId([
             'file_no'        => $fileNo,
@@ -226,10 +260,10 @@ class StorageService
             'user_id'        => $userId,
             'category'       => $category,
             'original_name'  => mb_substr($originalName, 0, 255),
-            'storage_driver' => $this->resolveStorageConfig()['driver'],
-            'storage_key'    => ltrim($storageKey, '/'),
-            'preview_key'    => $previewKey ? ltrim($previewKey, '/') : null,
-            'thumbnail_key'  => $thumbKey ? ltrim($thumbKey, '/') : null,
+            'storage_driver' => $actualDriver,
+            'storage_key'    => $cleanOrigKey,
+            'preview_key'    => $cleanPreviewKey,
+            'thumbnail_key'  => $cleanThumbKey,
             'file_url'       => $fileUrl,
             'preview_url'    => $previewUrl,
             'thumbnail_url'  => $thumbUrl,

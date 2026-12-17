@@ -168,7 +168,11 @@ export const adminApi = {
   plans: () => http.get('/admin/plans') as Promise<any[]>,
   savePlan: (data: any) => http.post('/admin/plans', data) as Promise<any>,
   orders: () => http.get('/admin/orders') as Promise<any>,
+  syncOrder: (orderNo: string) => http.post(`/admin/orders/${orderNo}/sync`) as Promise<any>,
   refundOrder: (orderNo: string, reason: string) => http.post(`/admin/orders/${orderNo}/refund`, { reason }) as Promise<any>,
+  financeReconcile: () => http.get('/admin/finance/reconcile') as Promise<any>,
+  leadsSummary: () => http.get('/admin/leads/summary') as Promise<any>,
+  processMembershipExpirations: () => http.post('/admin/membership/process-expirations') as Promise<any>,
   invoices: (status?: string) => http.get('/admin/invoices', { params: status ? { status } : {} }) as Promise<any[]>,
   reviewInvoice: (id: number, data: { status: 'issued' | 'rejected'; invoice_code?: string; reject_reason?: string }) =>
     http.put(`/admin/invoices/${id}`, data) as Promise<any>,

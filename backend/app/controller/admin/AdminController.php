@@ -929,4 +929,35 @@ class AdminController
         $res = (new \app\service\EnterpriseLeadService())->adminUpdate((int)$request->userId, $id, $request->post());
         return ApiResponse::success($res, '线索跟进状态已更新');
     }
+
+    public function leadsSummary(): Response
+    {
+        return ApiResponse::success((new \app\service\EnterpriseLeadService())->funnelSummary());
+    }
+
+    public function processMembershipExpirations(): Response
+    {
+        $res = (new \app\service\MembershipLifecycleService())->processExpirationsAndReminders(7);
+        return ApiResponse::success($res, '会员到期提醒与降级巡检已执行');
+    }
+
+    public function financeReconcile(Request $request): Response
+    {
+        $start = $request->get('start_date') ? (string)$request->get('start_date') : null;
+        $end = $request->get('end_date') ? (string)$request->get('end_date') : null;
+        return ApiResponse::success((new \app\service\FinanceReconcileService())->generateReport($start, $end));
+    }
+
+    public function exportFinanceReconcile(Request $request): Response
+    {
+        $start = $request->get('start_date') ? (string)$request->get('start_date') : null;
+        $end = $request->get('end_date') ? (string)$request->get('end_date') : null;
+        $csv = (new \app\service\FinanceReconcileService())->exportCsv($start, $end);
+        $filename = 'tide_finance_reconcile_' . date('Ymd_His') . '.csv';
+        return Response::create($csv, 'html', 200)->header([
+            'Content-Type'        => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"',
+            'Cache-Control'       => 'private, no-store',
+        ]);
+    }
 }

@@ -90,12 +90,39 @@
       </div>
 
       <div class="tide-card p-5 space-y-3">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-base font-semibold">官网企业定制咨询留资线索</h3>
             <p class="text-xs text-[#9096A5] mt-0.5">来自产品官网「预约 1v1 演示 / 获取定制报价」表单的高意向企业客户</p>
           </div>
-          <el-button size="small" @click="loadTab('tenants')">刷新线索</el-button>
+          <div class="flex items-center gap-2">
+            <el-button size="small" plain :loading="checkingMembership" @click="runMembershipCheck">
+              巡检会员到期
+            </el-button>
+            <el-button size="small" @click="loadTab('tenants')">刷新线索</el-button>
+          </div>
+        </div>
+        <div v-if="leadSummary" class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">累计线索</div>
+            <div class="text-lg font-bold text-[#1A1D24] mt-0.5">{{ leadSummary.total }}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">待跟进</div>
+            <div class="text-lg font-bold text-amber-600 mt-0.5">{{ leadSummary.new }}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">已联系</div>
+            <div class="text-lg font-bold text-[#3E5BFF] mt-0.5">{{ leadSummary.contacted }}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">已签约转化</div>
+            <div class="text-lg font-bold text-emerald-600 mt-0.5">{{ leadSummary.converted }}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">线索转化率</div>
+            <div class="text-lg font-bold text-[#1A1D24] mt-0.5">{{ leadSummary.conversion_rate }}%</div>
+          </div>
         </div>
         <el-table :data="leadsPager.paged.value" size="small" stripe empty-text="暂无企业咨询线索">
           <el-table-column prop="lead_no" label="线索编号" width="185" />
@@ -422,8 +449,45 @@
       </div>
     </div>
 
-    <!-- 7. 套餐与支付订单 + 电子发票审核 -->
+    <!-- 7. 套餐与支付订单 + 财务对账 + 电子发票审核 -->
     <div v-else-if="tab === 'orders'" class="space-y-4">
+      <div v-if="financeReport" class="tide-card p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-semibold">财务对账与模型成本核算（近 30 天）</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">{{ financeReport.revenue_summary?.cost_disclaimer }}</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-tag size="small" :type="financeReport.ledger_audit?.healthy ? 'success' : 'danger'">
+              {{ financeReport.ledger_audit?.healthy ? '积分账本核对一致' : `账本异常 (${financeReport.ledger_audit?.mismatch_count})` }}
+            </el-tag>
+            <el-button size="small" type="primary" plain @click="exportFinanceCsv">导出对账 CSV</el-button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">总实收金额</div>
+            <div class="text-base font-bold text-[#1A1D24] mt-0.5">¥{{ financeReport.revenue_summary?.gross_revenue_cny ?? 0 }}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">原路退款金额</div>
+            <div class="text-base font-bold text-amber-600 mt-0.5">¥{{ financeReport.revenue_summary?.refunded_amount_cny ?? 0 }}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">净营收</div>
+            <div class="text-base font-bold text-emerald-600 mt-0.5">¥{{ financeReport.revenue_summary?.net_revenue_cny ?? 0 }}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">估算模型成本</div>
+            <div class="text-base font-bold text-[#3E5BFF] mt-0.5">¥{{ financeReport.revenue_summary?.estimated_model_cost ?? 0 }}</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FAFBFD] border border-[#ECEEF4]">
+            <div class="text-[11px] text-[#8C93A4]">核对租户账本数</div>
+            <div class="text-base font-bold text-[#1A1D24] mt-0.5">{{ financeReport.ledger_audit?.checked_accounts ?? 0 }} 户</div>
+          </div>
+        </div>
+      </div>
+
       <div class="tide-card p-5 space-y-3">
         <h3 class="text-base font-semibold">全平台支付交易与退款管理</h3>
         <el-table :data="paymentsPager.paged.value" size="small" stripe>
@@ -434,9 +498,10 @@
           <el-table-column prop="channel" label="渠道" width="90" />
           <el-table-column prop="status" label="状态" width="100" />
           <el-table-column prop="paid_at" label="支付时间" width="160" />
-          <el-table-column label="操作" width="110" fixed="right">
+          <el-table-column label="操作" width="150" fixed="right">
             <template #default="{ row }">
-              <el-button v-if="row.status === 'succeeded'" text type="danger" size="small" @click="refundOrder(row.order_no)">退款</el-button>
+              <el-button v-if="row.status === 'pending'" text type="primary" size="small" @click="syncOrder(row.order_no)">主动查单</el-button>
+              <el-button v-if="row.status === 'succeeded' || row.status === 'paid'" text type="danger" size="small" @click="refundOrder(row.order_no)">原路退款</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -1066,6 +1131,9 @@ const trendChartRef = ref<HTMLElement>()
 const stats = ref<any>({ summary: {}, daily_trend: [], model_costs: [] })
 const tenants = ref<any[]>([])
 const enterpriseLeads = ref<any[]>([])
+const leadSummary = ref<any>(null)
+const checkingMembership = ref(false)
+const financeReport = ref<any>(null)
 const leadsPager = useClientPager(enterpriseLeads, 10)
 const tenantPage = ref(1)
 const tenantPageSize = ref(10)
@@ -1428,13 +1496,15 @@ async function loadTab(name: string | number) {
     stats.value = await adminApi.statistics()
     renderChart()
   } else if (t === 'tenants') {
-    const [res, leads] = await Promise.all([
+    const [res, leads, summary] = await Promise.all([
       adminApi.tenants({ page: tenantPage.value, page_size: tenantPageSize.value }),
       adminApi.leads(),
+      adminApi.leadsSummary().catch(() => null),
     ])
     tenants.value = res.items || []
     tenantTotal.value = Number(res.total ?? tenants.value.length)
     enterpriseLeads.value = leads || []
+    leadSummary.value = summary
   } else if (t === 'users') {
     const res = await adminApi.users({ page: userPage.value, page_size: userPageSize.value })
     users.value = res.items || []
@@ -1452,9 +1522,14 @@ async function loadTab(name: string | number) {
   } else if (t === 'credits') {
     creditsData.value = await adminApi.credits()
   } else if (t === 'orders') {
-    const [ord, invs] = await Promise.all([adminApi.orders(), adminApi.invoices()])
+    const [ord, invs, fin] = await Promise.all([
+      adminApi.orders(),
+      adminApi.invoices(),
+      adminApi.financeReconcile().catch(() => null),
+    ])
     ordersData.value = ord
     adminInvoices.value = invs || []
+    financeReport.value = fin
   } else if (t === 'payments') {
     paymentChannels.value = await adminApi.paymentChannels()
   } else if (t === 'settings' || t === 'logs') {
@@ -1664,6 +1739,39 @@ async function refundOrder(orderNo: string) {
   await adminApi.refundOrder(orderNo, value || '管理员审核退款')
   ElMessage.success('退款已完成')
   loadTab('orders')
+}
+
+async function syncOrder(orderNo: string) {
+  const res = await adminApi.syncOrder(orderNo)
+  ElMessage.success(res?.message || '查单完成')
+  loadTab('orders')
+}
+
+function exportFinanceCsv() {
+  const token = localStorage.getItem('tide_access_token') || ''
+  fetch('/api/v1/admin/finance/reconcile/export', {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+    .then((r) => r.blob())
+    .then((blob) => {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `tide_finance_reconcile_${Date.now()}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
+    })
+}
+
+async function runMembershipCheck() {
+  checkingMembership.value = true
+  try {
+    const res = await adminApi.processMembershipExpirations()
+    ElMessage.success(`巡检完成：提醒 ${res?.reminded_count ?? 0} 户，到期降级 ${res?.downgraded_count ?? 0} 户`)
+    loadTab('tenants')
+  } finally {
+    checkingMembership.value = false
+  }
 }
 
 async function handleReviewInvoice(row: any, status: 'issued' | 'rejected') {

@@ -181,4 +181,34 @@ final class ProductionReadinessTest extends TestCase
         $this->assertStringContainsString('location ~* ^/(api/v1/)?internal/', $conf);
         $this->assertStringContainsString('location /storage/', $conf);
     }
+
+    public function testCryptoTaggedEncryptAndDecryptAuto(): void
+    {
+        $enc = \app\common\Crypto::encryptTagged('sk-super-secret-value-123456');
+        $this->assertStringStartsWith('enc:v1:', $enc);
+        $this->assertSame('sk-super-secret-value-123456', \app\common\Crypto::decryptAuto($enc));
+        $this->assertSame('legacy-plain', \app\common\Crypto::decryptAuto('legacy-plain'));
+        $this->assertSame('sk-s****3456', \app\common\Crypto::maskSecret('sk-super-secret-value-123456'));
+    }
+
+    public function testFinanceReconcileAndMembershipServicesRunCleanly(): void
+    {
+        $app = new \think\App(dirname(__DIR__) . DIRECTORY_SEPARATOR);
+        $app->initialize();
+
+        $fin = (new \app\service\FinanceReconcileService())->generateReport();
+        $this->assertArrayHasKey('revenue_summary', $fin);
+        $this->assertArrayHasKey('ledger_audit', $fin);
+        $this->assertTrue((bool)$fin['ledger_audit']['healthy']);
+
+        $csv = (new \app\service\FinanceReconcileService())->exportCsv();
+        $this->assertStringContainsString('服务商,模型编码,总调用数', $csv);
+
+        $mem = (new \app\service\MembershipLifecycleService())->processExpirationsAndReminders(7);
+        $this->assertArrayHasKey('reminded_count', $mem);
+        $this->assertArrayHasKey('downgraded_count', $mem);
+
+        $funnel = (new \app\service\EnterpriseLeadService())->funnelSummary();
+        $this->assertArrayHasKey('conversion_rate', $funnel);
+    }
 }
