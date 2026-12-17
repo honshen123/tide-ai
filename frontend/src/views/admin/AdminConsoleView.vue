@@ -1159,9 +1159,13 @@ function configHelperHint(key: string): string {
   const map: Record<string, string> = {
     site_logo: '支持 PNG、JPG、WEBP 格式，建议透明背景横版图标，大小不超过 5MB',
     storage_presigned_download: '开启后，大图片、视频下载与工作台预览直接走对象存储/CDN 短时签名直链，不占用服务器带宽',
-    storage_endpoint: '阿里云如 https://oss-cn-hangzhou.aliyuncs.com，腾讯云如 https://cos.ap-guangzhou.myqcloud.com',
-    storage_public_endpoint: '绑定自定义加速域名后填写（如 https://cdn.example.com），留空则使用默认接入域名',
-    storage_region: '阿里云如 cn-hangzhou，腾讯云如 ap-guangzhou，MinIO/S3 如 us-east-1',
+    s3_endpoint: 'MinIO 或兼容 S3 服务接入地址，例如 http://minio:9000 或 https://s3.amazonaws.com',
+    s3_public_endpoint: '可选，绑定公网或 CDN 加速域名后填写，留空则使用接入端点',
+    aliyun_oss_endpoint: '例如 https://oss-cn-hangzhou.aliyuncs.com（不含 Bucket 名称）',
+    aliyun_oss_public_endpoint: '可选，绑定阿里云 CDN 自定义域名后填写，留空则使用 Bucket 默认域名',
+    tencent_cos_endpoint: '可选，留空自动使用 https://{Bucket}.cos.{Region}.myqcloud.com',
+    tencent_cos_public_endpoint: '可选，绑定腾讯云 CDN 加速域名后填写',
+    tencent_cos_bucket: '腾讯云存储桶名称需包含 APPID，例如 tide-assets-1250000000',
     smtp_host: '例如腾讯企业邮 smtp.exmail.qq.com、阿里云邮件推送 smtpdm.aliyun.com',
     resend_api_key: '使用 Resend 发信时填写，未填写时自动使用上方 SMTP 配置',
   }
@@ -1170,12 +1174,24 @@ function configHelperHint(key: string): string {
 
 function configPlaceholder(key: string): string {
   const map: Record<string, string> = {
-    storage_endpoint: 'https://oss-cn-hangzhou.aliyuncs.com',
-    storage_public_endpoint: 'https://cdn.example.com',
-    storage_region: 'cn-hangzhou / ap-guangzhou',
-    storage_bucket: 'tide-assets',
-    storage_access_key: '请输入 AccessKey ID / SecretId',
-    storage_secret_key: '请输入 AccessKey Secret / SecretKey',
+    s3_endpoint: 'http://minio:9000',
+    s3_public_endpoint: 'https://cdn.example.com',
+    s3_region: 'us-east-1',
+    s3_bucket: 'tide-assets',
+    s3_access_key: '请输入 S3 AccessKey ID',
+    s3_secret_key: '请输入 S3 AccessKey Secret',
+    aliyun_oss_endpoint: 'https://oss-cn-hangzhou.aliyuncs.com',
+    aliyun_oss_public_endpoint: 'https://cdn.example.com',
+    aliyun_oss_region: 'cn-hangzhou',
+    aliyun_oss_bucket: 'tide-prod-bucket',
+    aliyun_oss_access_key: '请输入阿里云 AccessKey ID (LTAI...)',
+    aliyun_oss_secret_key: '请输入阿里云 AccessKey Secret',
+    tencent_cos_endpoint: '留空自动按地域生成',
+    tencent_cos_public_endpoint: 'https://cos-cdn.example.com',
+    tencent_cos_region: 'ap-guangzhou',
+    tencent_cos_bucket: 'tide-assets-1250000000',
+    tencent_cos_access_key: '请输入腾讯云 SecretId (AKID...)',
+    tencent_cos_secret_key: '请输入腾讯云 SecretKey',
     smtp_host: 'smtp.exmail.qq.com',
     smtp_username: 'noreply@example.com',
     smtp_password: '请输入邮箱密码或授权码',
@@ -1184,6 +1200,23 @@ function configPlaceholder(key: string): string {
     alert_webhook_url: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
   }
   return map[key] || '请输入'
+}
+
+const currentStorageDriver = computed(() => {
+  const hit = (settingsData.value.configs || []).find((c: any) => c.config_key === 'storage_driver')
+  return String(hit?.config_value || 'local').trim().toLowerCase()
+})
+
+function isStorageItemVisible(row: any): boolean {
+  const key = String(row.config_key || '')
+  if (key === 'max_upload_mb' || key === 'storage_driver') return true
+  const drv = currentStorageDriver.value
+  if (drv === 'local') return false
+  if (key === 'storage_presigned_download') return true
+  if (drv === 's3') return key.startsWith('s3_')
+  if (drv === 'aliyun_oss') return key.startsWith('aliyun_oss_')
+  if (drv === 'tencent_cos') return key.startsWith('tencent_cos_')
+  return false
 }
 
 const settingGroups = computed(() => {
@@ -1206,17 +1239,18 @@ const visibleSettingGroups = computed(() => {
   const kw = settingKeyword.value.trim().toLowerCase()
   return settingGroups.value
     .filter((g) => Boolean(kw) || g.key === activeSettingGroup.value)
-    .map((g) => ({
-      ...g,
-      items: kw
-        ? g.items.filter(
-            (r: any) =>
-              String(r.config_key || '').toLowerCase().includes(kw) ||
-              String(r.description || '').toLowerCase().includes(kw) ||
-              String(r.config_value || '').toLowerCase().includes(kw)
-          )
-        : g.items,
-    }))
+    .map((g) => {
+      let items = g.key === 'storage' ? g.items.filter((r: any) => isStorageItemVisible(r)) : g.items
+      if (kw) {
+        items = items.filter(
+          (r: any) =>
+            String(r.config_key || '').toLowerCase().includes(kw) ||
+            String(r.description || '').toLowerCase().includes(kw) ||
+            String(r.config_value || '').toLowerCase().includes(kw)
+        )
+      }
+      return { ...g, items }
+    })
     .filter((g) => g.items.length > 0)
 })
 

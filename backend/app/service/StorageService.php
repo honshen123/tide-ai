@@ -343,23 +343,14 @@ class StorageService
     }
 
     /**
-     * 解析当前生效的对象存储配置（system_config 优先于 .env）
+     * 解析指定渠道（或当前生效渠道）的对象存储独立配置（system_config 优先于 .env）
      */
-    public function resolveStorageConfig(): array
+    public function resolveStorageConfig(?string $driverOverride = null): array
     {
         $dbMap = [];
         try {
             $rows = Db::name('system_config')
-                ->whereIn('config_key', [
-                    'storage_driver',
-                    'storage_presigned_download',
-                    'storage_endpoint',
-                    'storage_public_endpoint',
-                    'storage_region',
-                    'storage_bucket',
-                    'storage_access_key',
-                    'storage_secret_key',
-                ])
+                ->where('config_group', 'storage')
                 ->select()
                 ->toArray();
             foreach ($rows as $row) {
@@ -372,30 +363,55 @@ class StorageService
             // 单元测试或数据库未就绪时回退环境变量
         }
 
-        $pick = static function (string $dbKey, string $envKey, string $default = '') use ($dbMap): string {
-            if (isset($dbMap[$dbKey]) && $dbMap[$dbKey] !== '') {
-                return $dbMap[$dbKey];
+        $pickRaw = static function (array $dbKeys, array $envKeys, string $default = '') use ($dbMap): string {
+            foreach ($dbKeys as $dk) {
+                if (isset($dbMap[$dk]) && $dbMap[$dk] !== '') {
+                    return $dbMap[$dk];
+                }
             }
-            return trim((string)EnvLoader::get($envKey, $default));
+            foreach ($envKeys as $ek) {
+                $val = trim((string)EnvLoader::get($ek, ''));
+                if ($val !== '') {
+                    return $val;
+                }
+            }
+            return $default;
         };
 
-        $driver = strtolower($pick('storage_driver', 'STORAGE_DRIVER', 'local'));
+        $driver = strtolower(trim((string)$driverOverride));
         if (!in_array($driver, ['local', 's3', 'aliyun_oss', 'tencent_cos'], true)) {
-            $driver = 'local';
+            $driver = strtolower($pickRaw(['storage_driver'], ['STORAGE_DRIVER'], 'local'));
+            if (!in_array($driver, ['local', 's3', 'aliyun_oss', 'tencent_cos'], true)) {
+                $driver = 'local';
+            }
         }
-        $presignedRaw = strtolower($pick('storage_presigned_download', 'S3_PRESIGNED_DOWNLOAD', 'false'));
-        $endpoint = rtrim($pick('storage_endpoint', 'S3_ENDPOINT', ''), '/');
-        $publicEndpoint = rtrim($pick('storage_public_endpoint', 'S3_PUBLIC_ENDPOINT', ''), '/');
+
+        $presignedRaw = strtolower($pickRaw(['storage_presigned_download'], ['S3_PRESIGNED_DOWNLOAD'], 'false'));
+
+        $prefix = match ($driver) {
+            'aliyun_oss'  => 'aliyun_oss',
+            'tencent_cos' => 'tencent_cos',
+            default       => 's3',
+        };
+        $envPrefix = strtoupper($prefix);
+        $defaultRegion = match ($driver) {
+            'aliyun_oss'  => 'cn-hangzhou',
+            'tencent_cos' => 'ap-guangzhou',
+            default       => 'us-east-1',
+        };
+
+        $endpoint = rtrim($pickRaw(["{$prefix}_endpoint"], ["{$envPrefix}_ENDPOINT", 'S3_ENDPOINT'], ''), '/');
+        $publicEndpoint = rtrim($pickRaw(["{$prefix}_public_endpoint"], ["{$envPrefix}_PUBLIC_ENDPOINT", 'S3_PUBLIC_ENDPOINT'], ''), '/');
 
         return [
             'driver'             => $driver,
             'presigned_download' => in_array($presignedRaw, ['1', 'true', 'yes', 'on'], true),
             'endpoint'           => $endpoint,
             'public_endpoint'    => $publicEndpoint,
-            'region'             => $pick('storage_region', 'S3_REGION', 'us-east-1'),
-            'bucket'             => $pick('storage_bucket', 'S3_BUCKET', 'tide-assets'),
-            'access_key'         => $pick('storage_access_key', 'S3_ACCESS_KEY', ''),
-            'secret_key'         => $pick('storage_secret_key', 'S3_SECRET_KEY', ''),
+            'region'             => $pickRaw(["{$prefix}_region"], ["{$envPrefix}_REGION", 'S3_REGION'], $defaultRegion),
+            'bucket'             => $pickRaw(["{$prefix}_bucket"], ["{$envPrefix}_BUCKET", 'S3_BUCKET'], $driver === 's3' ? 'tide-assets' : ''),
+            'access_key'         => $pickRaw(["{$prefix}_access_key"], ["{$envPrefix}_ACCESS_KEY", 'S3_ACCESS_KEY'], ''),
+            'secret_key'         => $pickRaw(["{$prefix}_secret_key"], ["{$envPrefix}_SECRET_KEY", 'S3_SECRET_KEY'], ''),
         ];
     }
 
@@ -585,10 +601,11 @@ class StorageService
         ?string $downloadFilename = null,
         ?string $driverOverride = null
     ): string {
-        $cfg = $this->resolveStorageConfig();
+        $cfg = $this->resolveStorageConfig($driverOverride);
         $driver = strtolower($driverOverride ?: $cfg['driver']);
         if ($driver === 'local') {
             $driver = 's3';
+            $cfg = $this->resolveStorageConfig('s3');
         }
         $ttl = max(30, min(3600, $ttlSeconds));
 
