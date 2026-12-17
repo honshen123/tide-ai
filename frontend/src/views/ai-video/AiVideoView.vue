@@ -1,30 +1,21 @@
 <template>
   <div class="space-y-5 max-w-[1360px] mx-auto">
     <!-- 顶部胶囊分段 Tab 栏（与 AI 图片工作台视觉完全统一） -->
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="inline-flex flex-wrap items-center gap-1 p-1.5 bg-[#EFF1F6] rounded-2xl">
-        <button
-          v-for="item in modeTabs"
-          :key="item.value"
-          class="px-5 py-2 rounded-xl text-[13.5px] font-medium flex items-center gap-2 transition"
-          :class="
-            form.video_mode === item.value
-              ? 'bg-white text-[#1A1D24] font-semibold shadow-[0_2px_6px_rgba(32,35,43,0.06)]'
-              : 'text-[#6D7485] hover:text-[#1A1D24]'
-          "
-          @click="form.video_mode = item.value"
-        >
-          <el-icon :size="15"><component :is="item.icon" /></el-icon>
-          <span>{{ item.label }}</span>
-        </button>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <el-tag size="small" type="primary" effect="plain">已接入 Sora 2 / Seedance</el-tag>
-        <el-button v-if="authStore.isAdmin" size="small" plain @click="router.push('/admin/models')">
-          配置模型 Key
-        </el-button>
-      </div>
+    <div class="inline-flex flex-wrap items-center gap-1 p-1.5 bg-[#EFF1F6] rounded-2xl">
+      <button
+        v-for="item in modeTabs"
+        :key="item.value"
+        class="px-5 py-2 rounded-xl text-[13.5px] font-medium flex items-center gap-2 transition"
+        :class="
+          form.video_mode === item.value
+            ? 'bg-white text-[#1A1D24] font-semibold shadow-[0_2px_6px_rgba(32,35,43,0.06)]'
+            : 'text-[#6D7485] hover:text-[#1A1D24]'
+        "
+        @click="form.video_mode = item.value"
+      >
+        <el-icon :size="15"><component :is="item.icon" /></el-icon>
+        <span>{{ item.label }}</span>
+      </button>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -444,7 +435,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   Film,
@@ -459,7 +449,6 @@ import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 import PrivateAssetImage from '@/components/PrivateAssetImage.vue'
 import TideIcon from '@/components/TideIcon.vue'
 
-const router = useRouter()
 const authStore = useAuthStore()
 
 const pickerVisible = ref(false)
