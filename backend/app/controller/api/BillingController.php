@@ -17,11 +17,15 @@ class BillingController
         foreach ($plans as &$p) {
             $p['allowed_models'] = json_decode((string)($p['allowed_models_json'] ?? '[]'), true) ?: [];
             $p['features'] = json_decode((string)($p['features_json'] ?? '[]'), true) ?: [];
+            if (\app\common\SecurityConfig::isProduction() && $p['code'] === 'free') {
+                $p['monthly_credits'] = 0;
+                $p['features'] = ['工作台和素材空间体验', '生成任务须经审核及购买积分'];
+            }
         }
         unset($p);
         return ApiResponse::success([
             'plans'             => $plans,
-            'recharge_packages' => BillingService::RECHARGE_PACKAGES,
+            'recharge_packages' => (new BillingService())->listActiveRechargePackages(),
         ]);
     }
 
@@ -32,6 +36,9 @@ class BillingController
 
     public function createMembershipOrder(Request $request): Response
     {
+        if (\app\common\SecurityConfig::isProduction() && ($request->authTenant['audit_status'] ?? '') !== 'approved') {
+            throw new \app\common\BizException('商家审核通过后才可购买', 40348, 403);
+        }
         $res = (new BillingService())->createMembershipOrder(
             (int)$request->tenantId,
             (int)$request->userId,
@@ -44,6 +51,9 @@ class BillingController
 
     public function createRechargeOrder(Request $request): Response
     {
+        if (\app\common\SecurityConfig::isProduction() && ($request->authTenant['audit_status'] ?? '') !== 'approved') {
+            throw new \app\common\BizException('商家审核通过后才可购买', 40348, 403);
+        }
         $res = (new BillingService())->createRechargeOrder(
             (int)$request->tenantId,
             (int)$request->userId,
@@ -83,6 +93,13 @@ class BillingController
         return ApiResponse::success($res, '沙箱支付验签通过并已入账');
     }
 
+    public function stripeCallback(Request $request): Response
+    {
+        return ApiResponse::success((new \app\service\StripeCheckoutService())->callback(
+            $request->getInput(), (string)$request->header('stripe-signature', '')
+        ));
+    }
+
     /**
      * 外部支付渠道异步回调（HMAC-SHA256 验签，无须登录态）
      */
@@ -92,5 +109,21 @@ class BillingController
         $sig = (string)$request->header('x-tide-signature', '');
         $res = (new BillingService())->handlePaymentCallback($rawBody, $sig);
         return ApiResponse::success($res);
+    }
+
+    public function invoices(Request $request): Response
+    {
+        $items = (new \app\service\InvoiceService())->listTenantInvoices((int)$request->tenantId);
+        return ApiResponse::success($items);
+    }
+
+    public function createInvoice(Request $request): Response
+    {
+        $item = (new \app\service\InvoiceService())->createInvoiceRequest(
+            (int)$request->tenantId,
+            (int)$request->userId,
+            $request->post()
+        );
+        return ApiResponse::success($item, '开票申请已提交，预计 1-3 个工作日内开具电子发票', 201);
     }
 }

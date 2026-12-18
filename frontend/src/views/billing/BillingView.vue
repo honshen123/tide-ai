@@ -27,7 +27,7 @@
       <div class="flex items-center justify-between">
         <div>
           <h3 class="text-base font-semibold">商家 SaaS 订阅套餐</h3>
-          <p class="text-xs text-[#9096A5]">支持新购、续费与升级；支付渠道由平台后台动态配置与验签</p>
+          <p class="text-xs text-[#9096A5]">支持手动新购、续费与升级；积分消费按任务实时估价</p>
         </div>
         <div class="flex items-center gap-3 flex-wrap">
           <el-select v-model="selectedChannel" size="small" style="width: 190px" placeholder="选择支付渠道">
@@ -40,6 +40,7 @@
         </div>
       </div>
 
+      <el-alert v-if="!channels.length" type="warning" :closable="false" title="暂无可用支付渠道，暂不能购买。" />
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div
           v-for="plan in plans"
@@ -58,7 +59,7 @@
             </div>
             <p class="text-xs text-[#666E80]">{{ plan.description }}</p>
             <ul class="text-xs text-[#4B5263] space-y-1.5 pt-2 border-t border-[#E8EAF0]">
-              <li>• 每月赠送 {{ plan.monthly_credits }} 积分</li>
+              <li>• 套餐每月折算 {{ plan.monthly_credits }} 积分</li>
               <li>• 最大并发 {{ plan.max_concurrency }} / 成员 {{ plan.max_team_members }} 人</li>
               <li>• 存储空间 {{ plan.storage_quota_gb }} GB</li>
               <li v-for="(f, i) in plan.features || []" :key="i">• {{ f }}</li>
@@ -67,7 +68,7 @@
           <el-button
             class="w-full mt-5 !rounded-xl"
             :type="plan.code === 'pro' ? 'primary' : 'default'"
-            :disabled="Number(plan.price_monthly) === 0"
+            :disabled="Number(plan.price_monthly) === 0 || !selectedChannel"
             @click="buyPlan(plan)"
           >
             {{ Number(plan.price_monthly) === 0 ? '默认免费版' : '立即订阅 / 升级' }}
@@ -113,15 +114,90 @@
             <el-table-column prop="remark" label="说明" />
             <el-table-column prop="created_at" label="时间" width="170" />
           </el-table>
+          <div class="flex justify-end pt-3">
+            <el-pagination
+              v-model:current-page="txPage"
+              v-model:page-size="txPageSize"
+              :page-sizes="[10, 20, 50]"
+              :total="txTotal"
+              layout="total, sizes, prev, pager, next"
+              small
+              @current-change="loadTransactions"
+              @size-change="() => { txPage = 1; loadTransactions() }"
+            />
+          </div>
         </el-tab-pane>
         <el-tab-pane label="充值与套餐订单" name="orders">
-          <el-table :data="allOrders" size="small" stripe>
+          <el-table :data="ordersPager.paged.value" size="small" stripe>
             <el-table-column prop="order_no" label="订单号" width="220" />
             <el-table-column prop="title" label="商品内容" />
             <el-table-column prop="amount" label="金额(¥)" width="100" />
             <el-table-column prop="status" label="状态" width="100" />
             <el-table-column prop="created_at" label="创建时间" width="170" />
+            <el-table-column label="发票操作" width="130" fixed="right">
+              <template #default="{ row }">
+                <el-tag v-if="orderInvoiceStatus(row.order_no) === 'issued'" size="small" type="success">已开票</el-tag>
+                <el-tag v-else-if="orderInvoiceStatus(row.order_no) === 'pending'" size="small" type="warning">开票审核中</el-tag>
+                <el-button
+                  v-else-if="row.status === 'paid' && Number(row.amount) > 0"
+                  link
+                  type="primary"
+                  size="small"
+                  @click="openInvoiceDialog(row)"
+                >
+                  申请开票
+                </el-button>
+                <span v-else class="text-xs text-[#9096A5]">-</span>
+              </template>
+            </el-table-column>
           </el-table>
+          <div class="flex justify-end pt-3">
+            <el-pagination
+              v-model:current-page="ordersPager.page.value"
+              v-model:page-size="ordersPager.pageSize.value"
+              :page-sizes="[10, 20, 50]"
+              :total="ordersPager.total.value"
+              layout="total, sizes, prev, pager, next"
+              small
+            />
+          </div>
+        </el-tab-pane>
+        <el-tab-pane label="电子发票记录" name="invoices">
+          <el-table :data="invoicesPager.paged.value" size="small" stripe empty-text="暂无开票申请，可在「充值与套餐订单」中对已支付订单申请开票">
+            <el-table-column prop="invoice_no" label="申请编号" width="200" />
+            <el-table-column prop="order_no" label="关联订单" width="210" />
+            <el-table-column prop="amount" label="开票金额(¥)" width="110" />
+            <el-table-column label="发票类型" width="100">
+              <template #default="{ row }">{{ row.invoice_type === 'special' ? '增值税专票' : '电子普票' }}</template>
+            </el-table-column>
+            <el-table-column prop="title" label="发票抬头" min-width="160" />
+            <el-table-column prop="receiver_email" label="收票邮箱" width="170" />
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <el-tag :type="row.status === 'issued' ? 'success' : row.status === 'rejected' ? 'danger' : 'warning'" size="small">
+                  {{ row.status === 'issued' ? '已开票' : row.status === 'rejected' ? '已驳回' : '审核中' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="发票号 / 备注" min-width="180">
+              <template #default="{ row }">
+                <span v-if="row.status === 'issued'" class="text-emerald-700 font-mono text-xs">{{ row.invoice_code }}</span>
+                <span v-else-if="row.status === 'rejected'" class="text-red-500 text-xs">{{ row.reject_reason }}</span>
+                <span v-else class="text-xs text-[#9096A5]">财务审核中（1-3 个工作日）</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="created_at" label="申请时间" width="165" />
+          </el-table>
+          <div class="flex justify-end pt-3">
+            <el-pagination
+              v-model:current-page="invoicesPager.page.value"
+              v-model:page-size="invoicesPager.pageSize.value"
+              :page-sizes="[10, 20, 50]"
+              :total="invoicesPager.total.value"
+              layout="total, sizes, prev, pager, next"
+              small
+            />
+          </div>
         </el-tab-pane>
       </el-tabs>
     </div>
@@ -139,19 +215,70 @@
       </div>
       <template #footer>
         <el-button @click="payDialogVisible = false">关闭</el-button>
+        <el-button v-if="pendingOrder?.checkout_url" type="primary" @click="openCheckout">前往安全收银台</el-button>
         <el-button v-if="pendingOrder?.confirm_supported" type="primary" :loading="confirmingPay" @click="confirmSandboxPay">
-          完成沙箱签名回调并入账
+          模拟支付成功（测试模式）
         </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 电子发票开票申请弹窗 -->
+    <el-dialog v-model="invoiceDialogVisible" title="申请电子发票" width="520px">
+      <el-form :model="invoiceForm" label-position="top" size="default">
+        <div class="p-3 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0] text-xs text-[#4B5263] mb-4 flex justify-between">
+          <span>关联订单：<strong class="font-mono">{{ invoiceForm.order_no }}</strong></span>
+          <span>开票金额：<strong class="text-[#405CFF]">¥{{ invoiceForm.amount }}</strong></span>
+        </div>
+        <el-form-item label="发票类型">
+          <el-radio-group v-model="invoiceForm.invoice_type">
+            <el-radio value="normal">增值税电子普通发票</el-radio>
+            <el-radio value="special">增值税专用发票</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="发票抬头（企业全称或个人姓名）" required>
+          <el-input v-model="invoiceForm.title" placeholder="例如：深圳市星海跨境电商有限公司" />
+        </el-form-item>
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="纳税人识别号" :required="invoiceForm.invoice_type === 'special'">
+            <el-input v-model="invoiceForm.tax_id" placeholder="15-25 位统一社会信用代码" />
+          </el-form-item>
+          <el-form-item label="接收电子发票邮箱" required>
+            <el-input v-model="invoiceForm.receiver_email" placeholder="finance@company.com" />
+          </el-form-item>
+        </div>
+        <template v-if="invoiceForm.invoice_type === 'special'">
+          <div class="grid grid-cols-2 gap-3">
+            <el-form-item label="开户银行" required>
+              <el-input v-model="invoiceForm.bank_name" placeholder="例如：招商银行深圳科技园支行" />
+            </el-form-item>
+            <el-form-item label="银行账号" required>
+              <el-input v-model="invoiceForm.bank_account" placeholder="对公银行账号" />
+            </el-form-item>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <el-form-item label="企业注册地址" required>
+              <el-input v-model="invoiceForm.company_address" placeholder="营业执照注册地址" />
+            </el-form-item>
+            <el-form-item label="企业联系电话" required>
+              <el-input v-model="invoiceForm.company_phone" placeholder="固话或手机号" />
+            </el-form-item>
+          </div>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button @click="invoiceDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submittingInvoice" @click="submitInvoice">提交开票申请</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { billingApi, creditApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useClientPager } from '@/composables/usePager'
 
 const authStore = useAuthStore()
 const cycle = ref<'monthly' | 'yearly'>('monthly')
@@ -162,10 +289,60 @@ const account = ref<any>({ available_credits: 0, frozen_credits: 0, total_rechar
 const plans = ref<any[]>([])
 const rechargePackages = ref<any[]>([])
 const transactions = ref<any[]>([])
+const txPage = ref(1)
+const txPageSize = ref(10)
+const txTotal = ref(0)
 const ordersData = ref<any>({ membership_orders: [], recharge_orders: [] })
+const invoices = ref<any[]>([])
 const payDialogVisible = ref(false)
 const pendingOrder = ref<any>(null)
 const confirmingPay = ref(false)
+const invoiceDialogVisible = ref(false)
+const submittingInvoice = ref(false)
+const invoiceForm = reactive({
+  order_no: '',
+  amount: '0.00',
+  invoice_type: 'normal' as 'normal' | 'special',
+  title: '',
+  tax_id: '',
+  receiver_email: '',
+  bank_name: '',
+  bank_account: '',
+  company_address: '',
+  company_phone: '',
+})
+
+function orderInvoiceStatus(orderNo: string): string {
+  const hit = invoices.value.find((i: any) => i.order_no === orderNo && i.status !== 'rejected')
+  return hit ? hit.status : ''
+}
+
+function openInvoiceDialog(order: any) {
+  invoiceForm.order_no = order.order_no
+  invoiceForm.amount = String(order.amount)
+  invoiceForm.invoice_type = 'normal'
+  invoiceForm.title = authStore.tenant?.name || ''
+  invoiceForm.tax_id = ''
+  invoiceForm.receiver_email = authStore.user?.email || ''
+  invoiceForm.bank_name = ''
+  invoiceForm.bank_account = ''
+  invoiceForm.company_address = ''
+  invoiceForm.company_phone = ''
+  invoiceDialogVisible.value = true
+}
+
+async function submitInvoice() {
+  submittingInvoice.value = true
+  try {
+    await billingApi.createInvoice({ ...invoiceForm })
+    ElMessage.success('开票申请已提交，财务审核后将发送至您的邮箱')
+    invoiceDialogVisible.value = false
+    activeTab.value = 'invoices'
+    await loadAll()
+  } finally {
+    submittingInvoice.value = false
+  }
+}
 
 const allOrders = computed(() => {
   const m = (ordersData.value.membership_orders || []).map((o: any) => ({ ...o, title: `套餐：${o.plan_name} (${o.billing_cycle})` }))
@@ -173,13 +350,23 @@ const allOrders = computed(() => {
   return [...m, ...r].sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 })
 
+const ordersPager = useClientPager(() => allOrders.value, 10)
+const invoicesPager = useClientPager(() => invoices.value, 10)
+
+async function loadTransactions() {
+  const txRes = await creditApi.transactions({ page: txPage.value, page_size: txPageSize.value })
+  transactions.value = txRes.items || []
+  txTotal.value = Number(txRes.total ?? transactions.value.length)
+}
+
 async function loadAll() {
-  const [acc, planRes, chRes, txRes, ordRes] = await Promise.all([
+  const [acc, planRes, chRes, txRes, ordRes, invRes] = await Promise.all([
     creditApi.account(),
     billingApi.plans(),
     billingApi.channels(),
-    creditApi.transactions({ page: 1, page_size: 50 }),
+    creditApi.transactions({ page: txPage.value, page_size: txPageSize.value }),
     billingApi.orders(),
+    billingApi.invoices(),
   ])
   account.value = acc
   plans.value = planRes.plans || []
@@ -190,7 +377,9 @@ async function loadAll() {
     selectedChannel.value = def.code
   }
   transactions.value = txRes.items || []
+  txTotal.value = Number(txRes.total ?? transactions.value.length)
   ordersData.value = ordRes || { membership_orders: [], recharge_orders: [] }
+  invoices.value = invRes || []
 }
 
 async function buyPlan(plan: any) {
@@ -201,6 +390,15 @@ async function buyPlan(plan: any) {
 async function buyRecharge(code: string) {
   pendingOrder.value = await billingApi.createRechargeOrder(code, selectedChannel.value || undefined)
   payDialogVisible.value = true
+}
+
+function openCheckout() {
+  const url = new URL(pendingOrder.value.checkout_url)
+  if (url.protocol !== 'https:' || url.hostname !== 'checkout.stripe.com') {
+    ElMessage.error('收银台地址无效')
+    return
+  }
+  window.location.assign(url.href)
 }
 
 async function confirmSandboxPay() {

@@ -108,12 +108,19 @@ class GenerationController
         if ($cat = trim((string)$request->get('category', ''))) {
             $query->where('category', $cat);
         }
-        $items = $query->order('is_featured', 'desc')->order('usage_count', 'desc')->select()->toArray();
-        foreach ($items as &$item) {
+        $items = $query->order('is_featured', 'desc')->order('usage_count', 'desc')->order('id', 'asc')->select()->toArray();
+        $deduped = [];
+        $seen = [];
+        foreach ($items as $item) {
+            $dedupKey = ($item['category'] ?? '') . '::' . trim((string)($item['title'] ?? ''));
+            if (isset($seen[$dedupKey])) {
+                continue;
+            }
+            $seen[$dedupKey] = true;
             $item['default_params'] = json_decode((string)($item['default_params'] ?? '{}'), true) ?: [];
+            $deduped[] = $item;
         }
-        unset($item);
-        return ApiResponse::success($items);
+        return ApiResponse::success($deduped);
     }
 
     /**

@@ -26,11 +26,12 @@
             <span>{{ cat.label }}</span>
           </button>
           <button
-            class="w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition"
+            class="w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition flex items-center gap-1.5"
             :class="filter.favorite ? 'bg-[#ECEFFF] text-[#405CFF]' : 'text-[#4B5263] hover:bg-[#F5F6F9]'"
             @click="toggleFavoriteFilter"
           >
-            ★ 我的收藏
+            <TideIcon name="star" :size="13" :filled="filter.favorite" />
+            <span>我的收藏</span>
           </button>
         </div>
       </div>
@@ -49,8 +50,13 @@
             :class="filter.folder_id === f.id ? 'bg-[#ECEFFF] text-[#405CFF] font-medium' : 'hover:bg-[#F5F6F9]'"
             @click="selectFolder(f.id)"
           >
-            <span class="truncate">📁 {{ f.name }}</span>
-            <button class="text-[#9096A5] hover:text-red-500" @click.stop="removeFolder(f.id)">✕</button>
+            <span class="truncate inline-flex items-center gap-1.5">
+              <TideIcon name="folder" :size="13" />
+              <span class="truncate">{{ f.name }}</span>
+            </span>
+            <button class="text-[#9096A5] hover:text-red-500 inline-flex items-center" @click.stop="removeFolder(f.id)">
+              <TideIcon name="x" :size="12" />
+            </button>
           </div>
           <div v-if="folders.length === 0" class="text-[11px] text-[#9096A5] px-2">暂无自定义文件夹</div>
         </div>
@@ -119,11 +125,11 @@
               @change="toggleSelect(item.id)"
             />
             <button
-              class="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/90 shadow flex items-center justify-center text-sm"
+              class="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/90 shadow flex items-center justify-center"
               :class="item.is_favorite ? 'text-amber-500' : 'text-[#9096A5]'"
               @click="toggleFav(item)"
             >
-              ★
+              <TideIcon name="star" :size="14" :filled="Boolean(item.is_favorite)" />
             </button>
           </div>
           <div class="p-3 space-y-1.5">
@@ -158,6 +164,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import TideIcon from '@/components/TideIcon.vue'
 import { assetApi } from '@/api'
 import { openSignedAssetDownload } from '@/api/http'
 

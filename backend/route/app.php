@@ -10,7 +10,7 @@ use think\facade\Route;
 Route::get('/', function () {
     return json([
         'name'    => 'TIDE 潮汐 AI 电商内容工作台 API',
-        'version' => '1.1.0',
+        'version' => '1.3.1',
         'docs'    => '/api/v1/openapi.json',
         'health'  => '/api/v1/health',
     ]);
@@ -21,8 +21,14 @@ Route::group('api/v1', function () {
     Route::get('health', 'api.InternalController/health');
     Route::get('openapi.json', 'api.InternalController/openapi');
     Route::get('dicts', 'api.AuthController/dicts');
+    Route::get('public/site-config', 'api.AuthController/siteConfig');
+    Route::get('brand/logo/:filename', 'admin.AdminController/serveBrandLogo');
+    Route::get('legal/documents', 'api.AuthController/legalDocuments');
+    Route::post('leads/enterprise', 'api.AuthController/submitEnterpriseLead')
+        ->middleware(RateLimitMiddleware::class, ['enterprise_lead', 10, 300]);
     Route::get('billing/plans', 'api.BillingController/plans');
     Route::post('payment/callback', 'api.BillingController/paymentCallback');
+    Route::post('payment/stripe/webhook', 'api.BillingController/stripeCallback');
     Route::post('internal/worker/callback', 'api.InternalController/workerCallback');
     Route::post('internal/worker/heartbeat', 'api.InternalController/workerHeartbeat');
 
@@ -32,6 +38,10 @@ Route::group('api/v1', function () {
     Route::get('tasks/stream', 'api.TaskController/stream');
 
     // 认证接口（防暴力限流）
+    Route::post('auth/send-code', 'api.AuthController/sendCode')
+        ->middleware(RateLimitMiddleware::class, ['send_code', 8, 60]);
+    Route::post('auth/reset-password', 'api.AuthController/resetPassword')
+        ->middleware(RateLimitMiddleware::class, ['reset_password', 8, 300]);
     Route::post('auth/register', 'api.AuthController/register')
         ->middleware(RateLimitMiddleware::class, ['register', 15, 60]);
     Route::post('auth/login', 'api.AuthController/login')
@@ -45,6 +55,7 @@ Route::group('api/v1', function () {
         Route::put('user/profile', 'api.AuthController/updateProfile');
         Route::post('user/checkin', 'api.AuthController/checkin');
         Route::get('user/notices', 'api.AuthController/notices');
+        Route::post('user/notices/read-all', 'api.AuthController/markAllNoticesRead');
         Route::post('user/notices/:id/read', 'api.AuthController/markNoticeRead');
         Route::get('user/devices', 'api.AuthController/loginDevices');
         Route::get('user/sessions', 'api.AuthController/sessions');
@@ -93,6 +104,7 @@ Route::group('api/v1', function () {
         Route::get('assets/tags', 'api.AssetController/tags');
         Route::post('assets/tags', 'api.AssetController/createTag');
         Route::get('assets', 'api.AssetController/index');
+        Route::get('assets/:id/preview', 'api.AssetController/preview');
         Route::get('assets/:id', 'api.AssetController/show');
         Route::put('assets/:id', 'api.AssetController/update');
         Route::delete('assets/:id', 'api.AssetController/delete');
@@ -125,9 +137,11 @@ Route::group('api/v1', function () {
 
         // 套餐与充值订单（支持后台动态配置的支付渠道）
         Route::get('billing/channels', 'api.BillingController/channels');
-        Route::post('billing/membership-orders', 'api.BillingController/createMembershipOrder');
-        Route::post('billing/recharge-orders', 'api.BillingController/createRechargeOrder');
+        Route::post('billing/membership-orders', 'api.BillingController/createMembershipOrder')->middleware(RateLimitMiddleware::class, ['membership-order', 30, 60])->middleware(RbacMiddleware::class, 'workspace:billing');
+        Route::post('billing/recharge-orders', 'api.BillingController/createRechargeOrder')->middleware(RateLimitMiddleware::class, ['recharge-order', 30, 60])->middleware(RbacMiddleware::class, 'workspace:billing');
         Route::get('billing/orders', 'api.BillingController/orders');
+        Route::get('billing/invoices', 'api.BillingController/invoices');
+        Route::post('billing/invoices', 'api.BillingController/createInvoice')->middleware(RbacMiddleware::class, 'workspace:billing');
         Route::post('billing/sandbox-confirm', 'api.BillingController/confirmSandbox');
 
         // AI 模型只读列表与管理员测试（精确权限 admin:model:manage）
@@ -143,12 +157,43 @@ Route::group('api/v1', function () {
 
             Route::get('tenants', 'admin.AdminController/tenants')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::post('tenants', 'admin.AdminController/createTenant')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:create');
+            Route::get('tenants/:id', 'admin.AdminController/tenantDetail')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:view');
             Route::put('tenants/:id', 'admin.AdminController/updateTenant')
                 ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
+            Route::get('leads', 'admin.AdminController/leads')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::get('leads/summary', 'admin.AdminController/leadsSummary')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:view');
+            Route::put('leads/:id', 'admin.AdminController/updateLead')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
+            Route::post('membership/process-expirations', 'admin.AdminController/processMembershipExpirations')
+                ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
+            Route::get('finance/reconcile', 'admin.AdminController/financeReconcile')
+                ->middleware(RbacMiddleware::class, 'admin:credit:view');
+            Route::get('finance/reconcile/export', 'admin.AdminController/exportFinanceReconcile')
+                ->middleware(RbacMiddleware::class, 'admin:credit:view');
 
             Route::get('users', 'admin.AdminController/users')
                 ->middleware(RbacMiddleware::class, 'admin:user:view');
+            Route::post('users', 'admin.AdminController/createUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:create');
+            Route::get('users/:id', 'admin.AdminController/userDetail')
+                ->middleware(RbacMiddleware::class, 'admin:user:view');
             Route::put('users/:id', 'admin.AdminController/updateUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::delete('users/:id', 'admin.AdminController/deleteUser')
+                ->middleware(RbacMiddleware::class, 'admin:user:disable');
+
+            Route::get('roles', 'admin.AdminController/roles')
+                ->middleware(RbacMiddleware::class, 'admin:user:view');
+            Route::post('roles', 'admin.AdminController/createRole')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::put('roles/:id', 'admin.AdminController/updateRole')
+                ->middleware(RbacMiddleware::class, 'admin:user:edit');
+            Route::delete('roles/:id', 'admin.AdminController/deleteRole')
                 ->middleware(RbacMiddleware::class, 'admin:user:edit');
 
             Route::get('models', 'admin.AdminController/models')
@@ -182,8 +227,20 @@ Route::group('api/v1', function () {
                 ->middleware(RbacMiddleware::class, 'admin:order:view');
             Route::post('plans', 'admin.AdminController/savePlan')
                 ->middleware(RbacMiddleware::class, 'admin:order:refund');
+            Route::get('recharge-packages', 'admin.AdminController/rechargePackages')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::post('recharge-packages', 'admin.AdminController/saveRechargePackage')
+                ->middleware(RbacMiddleware::class, 'admin:order:refund');
             Route::get('orders', 'admin.AdminController/orders')
                 ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::post('orders/:orderNo/sync', 'admin.AdminController/syncOrder')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::post('orders/:orderNo/refund', 'admin.AdminController/refundOrder')
+                ->middleware(RbacMiddleware::class, 'admin:order:refund');
+            Route::get('invoices', 'admin.AdminController/invoices')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::put('invoices/:id', 'admin.AdminController/reviewInvoice')
+                ->middleware(RbacMiddleware::class, 'admin:order:refund');
             Route::post('orders/:orderNo/refund', 'admin.AdminController/refundOrder')
                 ->middleware(RbacMiddleware::class, 'admin:order:refund');
 
@@ -195,6 +252,12 @@ Route::group('api/v1', function () {
             Route::get('settings', 'admin.AdminController/settings')
                 ->middleware(RbacMiddleware::class, 'admin:system:view');
             Route::put('settings', 'admin.AdminController/saveSettings')
+                ->middleware(RbacMiddleware::class, 'admin:system:edit');
+            Route::post('settings/logo', 'admin.AdminController/uploadLogo')
+                ->middleware(RbacMiddleware::class, 'admin:system:edit');
+            Route::get('alerts', 'admin.AdminController/alerts')
+                ->middleware(RbacMiddleware::class, 'admin:system:view');
+            Route::post('alerts/test', 'admin.AdminController/testAlert')
                 ->middleware(RbacMiddleware::class, 'admin:system:edit');
             Route::get('payment-channels', 'admin.AdminController/paymentChannels')
                 ->middleware(RbacMiddleware::class, 'admin:order:view');

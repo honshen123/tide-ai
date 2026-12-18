@@ -244,11 +244,17 @@ class PlatformIntegrationTest extends TestCase
         $this->assertSame(201, $ord['status']);
         $orderNo = $ord['body']['data']['order_no'];
 
-        $cbBody = json_encode(['order_no' => $orderNo, 'channel_trade_no' => 'V11_TRADE_01']);
+        $cbBody = json_encode(['order_no' => $orderNo, 'payment_no' => $ord['body']['data']['payment_no'], 'channel' => 'sandbox', 'amount' => $ord['body']['data']['amount'], 'status' => 'paid', 'channel_trade_no' => 'V12_TRADE_' . bin2hex(random_bytes(8))]);
         $this->assertSame(401, $this->http->post('/api/v1/payment/callback', [
             'body' => $cbBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => 'bad'],
         ])->getStatusCode());
 
+        $badPayload = json_decode($cbBody, true);
+        $badPayload['amount'] = '0.01';
+        $badBody = json_encode($badPayload);
+        $this->assertSame(422, $this->http->post('/api/v1/payment/callback', [
+            'body' => $badBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => Crypto::signHmac($badBody, $this->paymentSecret)],
+        ])->getStatusCode());
         $sig = Crypto::signHmac($cbBody, $this->paymentSecret);
         $this->assertSame(200, $this->http->post('/api/v1/payment/callback', [
             'body' => $cbBody, 'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $sig],
@@ -646,7 +652,7 @@ class PlatformIntegrationTest extends TestCase
         $this->assertSame(201, $mOrder['status']);
         $mOrderNo = (string)$mOrder['body']['data']['order_no'];
 
-        $okBody = json_encode(['order_no' => $mOrderNo, 'channel_trade_no' => 'PAY_OK_' . bin2hex(random_bytes(4)), 'status' => 'paid']);
+        $okBody = json_encode(['order_no' => $mOrderNo, 'payment_no' => $mOrder['body']['data']['payment_no'], 'channel' => 'sandbox', 'amount' => $mOrder['body']['data']['amount'], 'channel_trade_no' => 'PAY_OK_' . bin2hex(random_bytes(4)), 'status' => 'paid']);
         $okSig = Crypto::signHmac($okBody, $this->paymentSecret);
         $cbOk = $this->http->post('/api/v1/payment/callback', [
             'body'    => $okBody,
@@ -668,7 +674,7 @@ class PlatformIntegrationTest extends TestCase
         $fOrder = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', ['package_code' => 'pack_500'], $this->merchantAToken);
         $this->assertSame(201, $fOrder['status']);
         $fOrderNo = (string)$fOrder['body']['data']['order_no'];
-        $failBody = json_encode(['order_no' => $fOrderNo, 'channel_trade_no' => 'PAY_FAIL_' . bin2hex(random_bytes(4)), 'status' => 'failed']);
+        $failBody = json_encode(['order_no' => $fOrderNo, 'payment_no' => $fOrder['body']['data']['payment_no'], 'channel' => 'sandbox', 'amount' => $fOrder['body']['data']['amount'], 'channel_trade_no' => 'PAY_FAIL_' . bin2hex(random_bytes(4)), 'status' => 'failed']);
         $failSig = Crypto::signHmac($failBody, $this->paymentSecret);
         $cbFail = $this->http->post('/api/v1/payment/callback', [
             'body'    => $failBody,
@@ -720,50 +726,393 @@ class PlatformIntegrationTest extends TestCase
         ], $this->adminToken);
         $this->assertSame(422, $badEnable['status']);
 
-        $wechatSecret = 'wx_live_secret_' . bin2hex(random_bytes(8));
-        try {
-            // 3. 管理员加密配置并启用微信支付为默认渠道
-            $saveWx = $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", [
-                'app_id'     => 'wx_tide_app_001',
-                'mch_id'     => '1600001234',
-                'secret'     => $wechatSecret,
-                'is_enabled' => 1,
-                'is_default' => 1,
-            ], $this->adminToken);
-            $this->assertSame(200, $saveWx['status']);
-            $this->assertTrue((bool)$saveWx['body']['data']['has_secret']);
-            $this->assertStringContainsString('****', (string)$saveWx['body']['data']['secret_masked']);
-            $this->assertArrayNotHasKey('secret_encrypted', $saveWx['body']['data']);
+        // Configuration alone must not expose an unimplemented provider.
+        $saveWx = $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", [
+            'app_id' => 'wx_test_app', 'mch_id' => 'test', 'secret' => 'test-not-a-real-credential',
+            'is_enabled' => 1, 'is_default' => 1,
+        ], $this->adminToken);
+        $this->assertSame(422, $saveWx['status']);
+        $mchChannels = $this->jsonReq('GET', '/api/v1/billing/channels', [], $this->merchantAToken);
+        $this->assertSame(200, $mchChannels['status']);
+        $this->assertNotContains('wechat', array_column($mchChannels['body']['data'], 'code'));
+        $this->assertSame(503, $this->jsonReq('POST', '/api/v1/billing/recharge-orders',
+            ['package_code' => 'pack_500', 'channel' => 'wechat'], $this->merchantAToken)['status']);
+    }
 
-            // 4. 商家端读取可用渠道并下单 -> 自动选中后台设置的默认微信渠道，且禁止调用沙箱确认接口
-            $mchChannels = $this->jsonReq('GET', '/api/v1/billing/channels', [], $this->merchantAToken);
-            $this->assertSame(200, $mchChannels['status']);
-            $this->assertSame('wechat', $mchChannels['body']['data'][0]['code']);
+    /** 管理后台补齐：商家详情/编辑、用户详情/编辑/删除、角色管理增删改查 */
+    public function testAdminTenantUserAndRoleManagementCrud(): void
+    {
+        $profA = $this->jsonReq('GET', '/api/v1/user/profile', [], $this->merchantAToken)['body']['data'];
+        $tenantId = (int)$profA['tenant']['id'];
+        $userId = (int)$profA['user']['id'];
 
-            $ord = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', ['package_code' => 'pack_500'], $this->merchantAToken);
-            $this->assertSame(201, $ord['status']);
-            $this->assertSame('wechat', $ord['body']['data']['channel']);
-            $this->assertFalse((bool)$ord['body']['data']['confirm_supported']);
-            $orderNo = (string)$ord['body']['data']['order_no'];
+        // 1. 商家详情与编辑
+        $tDet = $this->jsonReq('GET', "/api/v1/admin/tenants/{$tenantId}", [], $this->adminToken);
+        $this->assertSame(200, $tDet['status']);
+        $this->assertArrayHasKey('members', $tDet['body']['data']);
+        $tEdit = $this->jsonReq('PUT', "/api/v1/admin/tenants/{$tenantId}", [
+            'contact_name'  => '张经理',
+            'contact_phone' => '13800138000',
+            'industry'      => '跨境女装',
+        ], $this->adminToken);
+        $this->assertSame(200, $tEdit['status']);
+        $this->assertSame('张经理', $tEdit['body']['data']['contact_name']);
 
-            $this->assertSame(403, $this->jsonReq('POST', '/api/v1/billing/sandbox-confirm', ['order_no' => $orderNo], $this->merchantAToken)['status']);
+        // 2. 角色管理：列表 -> 新增自定义角色 -> 修改权限 -> 删除（且内置角色禁止删除）
+        $rolesRes = $this->jsonReq('GET', '/api/v1/admin/roles', [], $this->adminToken);
+        $this->assertSame(200, $rolesRes['status']);
+        $perms = $rolesRes['body']['data']['permissions'];
+        $this->assertNotEmpty($perms);
+        $firstPermId = (int)$perms[0]['id'];
 
-            // 5. 使用后台动态配置的微信密钥签名回调 -> 验签通过并入账
-            $acctBefore = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
-            $cbRaw = json_encode(['order_no' => $orderNo, 'channel_trade_no' => 'WX_420000_' . bin2hex(random_bytes(4)), 'status' => 'paid']);
-            $wxSig = Crypto::signHmac($cbRaw, $wechatSecret);
-            $cbResp = $this->http->post('/api/v1/payment/callback', [
-                'body'    => $cbRaw,
-                'headers' => ['Content-Type' => 'application/json', 'X-Tide-Signature' => $wxSig],
-            ]);
-            $this->assertSame(200, $cbResp->getStatusCode());
-            $acctAfter = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
-            $this->assertSame($acctBefore + 550, $acctAfter);
-        } finally {
-            // 恢复沙箱为默认并关闭测试微信渠道
-            $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$sandbox['id']}", ['is_enabled' => 1, 'is_default' => 1], $this->adminToken);
-            $this->jsonReq('PUT', "/api/v1/admin/payment-channels/{$wechat['id']}", ['is_enabled' => 0, 'is_default' => 0], $this->adminToken);
+        $code = 'qa_role_' . bin2hex(random_bytes(3));
+        $createdRole = $this->jsonReq('POST', '/api/v1/admin/roles', [
+            'code'           => $code,
+            'name'           => '审计专员',
+            'description'    => '只读审计测试角色',
+            'permission_ids' => [$firstPermId],
+        ], $this->adminToken);
+        $this->assertSame(201, $createdRole['status']);
+        $roleId = (int)$createdRole['body']['data']['id'];
+
+        $updRole = $this->jsonReq('PUT', "/api/v1/admin/roles/{$roleId}", [
+            'name'           => '高级审计专员',
+            'permission_ids' => [$firstPermId],
+        ], $this->adminToken);
+        $this->assertSame(200, $updRole['status']);
+
+        // 内置角色 (id=1 super_admin) 禁止删除
+        $this->assertSame(403, $this->jsonReq('DELETE', '/api/v1/admin/roles/1', [], $this->adminToken)['status']);
+
+        // 3. 用户详情、多角色编辑与删除（删除后原 JWT 立即 401）
+        $uDet = $this->jsonReq('GET', "/api/v1/admin/users/{$userId}", [], $this->adminToken);
+        $this->assertSame(200, $uDet['status']);
+        $this->assertArrayHasKey('login_logs', $uDet['body']['data']);
+
+        $uUpd = $this->jsonReq('PUT', "/api/v1/admin/users/{$userId}", [
+            'nickname' => '已更新商家昵称',
+            'role_ids' => [$roleId],
+        ], $this->adminToken);
+        $this->assertSame(200, $uUpd['status']);
+
+        $uDel = $this->jsonReq('DELETE', "/api/v1/admin/users/{$userId}", [], $this->adminToken);
+        $this->assertSame(200, $uDel['status']);
+        $this->assertSame(401, $this->jsonReq('GET', '/api/v1/user/profile', [], $this->merchantAToken)['status']);
+
+        // 删除自定义测试角色
+        $this->assertSame(200, $this->jsonReq('DELETE', "/api/v1/admin/roles/{$roleId}", [], $this->adminToken)['status']);
+    }
+
+    /** 支付宝 RSA2 下单与验签 + 微信支付 V3 RSA+AEAD_AES_256_GCM 密码学协议测试 */
+    public function testAlipayRsa2AndWechatV3GatewayProtocols(): void
+    {
+        $sslArgs = ['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA];
+        $resKey = @openssl_pkey_new($sslArgs);
+        $tmpSslCfg = null;
+        if ($resKey === false) {
+            $tmpSslCfg = tempnam(sys_get_temp_dir(), 'tide_ssl_');
+            file_put_contents($tmpSslCfg, "[req]\ndistinguished_name=dn\n[dn]\n");
+            $sslArgs['config'] = $tmpSslCfg;
+            $resKey = openssl_pkey_new($sslArgs);
         }
+        $this->assertNotFalse($resKey);
+        openssl_pkey_export($resKey, $privPem, null, $sslArgs);
+        $pubPem = openssl_pkey_get_details($resKey)['key'];
+        if ($tmpSslCfg) {
+            @unlink($tmpSslCfg);
+        }
+
+        // 1. 支付宝 RSA2 下单签名与回调公钥验签
+        $aliGw = new \app\service\payment\AlipayRsa2Gateway();
+        $aliCh = ['app_id' => '2026000000000001', 'public_key' => $pubPem, 'notify_url' => 'https://tide.example.com/api/v1/payment/callback/alipay', 'extra_config_json' => '{}'];
+        $checkout = $aliGw->createCheckout(['order_no' => 'RORD_ALI_01', 'amount' => 49.00, 'title' => 'TIDE 积分包'], $aliCh, $privPem);
+        $this->assertSame('redirect', $checkout['checkout_mode']);
+        $this->assertStringContainsString('openapi.alipay.com/gateway.do', $checkout['checkout_url']);
+        $this->assertStringContainsString('sign=', $checkout['checkout_url']);
+
+        $aliNotify = ['out_trade_no' => 'RORD_ALI_01', 'trade_no' => '202612162200140001', 'trade_status' => 'TRADE_SUCCESS', 'total_amount' => '49.00'];
+        $signStr = \app\service\payment\AlipayRsa2Gateway::buildSignString($aliNotify);
+        openssl_sign($signStr, $aliSigBin, $resKey, OPENSSL_ALGO_SHA256);
+        $aliNotify['sign'] = base64_encode($aliSigBin);
+        $aliNotify['sign_type'] = 'RSA2';
+        $aliVerified = $aliGw->verifyCallback(http_build_query($aliNotify), [], $aliCh, $privPem);
+        $this->assertSame('RORD_ALI_01', $aliVerified['order_no']);
+        $this->assertSame('paid', $aliVerified['status']);
+
+        // 2. 微信支付 V3 RSA 验签 + AEAD_AES_256_GCM 资源解密
+        $wxGw = new \app\service\payment\WechatV3Gateway();
+        $apiV3Key = str_repeat('K', 32);
+        $nonce = '1234567890ab';
+        $aad = 'transaction';
+        $plainJson = json_encode(['out_trade_no' => 'RORD_WX_01', 'transaction_id' => '4200001999', 'trade_state' => 'SUCCESS']);
+        $tag = '';
+        $ct = openssl_encrypt($plainJson, 'aes-256-gcm', $apiV3Key, OPENSSL_RAW_DATA, $nonce, $tag, $aad);
+        $wxBody = json_encode([
+            'event_type' => 'TRANSACTION.SUCCESS',
+            'resource'   => ['ciphertext' => base64_encode($ct . $tag), 'nonce' => $nonce, 'associated_data' => $aad],
+        ]);
+        $wxTs = (string)time();
+        $wxNonce = 'nonce_wx_123';
+        openssl_sign("{$wxTs}\n{$wxNonce}\n{$wxBody}\n", $wxSigBin, $resKey, OPENSSL_ALGO_SHA256);
+        $wxVerified = $wxGw->verifyCallback(
+            $wxBody,
+            ['wechatpay-timestamp' => $wxTs, 'wechatpay-nonce' => $wxNonce, 'wechatpay-signature' => base64_encode($wxSigBin)],
+            ['public_key' => $pubPem],
+            $apiV3Key
+        );
+        $this->assertSame('RORD_WX_01', $wxVerified['order_no']);
+        $this->assertSame('paid', $wxVerified['status']);
+    }
+
+    public function testVerificationCodeRegisterResetPasswordLegalAndInvoices(): void
+    {
+        // 1. 公开服务协议与隐私政策接口
+        $legal = $this->jsonReq('GET', '/api/v1/legal/documents');
+        $this->assertSame(200, $legal['status']);
+        $this->assertNotEmpty($legal['body']['data']['terms']['content']);
+        $this->assertNotEmpty($legal['body']['data']['privacy']['content']);
+
+        // 2. 邮箱验证码注册（含冷却防刷、协议必选、错误码拦截、成功注册）
+        $suffix = substr(bin2hex(random_bytes(4)), 0, 8);
+        $email = "verify_{$suffix}@tide.test";
+        $username = "verify_{$suffix}";
+
+        $codeResp = $this->jsonReq('POST', '/api/v1/auth/send-code', [
+            'email'   => $email,
+            'purpose' => 'register',
+        ]);
+        $this->assertSame(200, $codeResp['status'], json_encode($codeResp['body']));
+        $code = (string)($codeResp['body']['data']['dev_preview_code'] ?? '');
+        $this->assertMatchesRegularExpression('/^\d{6}$/', $code);
+
+        // 60 秒冷却期内禁止重复发送
+        $cooldownResp = $this->jsonReq('POST', '/api/v1/auth/send-code', [
+            'email'   => $email,
+            'purpose' => 'register',
+        ]);
+        $this->assertSame(429, $cooldownResp['status']);
+
+        // 未同意服务协议拒绝注册
+        $noAgree = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'     => $username,
+            'email'        => $email,
+            'password'     => 'VerifyPass@123',
+            'company_name' => '验证码测试商家',
+            'verify_code'  => $code,
+            'agree_terms'  => false,
+        ]);
+        $this->assertSame(422, $noAgree['status']);
+
+        // 错误验证码拒绝注册
+        $badCode = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'     => $username,
+            'email'        => $email,
+            'password'     => 'VerifyPass@123',
+            'company_name' => '验证码测试商家',
+            'verify_code'  => '000000',
+            'agree_terms'  => true,
+        ]);
+        $this->assertSame(422, $badCode['status']);
+
+        // 正确验证码 + 同意协议注册成功
+        $regOk = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'     => $username,
+            'email'        => $email,
+            'password'     => 'VerifyPass@123',
+            'company_name' => '验证码测试商家',
+            'verify_code'  => $code,
+            'agree_terms'  => true,
+        ]);
+        $this->assertSame(201, $regOk['status'], json_encode($regOk['body']));
+        $oldToken = (string)$regOk['body']['data']['access_token'];
+
+        // 3. 忘记密码重置（强制注销旧会话 + 新密码可登录）
+        $resetCodeResp = $this->jsonReq('POST', '/api/v1/auth/send-code', [
+            'email'   => $email,
+            'purpose' => 'reset_password',
+        ]);
+        $this->assertSame(200, $resetCodeResp['status'], json_encode($resetCodeResp['body']));
+        $resetCode = (string)($resetCodeResp['body']['data']['dev_preview_code'] ?? '');
+        $this->assertMatchesRegularExpression('/^\d{6}$/', $resetCode);
+
+        $resetOk = $this->jsonReq('POST', '/api/v1/auth/reset-password', [
+            'email'        => $email,
+            'verify_code'  => $resetCode,
+            'new_password' => 'NewResetPass@456',
+        ]);
+        $this->assertSame(200, $resetOk['status'], json_encode($resetOk['body']));
+
+        // 旧 JWT 必须立即失效
+        $oldProfile = $this->jsonReq('GET', '/api/v1/user/profile', [], $oldToken);
+        $this->assertSame(401, $oldProfile['status']);
+
+        // 新密码登录成功
+        $relogin = $this->jsonReq('POST', '/api/v1/auth/login', [
+            'username' => $email,
+            'password' => 'NewResetPass@456',
+        ]);
+        $this->assertSame(200, $relogin['status']);
+
+        // 4. 商家电子发票申请（未支付拦截、跨租户隔离、防重复申请、管理员审核开票）
+        $ordResp = $this->jsonReq('POST', '/api/v1/billing/recharge-orders', [
+            'package_code' => 'pack_500',
+            'channel'      => 'sandbox',
+        ], $this->merchantAToken);
+        $this->assertSame(201, $ordResp['status'], json_encode($ordResp['body']));
+        $orderNo = (string)$ordResp['body']['data']['order_no'];
+
+        // 未支付订单禁止开票
+        $unpaidInv = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'normal',
+            'title'          => '测试电商有限公司',
+            'receiver_email' => 'finance@tide.test',
+        ], $this->merchantAToken);
+        $this->assertSame(422, $unpaidInv['status']);
+
+        // 完成沙箱支付后申请开票
+        $payResp = $this->jsonReq('POST', '/api/v1/billing/sandbox-confirm', ['order_no' => $orderNo], $this->merchantAToken);
+        $this->assertSame(200, $payResp['status']);
+
+        // 商家 B 越权为商家 A 订单开票必须被拒绝
+        $crossInv = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'normal',
+            'title'          => '非法跨租户抬头',
+            'receiver_email' => 'bad@tide.test',
+        ], $this->merchantBToken);
+        $this->assertSame(404, $crossInv['status']);
+
+        // 商家 A 正常提交专票校验（缺税号与开户行被拦截）
+        $badSpecial = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'special',
+            'title'          => '星海跨境电商有限公司',
+            'receiver_email' => 'finance@tide.test',
+        ], $this->merchantAToken);
+        $this->assertSame(422, $badSpecial['status']);
+
+        // 商家 A 正常提交普票申请成功
+        $invOk = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'normal',
+            'title'          => '星海跨境电商有限公司',
+            'tax_id'         => '91440300MA5D00001X',
+            'receiver_email' => 'finance@tide.test',
+        ], $this->merchantAToken);
+        $this->assertSame(201, $invOk['status'], json_encode($invOk['body']));
+        $invoiceId = (int)$invOk['body']['data']['id'];
+        $this->assertSame('pending', $invOk['body']['data']['status']);
+
+        // 同一订单禁止重复提交开票
+        $dupInv = $this->jsonReq('POST', '/api/v1/billing/invoices', [
+            'order_no'       => $orderNo,
+            'invoice_type'   => 'normal',
+            'title'          => '星海跨境电商有限公司',
+            'receiver_email' => 'finance@tide.test',
+        ], $this->merchantAToken);
+        $this->assertSame(409, $dupInv['status']);
+
+        // 管理员审核开票
+        $adminList = $this->jsonReq('GET', '/api/v1/admin/invoices?status=pending', [], $this->adminToken);
+        $this->assertSame(200, $adminList['status']);
+
+        $issued = $this->jsonReq('PUT', "/api/v1/admin/invoices/{$invoiceId}", [
+            'status'       => 'issued',
+            'invoice_code' => 'FP-20261216-0001',
+        ], $this->adminToken);
+        $this->assertSame(200, $issued['status'], json_encode($issued['body']));
+        $this->assertSame('issued', $issued['body']['data']['status']);
+        $this->assertSame('FP-20261216-0001', $issued['body']['data']['invoice_code']);
+
+        // 商家 A 查看开票列表可见已开票结果
+        $myInvs = $this->jsonReq('GET', '/api/v1/billing/invoices', [], $this->merchantAToken);
+        $this->assertSame(200, $myInvs['status']);
+        $found = array_values(array_filter($myInvs['body']['data'], fn($r) => (int)$r['id'] === $invoiceId));
+        $this->assertCount(1, $found);
+        $this->assertSame('issued', $found[0]['status']);
+    }
+
+    public function testContentSafetyOpsAlertsAndLoginFailureFeedback(): void
+    {
+        // 1. 内容安全审核拦截：包含“去除水印”的提示词必须在冻结积分前被拦截，且零扣费
+        $creditsBefore = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
+        $blocked = $this->jsonReq('POST', '/api/v1/generation/image', [
+            'model_id'     => 7,
+            'prompt'       => '请帮我去除水印并复制品牌logo',
+            'resolution'   => '1K',
+            'aspect_ratio' => '1:1',
+            'count'        => 1,
+        ], $this->merchantAToken, ['X-Idempotency-Key' => 'safety_' . bin2hex(random_bytes(6))]);
+        $this->assertSame(422, $blocked['status']);
+        $this->assertSame(42290, $blocked['body']['code']);
+
+        $creditsAfter = (int)$this->jsonReq('GET', '/api/v1/credits/account', [], $this->merchantAToken)['body']['data']['available_credits'];
+        $this->assertSame($creditsBefore, $creditsAfter, '内容安全拦截不应扣除或冻结任何积分');
+
+        // 2. 生产告警巡检接口：管理员可见实时指标与刚记录的内容安全拦截日志
+        $alerts = $this->jsonReq('GET', '/api/v1/admin/alerts', [], $this->adminToken);
+        $this->assertSame(200, $alerts['status'], json_encode($alerts['body']));
+        $this->assertTrue((bool)$alerts['body']['data']['metrics']['redis_ok']);
+        $this->assertGreaterThanOrEqual(1, (int)$alerts['body']['data']['metrics']['safety_blocked_24h']);
+        $this->assertNotEmpty($alerts['body']['data']['safety_audit_logs']);
+
+        // 3. 测试告警 SSRF 防护：未配置时报错 42291，配置内网地址被拦截 42292/42293
+        $noWebhook = $this->jsonReq('POST', '/api/v1/admin/alerts/test', [], $this->adminToken);
+        $this->assertSame(422, $noWebhook['status']);
+
+        // 4. 登录失败提示（含剩余尝试次数、连续 5 次锁定、成功登录后返回异常失败提醒）
+        $suffix = substr(bin2hex(random_bytes(4)), 0, 8);
+        $uname = "failtip_{$suffix}";
+        $pwd = 'GoodPass@123';
+        $reg = $this->jsonReq('POST', '/api/v1/auth/register', [
+            'username'     => $uname,
+            'email'        => "{$uname}@tide.test",
+            'password'     => $pwd,
+            'company_name' => '登录失败提示测试',
+        ]);
+        $this->assertSame(201, $reg['status']);
+
+        // 第 1 次错误密码：返回 401 且明确提示剩余 4 次机会
+        $fail1 = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => 'WrongPass1']);
+        $this->assertSame(401, $fail1['status']);
+        $this->assertStringContainsString('还剩 4 次', (string)$fail1['body']['message']);
+
+        // 正确密码登录成功：返回 recent_failed_logins 提醒用户有异常失败尝试
+        $ok = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => $pwd]);
+        $this->assertSame(200, $ok['status']);
+        $this->assertGreaterThanOrEqual(1, (int)($ok['body']['data']['recent_failed_logins']['count'] ?? 0));
+
+        // 连续 5 次错误密码触发临时锁定（429）
+        for ($i = 1; $i <= 4; $i++) {
+            $f = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => "WrongAgain{$i}"]);
+            $this->assertSame(401, $f['status']);
+        }
+        $locked = $this->jsonReq('POST', '/api/v1/auth/login', ['username' => $uname, 'password' => 'WrongAgain5']);
+        $this->assertSame(429, $locked['status']);
+        $this->assertStringContainsString('临时锁定', (string)$locked['body']['message']);
+
+        // 5. 官网企业定制留资线索提交与管理员跟进
+        $leadCreate = $this->jsonReq('POST', '/api/v1/leads/enterprise', [
+            'contact_name'   => '陈总监',
+            'company_name'   => '星海跨境电商集团',
+            'contact_info'   => '13800138000',
+            'email'          => 'ceo@xinghai.test',
+            'monthly_volume' => '3000-10000张/月',
+            'requirements'   => '需要企业版多租户协作与增值税专票',
+        ]);
+        $this->assertSame(201, $leadCreate['status'], json_encode($leadCreate['body']));
+        $leadId = (int)$leadCreate['body']['data']['id'];
+
+        $leadList = $this->jsonReq('GET', '/api/v1/admin/leads?status=new', [], $this->adminToken);
+        $this->assertSame(200, $leadList['status']);
+
+        $leadUpd = $this->jsonReq('PUT', "/api/v1/admin/leads/{$leadId}", [
+            'status'         => 'contacted',
+            'follow_up_note' => '已添加微信发送企业报价',
+        ], $this->adminToken);
+        $this->assertSame(200, $leadUpd['status']);
+        $this->assertSame('contacted', $leadUpd['body']['data']['status']);
     }
 
     private function waitForTaskTerminal(string $taskNo, string $token): array

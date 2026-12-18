@@ -2,14 +2,29 @@ import { http, makeIdempotencyKey } from './http'
 
 export const authApi = {
   login: (data: { username: string; password: string }) => http.post('/auth/login', data) as Promise<any>,
-  register: (data: { username: string; email: string; password: string; company_name?: string; nickname?: string }) =>
+  register: (data: { username: string; email: string; password: string; company_name?: string; nickname?: string; invite_code?: string; verify_code?: string; agree_terms?: boolean }) =>
     http.post('/auth/register', data) as Promise<any>,
+  sendCode: (data: { email: string; purpose: 'register' | 'reset_password' }) =>
+    http.post('/auth/send-code', data) as Promise<any>,
+  resetPassword: (data: { email: string; verify_code: string; new_password: string }) =>
+    http.post('/auth/reset-password', data) as Promise<any>,
+  legalDocuments: () => http.get('/legal/documents') as Promise<any>,
+  siteConfig: () => http.get('/public/site-config') as Promise<any>,
+  submitEnterpriseLead: (data: {
+    contact_name: string
+    company_name: string
+    contact_info: string
+    email?: string
+    monthly_volume?: string
+    requirements?: string
+  }) => http.post('/leads/enterprise', data) as Promise<any>,
   logout: () => http.post('/auth/logout') as Promise<any>,
   profile: () => http.get('/user/profile') as Promise<any>,
   updateProfile: (data: any) => http.put('/user/profile', data) as Promise<any>,
   checkin: () => http.post('/user/checkin') as Promise<any>,
   notices: () => http.get('/user/notices') as Promise<any[]>,
   markNoticeRead: (id: number) => http.post(`/user/notices/${id}/read`) as Promise<any>,
+  markAllNoticesRead: () => http.post('/user/notices/read-all') as Promise<any>,
   devices: () => http.get('/user/devices') as Promise<any>,
   sessions: () => http.get('/user/sessions') as Promise<any[]>,
   revokeSession: (jti: string) => http.delete(`/user/sessions/${jti}`) as Promise<any>,
@@ -122,15 +137,28 @@ export const billingApi = {
   createRechargeOrder: (packageCode: string, channel?: string) =>
     http.post('/billing/recharge-orders', { package_code: packageCode, channel }) as Promise<any>,
   orders: () => http.get('/billing/orders') as Promise<any>,
+  invoices: () => http.get('/billing/invoices') as Promise<any[]>,
+  createInvoice: (data: any) => http.post('/billing/invoices', data) as Promise<any>,
   confirmSandbox: (orderNo: string) => http.post('/billing/sandbox-confirm', { order_no: orderNo }) as Promise<any>,
 }
 
 export const adminApi = {
   statistics: () => http.get('/admin/statistics') as Promise<any>,
   tenants: (params?: any) => http.get('/admin/tenants', { params }) as Promise<any>,
+  createTenant: (data: any) => http.post('/admin/tenants', data) as Promise<any>,
+  tenantDetail: (id: number) => http.get(`/admin/tenants/${id}`) as Promise<any>,
   updateTenant: (id: number, data: any) => http.put(`/admin/tenants/${id}`, data) as Promise<any>,
+  leads: (status?: string) => http.get('/admin/leads', { params: status ? { status } : {} }) as Promise<any[]>,
+  updateLead: (id: number, data: { status: string; follow_up_note?: string }) => http.put(`/admin/leads/${id}`, data) as Promise<any>,
   users: (params?: any) => http.get('/admin/users', { params }) as Promise<any>,
+  createUser: (data: any) => http.post('/admin/users', data) as Promise<any>,
+  userDetail: (id: number) => http.get(`/admin/users/${id}`) as Promise<any>,
   updateUser: (id: number, data: any) => http.put(`/admin/users/${id}`, data) as Promise<any>,
+  deleteUser: (id: number) => http.delete(`/admin/users/${id}`) as Promise<any>,
+  roles: () => http.get('/admin/roles') as Promise<any>,
+  createRole: (data: any) => http.post('/admin/roles', data) as Promise<any>,
+  updateRole: (id: number, data: any) => http.put(`/admin/roles/${id}`, data) as Promise<any>,
+  deleteRole: (id: number) => http.delete(`/admin/roles/${id}`) as Promise<any>,
   models: () => http.get('/admin/models') as Promise<any>,
   updateProvider: (id: number, data: any) => http.put(`/admin/providers/${id}`, data) as Promise<any>,
   saveModel: (data: any) => http.post('/admin/models', data) as Promise<any>,
@@ -142,13 +170,30 @@ export const adminApi = {
   updateCreditRule: (id: number, data: any) => http.put(`/admin/credits/rules/${id}`, data) as Promise<any>,
   plans: () => http.get('/admin/plans') as Promise<any[]>,
   savePlan: (data: any) => http.post('/admin/plans', data) as Promise<any>,
+  rechargePackages: () => http.get('/admin/recharge-packages') as Promise<any[]>,
+  saveRechargePackage: (data: any) => http.post('/admin/recharge-packages', data) as Promise<any>,
   orders: () => http.get('/admin/orders') as Promise<any>,
+  syncOrder: (orderNo: string) => http.post(`/admin/orders/${orderNo}/sync`) as Promise<any>,
   refundOrder: (orderNo: string, reason: string) => http.post(`/admin/orders/${orderNo}/refund`, { reason }) as Promise<any>,
+  financeReconcile: () => http.get('/admin/finance/reconcile') as Promise<any>,
+  leadsSummary: () => http.get('/admin/leads/summary') as Promise<any>,
+  processMembershipExpirations: () => http.post('/admin/membership/process-expirations') as Promise<any>,
+  invoices: (status?: string) => http.get('/admin/invoices', { params: status ? { status } : {} }) as Promise<any[]>,
+  reviewInvoice: (id: number, data: { status: 'issued' | 'rejected'; invoice_code?: string; reject_reason?: string }) =>
+    http.put(`/admin/invoices/${id}`, data) as Promise<any>,
   assets: (params?: any) => http.get('/admin/assets', { params }) as Promise<any>,
   markViolation: (id: number, isViolation: number, reason: string) =>
     http.post(`/admin/assets/${id}/violation`, { is_violation: isViolation, violation_reason: reason }) as Promise<any>,
   settings: () => http.get('/admin/settings') as Promise<any>,
-  saveSettings: (configs: any[]) => http.put('/admin/settings', { configs }) as Promise<any>,
+  saveSettings: (configs: any[], modelPrices?: any[]) =>
+    http.put('/admin/settings', { configs, ...(modelPrices ? { model_prices: modelPrices } : {}) }) as Promise<any>,
+  uploadLogo: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return http.post('/admin/settings/logo', fd, { headers: { 'Content-Type': 'multipart/form-data' } }) as Promise<any>
+  },
+  alerts: () => http.get('/admin/alerts') as Promise<any>,
+  testAlert: () => http.post('/admin/alerts/test') as Promise<any>,
   paymentChannels: () => http.get('/admin/payment-channels') as Promise<any[]>,
   updatePaymentChannel: (id: number, data: any) => http.put(`/admin/payment-channels/${id}`, data) as Promise<any>,
 }

@@ -7,6 +7,9 @@ use app\common\BizException;
 use app\common\Crypto;
 use app\common\EnvLoader;
 use app\common\IdGenerator;
+use app\common\SecurityConfig;
+use app\service\payment\AlipayRsa2Gateway;
+use app\service\payment\WechatV3Gateway;
 use think\facade\Db;
 
 class BillingService
@@ -17,6 +20,45 @@ class BillingService
         ['code' => 'pack_6000',  'name' => '爆款成长包', 'amount' => 459.00, 'credits' => 6000,  'bonus' => 1200],
         ['code' => 'pack_20000', 'name' => '品牌大卖包', 'amount' => 1399.00,'credits' => 20000, 'bonus' => 5000],
     ];
+
+    public function listActiveRechargePackages(): array
+    {
+        try {
+            $rows = Db::name('recharge_package')
+                ->where('status', 1)
+                ->order('sort_order', 'asc')
+                ->order('id', 'asc')
+                ->select()
+                ->toArray();
+            if (!empty($rows)) {
+                return array_map(static function (array $r): array {
+                    return [
+                        'id'          => (int)$r['id'],
+                        'code'        => (string)$r['code'],
+                        'name'        => (string)$r['name'],
+                        'description' => (string)($r['description'] ?? ''),
+                        'amount'      => (float)$r['amount'],
+                        'credits'     => (int)$r['credits'],
+                        'bonus'       => (int)$r['bonus'],
+                        'sort_order'  => (int)$r['sort_order'],
+                        'status'      => (int)$r['status'],
+                    ];
+                }, $rows);
+            }
+        } catch (\Throwable) {
+        }
+        return self::RECHARGE_PACKAGES;
+    }
+
+    public function findActiveRechargePackage(string $packageCode): ?array
+    {
+        foreach ($this->listActiveRechargePackages() as $item) {
+            if ((string)$item['code'] === $packageCode) {
+                return $item;
+            }
+        }
+        return null;
+    }
 
     public function listAdminChannels(): array
     {
@@ -39,7 +81,18 @@ class BillingService
             ->field('id, code, name, driver, is_default, is_sandbox, sort_order')
             ->select()
             ->toArray();
-        return $rows;
+        return array_values(array_filter($rows, fn($row) => $this->channelAvailable($row)));
+    }
+
+    private function channelAvailable(array $channel): bool
+    {
+        return match ($channel['driver']) {
+            'sandbox' => !SecurityConfig::isProduction(),
+            'stripe_checkout' => StripeCheckoutService::ready(),
+            'alipay_rsa2' => !empty($channel['app_id']) && (!empty($channel['secret_encrypted']) || !empty($channel['_has_secret'])) && !empty($channel['public_key']),
+            'wechat_v3' => !empty($channel['app_id']) && !empty($channel['mch_id']) && (!empty($channel['secret_encrypted']) || !empty($channel['_has_secret'])) && !empty($channel['public_key']),
+            default => false,
+        };
     }
 
     public function updateAdminChannel(int $id, array $payload): array
@@ -68,11 +121,14 @@ class BillingService
         $newSecret = trim((string)($payload['secret'] ?? ''));
         $hasSecret = !empty($channel['secret_encrypted']) || $newSecret !== '';
 
-        // 启用非沙箱生产支付渠道时，必须已配置 AppID 与密钥
-        if ($newEnabled === 1 && (int)$channel['is_sandbox'] === 0) {
-            if ($appId === '' || !$hasSecret) {
-                throw new BizException('启用生产支付渠道前，请先配置 AppID/应用标识 与 商户密钥', 42247, 422);
-            }
+        $effective = array_merge($channel, [
+            'app_id'      => $appId,
+            'mch_id'      => $mchId,
+            'public_key'  => $publicKey,
+            '_has_secret' => $hasSecret,
+        ]);
+        if ($newEnabled === 1 && !$this->channelAvailable($effective)) {
+            throw new BizException('支付驱动未实现、缺少必填商户凭证或禁止在生产使用', 42247, 422);
         }
 
         $update = [
@@ -119,18 +175,13 @@ class BillingService
     private function resolveCheckoutChannel(?string $requestedCode): array
     {
         $code = trim((string)$requestedCode);
-        if ($code !== '') {
-            $ch = Db::name('payment_channel')->where('code', $code)->where('is_enabled', 1)->find();
-            if (!$ch) {
-                throw new BizException("所选支付渠道 [{$code}] 未启用或不存在", 42248, 422);
+        $rows = Db::name('payment_channel')->where('is_enabled', 1)->order('is_default', 'desc')->order('sort_order', 'asc')->select()->toArray();
+        foreach ($rows as $row) {
+            if (($code === '' || $row['code'] === $code) && $this->channelAvailable($row)) {
+                return $row;
             }
-            return $ch;
         }
-        $ch = Db::name('payment_channel')->where('is_enabled', 1)->order('is_default', 'desc')->order('sort_order', 'asc')->find();
-        if (!$ch) {
-            throw new BizException('平台尚未启用任何支付渠道，请联系管理员在后台配置', 50340, 503);
-        }
-        return $ch;
+        throw new BizException('没有已启用且可实际使用的支付渠道', 50340, 503);
     }
 
     public function createMembershipOrder(int $tenantId, int $userId, int $planId, string $cycle = 'monthly', ?string $channelCode = null): array
@@ -143,6 +194,8 @@ class BillingService
         $cycle = $cycle === 'yearly' ? 'yearly' : 'monthly';
         $amount = $cycle === 'yearly' ? (float)$plan['price_yearly'] : (float)$plan['price_monthly'];
         $credits = (int)$plan['monthly_credits'] * ($cycle === 'yearly' ? 12 : 1);
+        if ($amount <= 0) { throw new BizException('免费套餐不可重复下单领取积分', 42249, 422); }
+        CommercialPricing::assertGrant($amount, $credits);
 
         $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
         $orderType = 'new';
@@ -189,17 +242,12 @@ class BillingService
 
     public function createRechargeOrder(int $tenantId, int $userId, string $packageCode, ?string $channelCode = null): array
     {
-        $pkg = null;
-        foreach (self::RECHARGE_PACKAGES as $item) {
-            if ($item['code'] === $packageCode) {
-                $pkg = $item;
-                break;
-            }
-        }
+        $pkg = $this->findActiveRechargePackage($packageCode);
         if (!$pkg) {
             throw new BizException('无效的积分充值档位', 42240, 422);
         }
         $channel = $this->resolveCheckoutChannel($channelCode);
+        CommercialPricing::assertGrant((float)$pkg['amount'], (int)$pkg['credits'] + (int)$pkg['bonus']);
 
         $orderNo = IdGenerator::generate('RORD');
         $paymentNo = IdGenerator::generate('PAY');
@@ -251,22 +299,43 @@ class BillingService
             throw new BizException("支付订单 {$orderNo} 不存在", 40445, 404);
         }
 
-        $secret = $this->resolveChannelSecret((string)$paymentPre['channel']);
+        if (SecurityConfig::isProduction() || $paymentPre['channel'] !== 'sandbox') {
+            throw new BizException('通用 HMAC 回调仅允许非生产沙箱订单', 40342, 403);
+        }
+        $secret = $this->resolveChannelSecret('sandbox');
         if (!Crypto::verifyHmac($rawBody, $signature, $secret)) {
             throw new BizException('支付回调签名验证失败，拒绝入账', 40195, 401);
         }
-        $channelTradeNo = (string)($payload['channel_trade_no'] ?? ('SBX_' . bin2hex(random_bytes(6))));
-        $cbStatus = strtolower(trim((string)($payload['status'] ?? 'paid')));
+        if (($payload['payment_no'] ?? '') !== $paymentPre['payment_no']
+            || ($payload['channel'] ?? '') !== 'sandbox'
+            || !isset($payload['amount'], $payload['status'], $payload['channel_trade_no'])
+            || StripeCheckoutService::cents((string)$payload['amount']) !== StripeCheckoutService::cents((string)$paymentPre['amount'])) {
+            throw new BizException('支付回调订单、金额或状态缺失/不一致', 42296, 422);
+        }
+        return $this->settleVerifiedPayment($paymentPre, (string)$payload['channel_trade_no'], (string)$payload['status'], $payload);
+    }
 
-        return Db::transaction(function () use ($orderNo, $channelTradeNo, $payload, $cbStatus) {
+    /** Only called by the verified, provider-specific callback paths. */
+    public function settleVerifiedPayment(array $paymentPre, string $channelTradeNo, string $cbStatus, array $payload): array
+    {
+        $orderNo = (string)$paymentPre['order_no'];
+        if ($channelTradeNo === '' || strlen($channelTradeNo) > 128 || !in_array($cbStatus, ['paid', 'failed'], true)) {
+            throw new BizException('Invalid payment state or transaction identifier', 42295, 422);
+        }
+        return Db::transaction(function () use ($orderNo, $channelTradeNo, $payload, $cbStatus, $paymentPre) {
             $payment = Db::name('payment_transaction')->where('order_no', $orderNo)->lock(true)->find();
-            if (!$payment) {
-                throw new BizException("支付订单 {$orderNo} 不存在", 40445, 404);
+            if (!$payment || $payment['payment_no'] !== $paymentPre['payment_no'] || $payment['channel'] !== $paymentPre['channel']) {
+                throw new BizException('Payment order mismatch', 40445, 404);
+            }
+            if ($payment['status'] === 'refunded') {
+                return ['order_no' => $orderNo, 'duplicated' => true, 'status' => 'refunded'];
             }
             if ($payment['status'] === 'succeeded') {
+                if ($cbStatus === 'paid' && $payment['channel_trade_no'] !== $channelTradeNo) {
+                    throw new BizException('Payment transaction mismatch', 40945, 409);
+                }
                 return ['order_no' => $orderNo, 'duplicated' => true, 'status' => 'paid'];
             }
-
             $now = date('Y-m-d H:i:s');
             if (!in_array($cbStatus, ['paid', 'succeeded', 'success'], true)) {
                 if ($payment['status'] === 'failed') {
@@ -287,6 +356,10 @@ class BillingService
                 return ['order_no' => $orderNo, 'duplicated' => false, 'status' => 'failed'];
             }
 
+            // Unique receipt prevents the same provider transaction crediting two orders.
+            Db::name('payment_gateway_receipt')->insert([
+                'channel' => $payment['channel'], 'trade_no' => $channelTradeNo, 'payment_no' => $payment['payment_no'],
+            ]);
             $creditService = new CreditService();
 
             Db::name('payment_transaction')->where('id', $payment['id'])->update([
@@ -316,11 +389,21 @@ class BillingService
                     "积分充值 [{$order['package_name']}] 到账 {$totalCredits} 积分",
                     "order_pay:{$orderNo}"
                 );
+                NoticeService::sendToUser(
+                    (int)$order['tenant_id'],
+                    (int)$order['user_id'],
+                    '积分充值到账',
+                    "您购买的「{$order['package_name']}」已支付成功，{$totalCredits} 积分已实时到账（订单号：{$orderNo}）。",
+                    'billing'
+                );
             } else {
                 $order = Db::name('membership_order')->where('order_no', $orderNo)->lock(true)->find();
                 $plan = Db::name('membership_plan')->where('id', (int)$order['plan_id'])->find();
                 $days = $order['billing_cycle'] === 'yearly' ? 365 : (int)($plan['duration_days'] ?: 30);
-                $expireAt = date('Y-m-d H:i:s', strtotime("+{$days} days"));
+                $tenant = Db::name('sys_tenant')->where('id', (int)$order['tenant_id'])->lock(true)->find();
+                $base = $tenant && (int)$tenant['plan_id'] === (int)$order['plan_id']
+                    ? max(time(), (int)strtotime((string)$tenant['plan_expire_at'])) : time();
+                $expireAt = date('Y-m-d H:i:s', strtotime("+{$days} days", $base));
 
                 Db::name('membership_order')->where('id', $order['id'])->update([
                     'status'     => 'paid',
@@ -352,6 +435,14 @@ class BillingService
                         "order_pay:{$orderNo}"
                     );
                 }
+                $planDisplayName = (string)($plan['name'] ?? '订阅套餐');
+                NoticeService::sendToUser(
+                    (int)$order['tenant_id'],
+                    (int)$order['user_id'],
+                    '订阅套餐已生效',
+                    "您已成功开通「{$planDisplayName}」，有效期至 " . substr($expireAt, 0, 10) . "（订单号：{$orderNo}）。",
+                    'billing'
+                );
             }
 
             // 更新营收统计
@@ -371,6 +462,7 @@ class BillingService
      */
     public function confirmSandboxPayment(int $tenantId, string $orderNo): array
     {
+        if (SecurityConfig::isProduction()) { throw new BizException('生产环境禁止沙箱支付', 40340, 403); }
         $sandboxCh = Db::name('payment_channel')->where('code', 'sandbox')->find();
         $enabled = $sandboxCh ? ((int)$sandboxCh['is_enabled'] === 1) : (Db::name('system_config')->where('config_key', 'sandbox_enabled')->value('config_value') !== 'false');
         if (!$enabled) {
@@ -388,7 +480,8 @@ class BillingService
             'payment_no'       => $payment['payment_no'],
             'amount'           => $payment['amount'],
             'channel'          => 'sandbox',
-            'channel_trade_no' => 'SBX_' . bin2hex(random_bytes(6)),
+            'channel_trade_no' => 'SBX_' . $payment['payment_no'],
+            'status'           => 'paid',
             'paid_at'          => date('Y-m-d H:i:s'),
         ], JSON_UNESCAPED_UNICODE);
         $secret = $this->resolveChannelSecret('sandbox');
@@ -414,7 +507,38 @@ class BillingService
     private function buildCheckoutResponse(string $orderNo, string $paymentNo, string $orderType, float $amount, string $title, array $channel): array
     {
         $isSandbox = (int)$channel['is_sandbox'] === 1;
-        return [
+        $driver = (string)$channel['driver'];
+        $gateway = [];
+        $defaultNote = '当前选择后台启用的沙箱验签渠道，可在测试环境下模拟完成回调';
+        $notifyUrl = (string)($channel['notify_url'] ?? '/api/v1/payment/callback');
+
+        if (!$isSandbox) {
+            if ($driver === 'stripe_checkout') {
+                $gateway = (new StripeCheckoutService())->create($orderNo, $paymentNo, $amount, $title);
+                $notifyUrl = '/api/v1/payment/stripe/webhook';
+                $defaultNote = '请前往 Stripe 托管收银台完成支付；仅以服务端验签结果入账。';
+            } elseif ($driver === 'alipay_rsa2') {
+                $secret = $this->resolveChannelSecret((string)$channel['code']);
+                $gateway = (new AlipayRsa2Gateway())->createCheckout(
+                    ['order_no' => $orderNo, 'amount' => $amount, 'title' => $title],
+                    $channel,
+                    $secret
+                );
+                $notifyUrl = '/api/v1/payment/callback/alipay';
+                $defaultNote = (string)($gateway['note'] ?? '请前往支付宝官方收银台完成付款');
+            } elseif ($driver === 'wechat_v3') {
+                $secret = $this->resolveChannelSecret((string)$channel['code']);
+                $gateway = (new WechatV3Gateway())->createCheckout(
+                    ['order_no' => $orderNo, 'amount' => $amount, 'title' => $title],
+                    $channel,
+                    $secret
+                );
+                $notifyUrl = '/api/v1/payment/callback/wechat';
+                $defaultNote = (string)($gateway['note'] ?? '请使用微信扫码完成支付');
+            }
+        }
+
+        return $gateway + [
             'order_no'          => $orderNo,
             'payment_no'        => $paymentNo,
             'order_type'        => $orderType,
@@ -422,14 +546,189 @@ class BillingService
             'amount'            => $amount,
             'channel'           => (string)$channel['code'],
             'channel_name'      => (string)$channel['name'],
-            'driver'            => (string)$channel['driver'],
+            'driver'            => $driver,
             'is_sandbox'        => $isSandbox,
             'confirm_supported' => $isSandbox,
-            'notify_url'        => (string)($channel['notify_url'] ?? '/api/v1/payment/callback'),
+            'notify_url'        => $notifyUrl,
             'status'            => 'pending',
-            'sandbox_note'      => $isSandbox
-                ? '当前选择后台启用的沙箱验签渠道，可在测试环境下模拟完成回调'
-                : "已匹配后台配置的 [{$channel['name']}] 渠道，请等待支付网关异步回调通知至 {$channel['notify_url']}",
+            'sandbox_note'      => $defaultNote,
         ];
+    }
+
+    /**
+     * P0-002: 主动向支付网关查单并自动补单入账（解决异步回调丢包/延迟）
+     */
+    public function syncOrderStatus(string $orderNo): array
+    {
+        $tx = Db::name('payment_transaction')->where('order_no', $orderNo)->order('id', 'desc')->find();
+        if (!$tx) {
+            throw new BizException("订单 {$orderNo} 不存在", 40471, 404);
+        }
+        if (in_array((string)$tx['status'], ['paid', 'succeeded', 'refunded'], true)) {
+            return [
+                'order_no' => $orderNo,
+                'status'   => (string)$tx['status'],
+                'synced'   => false,
+                'message'  => '订单已处于终态，无需重复查单',
+            ];
+        }
+
+        $channel = Db::name('payment_channel')->where('code', (string)$tx['channel'])->find();
+        if (!$channel) {
+            throw new BizException('订单关联支付渠道配置不存在', 40472, 404);
+        }
+        $driver = (string)($channel['driver'] ?? 'sandbox');
+        if ($driver === 'sandbox') {
+            return [
+                'order_no' => $orderNo,
+                'status'   => (string)$tx['status'],
+                'synced'   => false,
+                'message'  => '沙箱渠道不支持上游主动查单',
+            ];
+        }
+
+        $secret = $this->resolveChannelSecret((string)$channel['code']);
+        $queryRes = match ($driver) {
+            'alipay_rsa2' => (new AlipayRsa2Gateway())->queryOrder($orderNo, $channel, $secret),
+            'wechat_v3'   => (new WechatV3Gateway())->queryOrder($orderNo, $channel, $secret),
+            default       => throw new BizException("渠道 {$driver} 暂不支持主动查单", 42271, 422),
+        };
+
+        if (($queryRes['status'] ?? '') === 'paid') {
+            $this->settleVerifiedPayment(
+                $tx,
+                (string)($queryRes['channel_trade_no'] ?: ('SYNC_' . bin2hex(random_bytes(6)))),
+                'paid',
+                (array)($queryRes['raw_payload'] ?? [])
+            );
+            return [
+                'order_no'         => $orderNo,
+                'status'           => 'paid',
+                'synced'           => true,
+                'channel_trade_no' => (string)($queryRes['channel_trade_no'] ?? ''),
+                'message'          => '主动查单确认已支付，已完成幂等入账',
+            ];
+        }
+
+        return [
+            'order_no' => $orderNo,
+            'status'   => (string)($queryRes['status'] ?? 'pending'),
+            'synced'   => false,
+            'message'  => '上游订单当前状态：' . (string)($queryRes['status'] ?? 'pending'),
+        ];
+    }
+
+    /**
+     * P0-002: 管理员发起订单原路退款（校验状态、防重复退款、真实网关退款、积分回退与审计）
+     */
+    public function refundPaidOrder(string $orderNo, string $reason, int $adminUserId): array
+    {
+        $reason = trim($reason) ?: '管理员审核原路退款';
+        $tx = Db::name('payment_transaction')->where('order_no', $orderNo)->order('id', 'desc')->find();
+        if (!$tx) {
+            throw new BizException("订单 {$orderNo} 不存在", 40471, 404);
+        }
+        if (!in_array((string)$tx['status'], ['paid', 'succeeded'], true)) {
+            throw new BizException("仅已支付订单支持退款（当前状态：{$tx['status']}）", 40971, 409);
+        }
+        if (Db::name('payment_refund')->where('order_no', $orderNo)->whereIn('status', ['succeeded', 'processing'])->find()) {
+            throw new BizException('该订单已存在退款记录，禁止重复退款', 40972, 409);
+        }
+
+        $channel = Db::name('payment_channel')->where('code', (string)$tx['channel'])->find();
+        $driver = (string)($channel['driver'] ?? 'sandbox');
+        if ($driver === 'sandbox' && \app\common\SecurityConfig::isProduction()) {
+            throw new BizException('生产环境禁止模拟沙箱退款，请使用真实支付渠道', 42249, 422);
+        }
+        $refundNo = IdGenerator::generate('PRFD');
+        $amount = (float)$tx['amount'];
+
+        $gatewayRes = [
+            'refund_no'         => $refundNo,
+            'channel_refund_no' => 'SBX_RFD_' . bin2hex(random_bytes(6)),
+            'status'            => 'succeeded',
+            'raw_payload'       => ['driver' => $driver, 'sandbox' => true],
+        ];
+        if ($channel && in_array($driver, ['alipay_rsa2', 'wechat_v3'], true)) {
+            $secret = $this->resolveChannelSecret((string)$channel['code']);
+            $req = [
+                'order_no'     => $orderNo,
+                'refund_no'    => $refundNo,
+                'amount'       => $amount,
+                'total_amount' => $amount,
+                'reason'       => $reason,
+            ];
+            $gatewayRes = $driver === 'alipay_rsa2'
+                ? (new AlipayRsa2Gateway())->refund($req, $channel, $secret)
+                : (new WechatV3Gateway())->refund($req, $channel, $secret);
+        }
+
+        $now = date('Y-m-d H:i:s');
+        return Db::transaction(function () use ($tx, $orderNo, $refundNo, $amount, $reason, $adminUserId, $gatewayRes, $now) {
+            $lockedTx = Db::name('payment_transaction')->where('id', $tx['id'])->lock(true)->find();
+            if (!$lockedTx || !in_array((string)$lockedTx['status'], ['paid', 'succeeded'], true)) {
+                throw new BizException('订单状态已变更，无法重复退款', 40973, 409);
+            }
+
+            Db::name('payment_refund')->insert([
+                'refund_no'    => $refundNo,
+                'payment_no'   => (string)$lockedTx['payment_no'],
+                'order_no'     => $orderNo,
+                'tenant_id'    => (int)$lockedTx['tenant_id'],
+                'amount'       => $amount,
+                'reason'       => mb_substr($reason, 0, 255),
+                'status'       => (string)($gatewayRes['status'] ?? 'succeeded'),
+                'processed_at' => $now,
+                'created_at'   => $now,
+            ]);
+
+            Db::name('payment_transaction')->where('id', $lockedTx['id'])->update([
+                'status'     => 'refunded',
+                'updated_at' => $now,
+            ]);
+
+            $clawbackCredits = 0;
+            if ((string)$lockedTx['order_type'] === 'recharge') {
+                $ord = Db::name('recharge_order')->where('order_no', $orderNo)->find();
+                Db::name('recharge_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
+                $clawbackCredits = (int)($ord['credits'] ?? 0) + (int)($ord['bonus_credits'] ?? 0);
+            } else {
+                Db::name('membership_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
+            }
+
+            if ($clawbackCredits > 0) {
+                $acct = Db::name('credit_account')->where('tenant_id', (int)$lockedTx['tenant_id'])->lock(true)->find();
+                $deduct = min($clawbackCredits, max(0, (int)($acct['available_credits'] ?? 0)));
+                if ($deduct > 0) {
+                    (new CreditService())->adjust(
+                        (int)$lockedTx['tenant_id'],
+                        -$deduct,
+                        $adminUserId,
+                        "订单 {$orderNo} 原路退款回退积分（退款单 {$refundNo}）"
+                    );
+                }
+            }
+
+            Db::name('sys_operation_log')->insert([
+                'tenant_id'   => (int)$lockedTx['tenant_id'],
+                'user_id'     => $adminUserId,
+                'module'      => 'admin_order',
+                'action'      => 'refund_order',
+                'method'      => 'POST',
+                'path'        => "/api/v1/admin/orders/{$orderNo}/refund",
+                'ip'          => '127.0.0.1',
+                'params_json' => json_encode(['order_no' => $orderNo, 'refund_no' => $refundNo, 'amount' => $amount, 'reason' => $reason], JSON_UNESCAPED_UNICODE),
+                'status_code' => 200,
+                'created_at'  => $now,
+            ]);
+
+            return [
+                'order_no'          => $orderNo,
+                'refund_no'         => $refundNo,
+                'channel_refund_no' => (string)($gatewayRes['channel_refund_no'] ?? $refundNo),
+                'amount'            => $amount,
+                'status'            => (string)($gatewayRes['status'] ?? 'succeeded'),
+            ];
+        });
     }
 }

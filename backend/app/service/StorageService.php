@@ -93,7 +93,8 @@ class StorageService
         $previewKey = "{$baseDir}/{$fileNo}_preview.jpg";
         $thumbKey = "{$baseDir}/{$fileNo}_thumb.jpg";
 
-        $driver = EnvLoader::get('STORAGE_DRIVER', 'local');
+        $storageCfg = $this->resolveStorageConfig();
+        $driver = $storageCfg['driver'];
         $localRoot = $this->getLocalRoot();
         $absOrig = "{$localRoot}/{$origKey}";
         $absPreview = "{$localRoot}/{$previewKey}";
@@ -116,16 +117,16 @@ class StorageService
         $previewUrl = $hasPreview ? "{$publicBase}/{$previewKey}" : $fileUrl;
         $thumbUrl = $hasThumb ? "{$publicBase}/{$thumbKey}" : $fileUrl;
 
-        // 若配置了 S3 / MinIO 则同步上传到对象存储
-        if ($driver === 's3') {
-            $s3Url = $this->uploadToS3($origKey, file_get_contents($absOrig), $realMime);
-            if ($s3Url !== '') {
-                $fileUrl = $s3Url;
+        // 若配置了云对象存储（S3 / MinIO / 阿里云 OSS / 腾讯云 COS），则同步上传到对象存储
+        if ($this->isCloudDriver($driver)) {
+            $cloudUrl = $this->uploadToCloud($origKey, (string)file_get_contents($absOrig), $realMime, $storageCfg);
+            if ($cloudUrl !== '') {
+                $fileUrl = $cloudUrl;
                 if ($hasPreview) {
-                    $previewUrl = $this->uploadToS3($previewKey, file_get_contents($absPreview), 'image/jpeg') ?: $fileUrl;
+                    $previewUrl = $this->uploadToCloud($previewKey, (string)file_get_contents($absPreview), 'image/jpeg', $storageCfg) ?: $fileUrl;
                 }
                 if ($hasThumb) {
-                    $thumbUrl = $this->uploadToS3($thumbKey, file_get_contents($absThumb), 'image/jpeg') ?: $fileUrl;
+                    $thumbUrl = $this->uploadToCloud($thumbKey, (string)file_get_contents($absThumb), 'image/jpeg', $storageCfg) ?: $fileUrl;
                 }
             }
         }
@@ -214,10 +215,44 @@ class StorageService
         }
 
         $publicBase = $this->getPublicBaseUrl();
-        $fileUrl = "{$publicBase}/" . ltrim($storageKey, '/');
-        $previewUrl = $previewKey ? "{$publicBase}/" . ltrim($previewKey, '/') : $fileUrl;
-        $thumbUrl = $thumbKey ? "{$publicBase}/" . ltrim($thumbKey, '/') : $fileUrl;
+        $cleanOrigKey = ltrim($storageKey, '/');
+        $cleanPreviewKey = $previewKey ? ltrim($previewKey, '/') : null;
+        $cleanThumbKey = $thumbKey ? ltrim($thumbKey, '/') : null;
+
+        $fileUrl = "{$publicBase}/{$cleanOrigKey}";
+        $previewUrl = $cleanPreviewKey ? "{$publicBase}/{$cleanPreviewKey}" : $fileUrl;
+        $thumbUrl = $cleanThumbKey ? "{$publicBase}/{$cleanThumbKey}" : $fileUrl;
         $fileNo = IdGenerator::generate('GEN');
+
+        // 商业闭环：AI 生成的图片与视频同步上传至已配置的云对象存储（S3/MinIO、阿里云 OSS、腾讯云 COS）
+        $storageCfg = $this->resolveStorageConfig();
+        $actualDriver = 'local';
+        if ($this->isCloudDriver($storageCfg['driver']) && is_file($absPath)) {
+            $body = file_get_contents($absPath);
+            if ($body !== false) {
+                $cloudUrl = $this->uploadToCloud($cleanOrigKey, $body, $mimeType, $storageCfg);
+                if ($cloudUrl !== '') {
+                    $actualDriver = $storageCfg['driver'];
+                    $fileUrl = $cloudUrl;
+                    if ($cleanPreviewKey && is_file("{$localRoot}/{$cleanPreviewKey}")) {
+                        $pBody = file_get_contents("{$localRoot}/{$cleanPreviewKey}");
+                        if ($pBody !== false) {
+                            $previewUrl = $this->uploadToCloud($cleanPreviewKey, $pBody, 'image/jpeg', $storageCfg) ?: $fileUrl;
+                        }
+                    } else {
+                        $previewUrl = $fileUrl;
+                    }
+                    if ($cleanThumbKey && is_file("{$localRoot}/{$cleanThumbKey}")) {
+                        $tBody = file_get_contents("{$localRoot}/{$cleanThumbKey}");
+                        if ($tBody !== false) {
+                            $thumbUrl = $this->uploadToCloud($cleanThumbKey, $tBody, 'image/jpeg', $storageCfg) ?: $fileUrl;
+                        }
+                    } else {
+                        $thumbUrl = $fileUrl;
+                    }
+                }
+            }
+        }
 
         $id = (int)Db::name('asset_file')->insertGetId([
             'file_no'        => $fileNo,
@@ -225,10 +260,10 @@ class StorageService
             'user_id'        => $userId,
             'category'       => $category,
             'original_name'  => mb_substr($originalName, 0, 255),
-            'storage_driver' => EnvLoader::get('STORAGE_DRIVER', 'local'),
-            'storage_key'    => ltrim($storageKey, '/'),
-            'preview_key'    => $previewKey ? ltrim($previewKey, '/') : null,
-            'thumbnail_key'  => $thumbKey ? ltrim($thumbKey, '/') : null,
+            'storage_driver' => $actualDriver,
+            'storage_key'    => $cleanOrigKey,
+            'preview_key'    => $cleanPreviewKey,
+            'thumbnail_key'  => $cleanThumbKey,
             'file_url'       => $fileUrl,
             'preview_url'    => $previewUrl,
             'thumbnail_url'  => $thumbUrl,
@@ -294,17 +329,248 @@ class StorageService
         }
     }
 
+    public function isCloudDriver(string $driver): bool
+    {
+        return in_array(strtolower($driver), ['s3', 'aliyun_oss', 'tencent_cos'], true);
+    }
+
+    /**
+     * 上传品牌 Logo（自动打通系统设置中的对象存储配置：本地 / S3-MinIO / 阿里云 OSS / 腾讯云 COS）
+     *
+     * @return array{logo_url:string,filename:string,storage_driver:string,storage_key:string}
+     */
+    public function uploadBrandLogo(string $tmpPath, string $mime, string $ext): array
+    {
+        $brandDir = $this->getLocalRoot() . DIRECTORY_SEPARATOR . 'brand';
+        if (!is_dir($brandDir)) {
+            mkdir($brandDir, 0775, true);
+        }
+
+        $filename = sprintf('logo_%s_%s.%s', date('YmdHis'), bin2hex(random_bytes(4)), $ext);
+        $destPath = $brandDir . DIRECTORY_SEPARATOR . $filename;
+        if (!@copy($tmpPath, $destPath)) {
+            throw new BizException('保存 Logo 文件失败', 50021, 500);
+        }
+
+        $storageKey = 'brand/' . $filename;
+        $logoUrl = '/api/v1/brand/logo/' . $filename;
+        $usedDriver = 'local';
+
+        $cfg = $this->resolveStorageConfig();
+        if ($this->isCloudDriver($cfg['driver'])) {
+            $body = file_get_contents($destPath);
+            if ($body !== false) {
+                $cloudUrl = $this->uploadToCloud($storageKey, $body, $mime, $cfg);
+                if ($cloudUrl !== '') {
+                    $logoUrl = $cloudUrl;
+                    $usedDriver = $cfg['driver'];
+                }
+            }
+        }
+
+        return [
+            'logo_url'       => $logoUrl,
+            'filename'       => $filename,
+            'storage_driver' => $usedDriver,
+            'storage_key'    => $storageKey,
+        ];
+    }
+
+    /**
+     * 解析指定渠道（或当前生效渠道）的对象存储独立配置（system_config 优先于 .env）
+     */
+    public function resolveStorageConfig(?string $driverOverride = null): array
+    {
+        $dbMap = [];
+        try {
+            $rows = Db::name('system_config')
+                ->where('config_group', 'storage')
+                ->select()
+                ->toArray();
+            foreach ($rows as $row) {
+                $val = trim((string)($row['config_value'] ?? ''));
+                if ($val !== '') {
+                    $dbMap[(string)$row['config_key']] = $val;
+                }
+            }
+        } catch (Throwable) {
+            // 单元测试或数据库未就绪时回退环境变量
+        }
+
+        $pickRaw = static function (array $dbKeys, array $envKeys, string $default = '') use ($dbMap): string {
+            foreach ($dbKeys as $dk) {
+                if (isset($dbMap[$dk]) && $dbMap[$dk] !== '') {
+                    return $dbMap[$dk];
+                }
+            }
+            foreach ($envKeys as $ek) {
+                $val = trim((string)EnvLoader::get($ek, ''));
+                if ($val !== '') {
+                    return $val;
+                }
+            }
+            return $default;
+        };
+
+        $driver = strtolower(trim((string)$driverOverride));
+        if (!in_array($driver, ['local', 's3', 'aliyun_oss', 'tencent_cos'], true)) {
+            $driver = strtolower($pickRaw(['storage_driver'], ['STORAGE_DRIVER'], 'local'));
+            if (!in_array($driver, ['local', 's3', 'aliyun_oss', 'tencent_cos'], true)) {
+                $driver = 'local';
+            }
+        }
+
+        $presignedRaw = strtolower($pickRaw(['storage_presigned_download'], ['S3_PRESIGNED_DOWNLOAD'], 'false'));
+
+        $prefix = match ($driver) {
+            'aliyun_oss'  => 'aliyun_oss',
+            'tencent_cos' => 'tencent_cos',
+            default       => 's3',
+        };
+        $envPrefix = strtoupper($prefix);
+        $defaultRegion = match ($driver) {
+            'aliyun_oss'  => 'cn-hangzhou',
+            'tencent_cos' => 'ap-guangzhou',
+            default       => 'us-east-1',
+        };
+
+        $endpoint = rtrim($pickRaw(["{$prefix}_endpoint"], ["{$envPrefix}_ENDPOINT", 'S3_ENDPOINT'], ''), '/');
+        $publicEndpoint = rtrim($pickRaw(["{$prefix}_public_endpoint"], ["{$envPrefix}_PUBLIC_ENDPOINT", 'S3_PUBLIC_ENDPOINT'], ''), '/');
+
+        return [
+            'driver'             => $driver,
+            'presigned_download' => in_array($presignedRaw, ['1', 'true', 'yes', 'on'], true),
+            'endpoint'           => $endpoint,
+            'public_endpoint'    => $publicEndpoint,
+            'region'             => $pickRaw(["{$prefix}_region"], ["{$envPrefix}_REGION", 'S3_REGION'], $defaultRegion),
+            'bucket'             => $pickRaw(["{$prefix}_bucket"], ["{$envPrefix}_BUCKET", 'S3_BUCKET'], $driver === 's3' ? 'tide-assets' : ''),
+            'access_key'         => $pickRaw(["{$prefix}_access_key"], ["{$envPrefix}_ACCESS_KEY", 'S3_ACCESS_KEY'], ''),
+            'secret_key'         => \app\common\Crypto::decryptAuto($pickRaw(["{$prefix}_secret_key"], ["{$envPrefix}_SECRET_KEY", 'S3_SECRET_KEY'], '')),
+        ];
+    }
+
+    /**
+     * 统一云对象存储 PUT 上传路由（支持 S3/MinIO、阿里云 OSS、腾讯云 COS）
+     */
+    private function uploadToCloud(string $key, string $body, string $contentType, array $cfg): string
+    {
+        return match ($cfg['driver']) {
+            'aliyun_oss'  => $this->uploadToAliyunOss($key, $body, $contentType, $cfg),
+            'tencent_cos' => $this->uploadToTencentCos($key, $body, $contentType, $cfg),
+            's3'          => $this->uploadToS3($key, $body, $contentType, $cfg),
+            default       => '',
+        };
+    }
+
+    /**
+     * 阿里云 OSS 原生 HMAC-SHA1 PUT 上传适配器
+     */
+    private function uploadToAliyunOss(string $key, string $body, string $contentType, array $cfg): string
+    {
+        $bucket = $cfg['bucket'];
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
+        if ($bucket === '' || $accessKey === '' || $secretKey === '') {
+            return '';
+        }
+
+        $cleanKey = ltrim(str_replace('\\', '/', $key), '/');
+        $endpointUrl = $this->resolveAliyunHostUrl($cfg, false);
+        $publicBase = $this->resolveAliyunHostUrl($cfg, true);
+        if ($endpointUrl === '') {
+            return '';
+        }
+
+        try {
+            $gmtDate = gmdate('D, d M Y H:i:s') . ' GMT';
+            $canonicalResource = "/{$bucket}/{$cleanKey}";
+            $stringToSign = "PUT\n\n{$contentType}\n{$gmtDate}\n{$canonicalResource}";
+            $signature = base64_encode(hash_hmac('sha1', $stringToSign, $secretKey, true));
+
+            $client = new Client(['timeout' => 15]);
+            $client->put("{$endpointUrl}/{$cleanKey}", [
+                'body'    => $body,
+                'headers' => [
+                    'Date'          => $gmtDate,
+                    'Content-Type'  => $contentType,
+                    'Authorization' => "OSS {$accessKey}:{$signature}",
+                ],
+            ]);
+            return "{$publicBase}/{$cleanKey}";
+        } catch (Throwable) {
+            return '';
+        }
+    }
+
+    /**
+     * 腾讯云 COS（Virtual-Host SigV4）PUT 上传适配器
+     */
+    private function uploadToTencentCos(string $key, string $body, string $contentType, array $cfg): string
+    {
+        $bucket = $cfg['bucket'];
+        $region = $cfg['region'] ?: 'ap-guangzhou';
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
+        if ($bucket === '' || $accessKey === '' || $secretKey === '') {
+            return '';
+        }
+
+        $endpointUrl = $this->resolveTencentHostUrl($cfg, false);
+        $publicBase = $this->resolveTencentHostUrl($cfg, true);
+        $parsed = parse_url($endpointUrl);
+        if (!$parsed || empty($parsed['host'])) {
+            return '';
+        }
+
+        try {
+            $cleanKey = ltrim(str_replace('\\', '/', $key), '/');
+            $host = $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+            $canonicalUri = '/' . implode('/', array_map('rawurlencode', explode('/', $cleanKey)));
+            $amzDate = gmdate('Ymd\THis\Z');
+            $dateStamp = gmdate('Ymd');
+            $payloadHash = hash('sha256', $body);
+            $canonicalHeaders = "host:{$host}\nx-amz-content-sha256:{$payloadHash}\nx-amz-date:{$amzDate}\n";
+            $signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+            $canonicalRequest = "PUT\n{$canonicalUri}\n\n{$canonicalHeaders}\n{$signedHeaders}\n{$payloadHash}";
+            $credentialScope = "{$dateStamp}/{$region}/s3/aws4_request";
+            $stringToSign = "AWS4-HMAC-SHA256\n{$amzDate}\n{$credentialScope}\n" . hash('sha256', $canonicalRequest);
+
+            $kDate = hash_hmac('sha256', $dateStamp, 'AWS4' . $secretKey, true);
+            $kRegion = hash_hmac('sha256', $region, $kDate, true);
+            $kService = hash_hmac('sha256', 's3', $kRegion, true);
+            $kSigning = hash_hmac('sha256', 'aws4_request', $kService, true);
+            $signature = hash_hmac('sha256', $stringToSign, $kSigning);
+            $authHeader = "AWS4-HMAC-SHA256 Credential={$accessKey}/{$credentialScope}, SignedHeaders={$signedHeaders}, Signature={$signature}";
+
+            $client = new Client(['timeout' => 15]);
+            $client->put("{$endpointUrl}{$canonicalUri}", [
+                'body'    => $body,
+                'headers' => [
+                    'Host'                 => $host,
+                    'Content-Type'         => $contentType,
+                    'x-amz-date'           => $amzDate,
+                    'x-amz-content-sha256' => $payloadHash,
+                    'Authorization'        => $authHeader,
+                ],
+            ]);
+            return "{$publicBase}{$canonicalUri}";
+        } catch (Throwable) {
+            return '';
+        }
+    }
+
     /**
      * 轻量级 AWS SigV4 MinIO/S3 PUT 上传适配器
      */
-    private function uploadToS3(string $key, string $body, string $contentType): string
+    private function uploadToS3(string $key, string $body, string $contentType, ?array $cfg = null): string
     {
-        $endpoint = rtrim((string)EnvLoader::get('S3_ENDPOINT', ''), '/');
-        $publicEndpoint = rtrim((string)EnvLoader::get('S3_PUBLIC_ENDPOINT', $endpoint), '/');
-        $bucket = (string)EnvLoader::get('S3_BUCKET', 'tide-assets');
-        $region = (string)EnvLoader::get('S3_REGION', 'us-east-1');
-        $accessKey = (string)EnvLoader::get('S3_ACCESS_KEY', '');
-        $secretKey = (string)EnvLoader::get('S3_SECRET_KEY', '');
+        $cfg = $cfg ?? $this->resolveStorageConfig();
+        $endpoint = $cfg['endpoint'];
+        $publicEndpoint = $cfg['public_endpoint'] ?: $endpoint;
+        $bucket = $cfg['bucket'];
+        $region = $cfg['region'];
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
 
         if ($endpoint === '' || $accessKey === '' || $secretKey === '') {
             return '';
@@ -345,5 +611,205 @@ class StorageService
         } catch (Throwable) {
             return '';
         }
+    }
+
+    /**
+     * 判断当前资产是否应走云对象存储预签名直链下载/预览（分流 PHP-FPM 带宽）
+     */
+    public function shouldUsePresignedDownload(array $asset): bool
+    {
+        $cfg = $this->resolveStorageConfig();
+        if (!$cfg['presigned_download']) {
+            return false;
+        }
+        $assetDriver = strtolower((string)($asset['storage_driver'] ?? 'local'));
+        return $this->isCloudDriver($assetDriver);
+    }
+
+    /**
+     * 生成短时预签名 GET URL（自动适配 S3/MinIO、阿里云 OSS、腾讯云 COS 与自定义 CDN 域名）
+     */
+    public function generatePresignedGetUrl(
+        string $key,
+        int $ttlSeconds = 300,
+        ?string $downloadFilename = null,
+        ?string $driverOverride = null
+    ): string {
+        $cfg = $this->resolveStorageConfig($driverOverride);
+        $driver = strtolower($driverOverride ?: $cfg['driver']);
+        if ($driver === 'local') {
+            $driver = 's3';
+            $cfg = $this->resolveStorageConfig('s3');
+        }
+        $ttl = max(30, min(3600, $ttlSeconds));
+
+        if ($driver === 'aliyun_oss') {
+            return $this->generateAliyunOssPresignedUrl($key, $ttl, $downloadFilename, $cfg);
+        }
+        if ($driver === 'tencent_cos') {
+            return $this->generateTencentCosPresignedUrl($key, $ttl, $downloadFilename, $cfg);
+        }
+        return $this->generateS3PresignedUrl($key, $ttl, $downloadFilename, $cfg);
+    }
+
+    private function resolveAliyunHostUrl(array $cfg, bool $preferPublic): string
+    {
+        if ($preferPublic && $cfg['public_endpoint'] !== '') {
+            return rtrim($cfg['public_endpoint'], '/');
+        }
+        $bucket = $cfg['bucket'];
+        if ($cfg['endpoint'] !== '') {
+            $parsed = parse_url($cfg['endpoint']);
+            if ($parsed && !empty($parsed['scheme']) && !empty($parsed['host'])) {
+                $host = $parsed['host'];
+                if ($bucket !== '' && !str_starts_with($host, $bucket . '.')) {
+                    $host = "{$bucket}.{$host}";
+                }
+                return $parsed['scheme'] . '://' . $host . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+            }
+        }
+        $region = $cfg['region'] ?: 'cn-hangzhou';
+        $regionHost = str_starts_with($region, 'oss-') ? $region : "oss-{$region}";
+        return "https://{$bucket}.{$regionHost}.aliyuncs.com";
+    }
+
+    private function resolveTencentHostUrl(array $cfg, bool $preferPublic): string
+    {
+        if ($preferPublic && $cfg['public_endpoint'] !== '') {
+            return rtrim($cfg['public_endpoint'], '/');
+        }
+        $bucket = $cfg['bucket'];
+        if ($cfg['endpoint'] !== '') {
+            $parsed = parse_url($cfg['endpoint']);
+            if ($parsed && !empty($parsed['scheme']) && !empty($parsed['host'])) {
+                $host = $parsed['host'];
+                if ($bucket !== '' && !str_starts_with($host, $bucket . '.')) {
+                    $host = "{$bucket}.{$host}";
+                }
+                return $parsed['scheme'] . '://' . $host . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+            }
+        }
+        $region = $cfg['region'] ?: 'ap-guangzhou';
+        return "https://{$bucket}.cos.{$region}.myqcloud.com";
+    }
+
+    private function generateAliyunOssPresignedUrl(string $key, int $ttl, ?string $downloadFilename, array $cfg): string
+    {
+        $bucket = $cfg['bucket'];
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
+        if ($bucket === '' || $accessKey === '' || $secretKey === '') {
+            return '';
+        }
+
+        $baseUrl = $this->resolveAliyunHostUrl($cfg, true);
+        $cleanKey = ltrim(str_replace('\\', '/', $key), '/');
+        $encodedPath = implode('/', array_map('rawurlencode', explode('/', $cleanKey)));
+        $expires = time() + $ttl;
+
+        $canonicalResource = "/{$bucket}/{$cleanKey}";
+        $extraQuery = '';
+        if ($downloadFilename !== null && trim($downloadFilename) !== '') {
+            $safeName = preg_replace('/["\r\n\\\\]/', '_', trim($downloadFilename)) ?? 'download';
+            $disp = 'attachment; filename="' . $safeName . '"';
+            $canonicalResource .= "?response-content-disposition={$disp}";
+            $extraQuery = '&response-content-disposition=' . rawurlencode($disp);
+        }
+
+        $stringToSign = "GET\n\n\n{$expires}\n{$canonicalResource}";
+        $signature = base64_encode(hash_hmac('sha1', $stringToSign, $secretKey, true));
+
+        return "{$baseUrl}/{$encodedPath}?OSSAccessKeyId=" . rawurlencode($accessKey)
+            . "&Expires={$expires}&Signature=" . rawurlencode($signature) . $extraQuery;
+    }
+
+    private function generateTencentCosPresignedUrl(string $key, int $ttl, ?string $downloadFilename, array $cfg): string
+    {
+        $bucket = $cfg['bucket'];
+        $region = $cfg['region'] ?: 'ap-guangzhou';
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
+        if ($bucket === '' || $accessKey === '' || $secretKey === '') {
+            return '';
+        }
+
+        $baseUrl = $this->resolveTencentHostUrl($cfg, true);
+        $parsed = parse_url($baseUrl);
+        if (!$parsed || empty($parsed['host'])) {
+            return '';
+        }
+        $host = $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+        $cleanKey = ltrim(str_replace('\\', '/', $key), '/');
+        $canonicalUri = '/' . implode('/', array_map('rawurlencode', explode('/', $cleanKey)));
+
+        return $this->signSigV4PresignedGet($baseUrl, $host, $canonicalUri, $region, $accessKey, $secretKey, $ttl, $downloadFilename);
+    }
+
+    private function generateS3PresignedUrl(string $key, int $ttl, ?string $downloadFilename, array $cfg): string
+    {
+        $endpoint = $cfg['public_endpoint'] ?: $cfg['endpoint'];
+        $bucket = $cfg['bucket'];
+        $region = $cfg['region'] ?: 'us-east-1';
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
+        if ($endpoint === '' || $bucket === '' || $accessKey === '' || $secretKey === '') {
+            return '';
+        }
+
+        $parsed = parse_url($endpoint);
+        if (!$parsed || empty($parsed['scheme']) || empty($parsed['host'])) {
+            return '';
+        }
+        $host = $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+        $cleanKey = ltrim(str_replace('\\', '/', $key), '/');
+        $canonicalUri = '/' . rawurlencode($bucket) . '/' . implode('/', array_map('rawurlencode', explode('/', $cleanKey)));
+
+        return $this->signSigV4PresignedGet($endpoint, $host, $canonicalUri, $region, $accessKey, $secretKey, $ttl, $downloadFilename);
+    }
+
+    private function signSigV4PresignedGet(
+        string $baseUrl,
+        string $host,
+        string $canonicalUri,
+        string $region,
+        string $accessKey,
+        string $secretKey,
+        int $ttl,
+        ?string $downloadFilename
+    ): string {
+        $amzDate = gmdate('Ymd\THis\Z');
+        $dateStamp = gmdate('Ymd');
+        $credentialScope = "{$dateStamp}/{$region}/s3/aws4_request";
+
+        $queryParams = [
+            'X-Amz-Algorithm'     => 'AWS4-HMAC-SHA256',
+            'X-Amz-Credential'    => "{$accessKey}/{$credentialScope}",
+            'X-Amz-Date'          => $amzDate,
+            'X-Amz-Expires'       => (string)$ttl,
+            'X-Amz-SignedHeaders' => 'host',
+        ];
+        if ($downloadFilename !== null && trim($downloadFilename) !== '') {
+            $safeName = preg_replace('/["\r\n\\\\]/', '_', trim($downloadFilename)) ?? 'download';
+            $queryParams['response-content-disposition'] = 'attachment; filename="' . $safeName . '"';
+        }
+        ksort($queryParams);
+
+        $canonicalQueryParts = [];
+        foreach ($queryParams as $k => $v) {
+            $canonicalQueryParts[] = rawurlencode($k) . '=' . rawurlencode($v);
+        }
+        $canonicalQueryString = implode('&', $canonicalQueryParts);
+
+        $canonicalHeaders = "host:{$host}\n";
+        $canonicalRequest = "GET\n{$canonicalUri}\n{$canonicalQueryString}\n{$canonicalHeaders}\nhost\nUNSIGNED-PAYLOAD";
+        $stringToSign = "AWS4-HMAC-SHA256\n{$amzDate}\n{$credentialScope}\n" . hash('sha256', $canonicalRequest);
+
+        $kDate = hash_hmac('sha256', $dateStamp, 'AWS4' . $secretKey, true);
+        $kRegion = hash_hmac('sha256', $region, $kDate, true);
+        $kService = hash_hmac('sha256', 's3', $kRegion, true);
+        $kSigning = hash_hmac('sha256', 'aws4_request', $kService, true);
+        $signature = hash_hmac('sha256', $stringToSign, $kSigning);
+
+        return "{$baseUrl}{$canonicalUri}?{$canonicalQueryString}&X-Amz-Signature={$signature}";
     }
 }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 from app.core.storage_guard import StorageAccessError, safe_resolve_storage_path
@@ -336,6 +337,212 @@ def run_assist_action(request_data: Dict[str, Any]) -> Dict[str, Any]:
             },
             "reverse_prompt": reverse_prompt,
             "llm_used": False,
+        }
+
+    if action == "trend_insights":
+        platform = str(payload.get("platform") or "").strip() or "综合电商平台"
+        market = str(payload.get("market") or "").strip() or "东南亚及国内综合市场"
+        category_raw = str(payload.get("category") or "").strip()
+        category_names = {
+            "image_gen": "商品主图",
+            "product_set": "商品套图",
+            "detail_page": "详情长图",
+            "replicate": "爆款复刻",
+        }
+        category_label = category_names.get(category_raw, category_raw or "全品类电商视觉")
+        generated_at = time.strftime("%Y-%m-%d %H:%M:%S")
+
+        system_prompt = (
+            "你是资深跨平台电商视觉增长顾问。请根据给定的电商平台、目标国家/地区市场与视觉创作类型，"
+            "输出严格合法的纯 JSON（禁止包含 Markdown 代码块或任何多余说明），格式如下：\n"
+            "{\n"
+            "  \"keywords\": [\n"
+            "    {\"keyword\": \"视觉关键词\", \"heat_index\": 92, \"growth\": \"+26%\", \"scene\": \"适用类目/场景\", \"recommended_prompt\": \"可直接用于AI生图的中文商业摄影提示词\"}\n"
+            "  ],\n"
+            "  \"visual_analysis\": [\n"
+            "    {\"title\": \"爆款视觉结构名称\", \"ratio\": \"3:4 竖屏\", \"lighting\": \"布光特征\", \"composition\": \"构图与留白比例\", \"palette\": [\"#F6F1EA\",\"#D8B998\",\"#3E5BFF\",\"#20232B\"], \"recommended_prompt\": \"可直接用于AI生图的中文商业摄影提示词\"}\n"
+            "  ]\n"
+            "}\n"
+            "要求：keywords 必须恰好 5 条，heat_index 为 75~98 的整数，visual_analysis 必须恰好 2 条，内容必须紧扣目标平台与国家市场的真实审美与点击率规律。"
+        )
+        user_prompt = (
+            f"目标电商平台：{platform}\n"
+            f"目标国家/地区市场：{market}\n"
+            f"视觉创作类型：{category_label}\n"
+            "请结合当前该平台与市场的电商首图/转化视觉趋势输出 JSON。"
+        )
+
+        llm_out = _try_llm_text(model_runtime, system_prompt, user_prompt)
+        if llm_out:
+            try:
+                cleaned = llm_out.strip()
+                if cleaned.startswith("```"):
+                    cleaned = cleaned.strip("`")
+                    if cleaned.lower().startswith("json"):
+                        cleaned = cleaned[4:].strip()
+                parsed = json.loads(cleaned)
+                kws = parsed.get("keywords")
+                vas = parsed.get("visual_analysis")
+                if isinstance(kws, list) and len(kws) >= 3 and isinstance(vas, list) and len(vas) >= 1:
+                    return {
+                        "is_ai_prediction": True,
+                        "llm_used": True,
+                        "source": "llm_realtime",
+                        "generated_at": generated_at,
+                        "platform": platform,
+                        "market": market,
+                        "category": category_label,
+                        "disclaimer": "由平台已配置大模型基于所选平台与市场特征实时生成，供选品与视觉策划参考。",
+                        "keywords": kws[:5],
+                        "visual_analysis": vas[:2],
+                    }
+            except Exception:
+                pass
+
+        # 平台 + 市场 + 创作类型差异化策略引擎（未配置文本大模型 API Key 时的动态基准）
+        platform_profiles: Dict[str, Dict[str, Any]] = {
+            "TikTok Shop": {
+                "ratio": "3:4 竖屏",
+                "style_kw": "强情绪真人实拍感",
+                "lighting": "高反差自然窗光 + 肤质高光提亮",
+                "palette": ["#FFF5EB", "#F4A261", "#1D2433", "#E76F51"],
+                "kw_seed": [
+                    ("真人手持实拍特写", 96, "+42%", "美妆/个护/快消"),
+                    ("前后效果对比分屏", 93, "+38%", "清洁/护肤/小工具"),
+                    ("热带自然光生活场景", 90, "+31%", "服饰/配饰/户外"),
+                    ("高饱和卖点贴纸首图", 88, "+27%", "日用百货/爆品"),
+                    ("开箱质感微距镜头", 85, "+22%", "3C配件/礼盒"),
+                ],
+            },
+            "天猫": {
+                "ratio": "1:1 方形",
+                "style_kw": "品牌杂志级极简棚拍",
+                "lighting": "柔光箱漫反射 + 精致轮廓勾边",
+                "palette": ["#F7F6F2", "#D6CFC2", "#1F242D", "#B88A58"],
+                "kw_seed": [
+                    ("高级极简杂志棚拍", 95, "+26%", "品牌服饰/箱包"),
+                    ("天然石材展台静物", 92, "+24%", "美妆/香氛/护肤"),
+                    ("微距面料工艺特写", 89, "+21%", "轻奢女装/家纺"),
+                    ("低饱和莫兰迪留白", 86, "+18%", "家居/母婴/大牌"),
+                    ("金属光泽工业美学", 84, "+19%", "家电/3C数码"),
+                ],
+            },
+            "淘宝": {
+                "ratio": "3:4 竖屏",
+                "style_kw": "高点击氛围感种草图",
+                "lighting": "午后暖调自然光 + 柔和生活投影",
+                "palette": ["#FAF5EE", "#E6CCB2", "#3D405B", "#E07A5F"],
+                "kw_seed": [
+                    ("韩系氛围感穿搭街拍", 94, "+33%", "女装/鞋靴/配饰"),
+                    ("奶油风居家实景陈列", 91, "+29%", "家居收纳/灯饰"),
+                    ("多色SKU整齐阵列", 88, "+25%", "基础款服饰/文创"),
+                    ("清晰利益点角标构图", 86, "+20%", "标品/食品零食"),
+                    ("桌面美学场景搭配", 83, "+17%", "数码周边/茶具"),
+                ],
+            },
+            "京东": {
+                "ratio": "1:1 方形",
+                "style_kw": "硬核参数质感商业精修",
+                "lighting": "冷白硬光塑形 + 暗调金属轮廓光",
+                "palette": ["#121826", "#3E5BFF", "#E5E8F0", "#F59E0B"],
+                "kw_seed": [
+                    ("暗调金属轮廓光精修", 95, "+28%", "3C数码/电脑外设"),
+                    ("核心参数爆炸结构图", 92, "+25%", "大家电/厨电"),
+                    ("纯净白底高锐度主体", 89, "+19%", "标品/医药保健"),
+                    ("科技蓝光悬浮透视", 87, "+23%", "智能穿戴/影音"),
+                    ("礼盒套装全景展示", 84, "+16%", "酒水/滋补礼盒"),
+                ],
+            },
+            "抖音": {
+                "ratio": "3:4 竖屏",
+                "style_kw": "强吸睛高对比转化主图",
+                "lighting": "环形补光高亮主体 + 背景浅景深虚化",
+                "palette": ["#FFF8F0", "#FF4D4F", "#1A1D24", "#FBBF24"],
+                "kw_seed": [
+                    ("高反差痛点场景首图", 96, "+41%", "家居日用/清洁"),
+                    ("主播同款实景上身图", 93, "+36%", "服饰/美妆爆品"),
+                    ("大字利益点顶部留白", 90, "+29%", "食品生鲜/零食"),
+                    ("水花飞溅动态质感", 87, "+24%", "饮品/个护洗护"),
+                    ("多件组合超值全家福", 85, "+21%", "组合装/囤货装"),
+                ],
+            },
+            "Shopee": {
+                "ratio": "1:1 方形",
+                "style_kw": "明快高性价比促销视觉",
+                "lighting": "明亮均匀商业棚拍 + 清晰主体边缘",
+                "palette": ["#FFF7ED", "#FB923C", "#1E293B", "#10B981"],
+                "kw_seed": [
+                    ("明快高饱和促销边框", 94, "+34%", "东南亚百货/快消"),
+                    ("多规格组合一目了然", 91, "+30%", "美妆小样/日用品"),
+                    ("清爽热带居家实拍", 88, "+26%", "家居/风扇/夏装"),
+                    ("实物质感细节放大镜", 86, "+22%", "鞋包/3C配件"),
+                    ("赠品利益点清晰呈现", 83, "+19%", "组合套组/母婴"),
+                ],
+            },
+            "Lazada": {
+                "ratio": "1:1 方形",
+                "style_kw": "品牌商城品质信任视觉",
+                "lighting": "柔和影棚主光 + 干净大理石/木纹展台",
+                "palette": ["#F5F7FF", "#3E5BFF", "#1F2937", "#F43F5E"],
+                "kw_seed": [
+                    ("LazMall 品牌极简展台", 93, "+27%", "品牌美妆/护肤"),
+                    ("英文卖点留白排版", 90, "+24%", "跨境小家电/3C"),
+                    ("品质认证图标视觉区", 87, "+20%", "母婴/个护/保健"),
+                    ("高级暖调生活方式图", 85, "+18%", "家居/时尚配饰"),
+                    ("精致礼盒开箱视角", 82, "+15%", "节日礼赠/香氛"),
+                ],
+            },
+        }
+        profile = platform_profiles.get(platform, platform_profiles["TikTok Shop"])
+        keywords = []
+        for kw, score, growth, scene in profile["kw_seed"]:
+            keywords.append({
+                "keyword": kw,
+                "heat_index": score,
+                "growth": growth,
+                "scene": f"{market} · {scene}",
+                "recommended_prompt": (
+                    f"{market}市场{platform}{category_label}，采用「{kw}」视觉风格，"
+                    f"适配{scene}，{profile['lighting']}，主体居中突出材质细节，预留干净文案空间，8K商业精修"
+                ),
+            })
+
+        visual_analysis = [
+            {
+                "title": f"{platform} · {market}高点击{category_label}结构",
+                "ratio": profile["ratio"],
+                "lighting": profile["lighting"],
+                "composition": f"主体占比 62% 居中聚焦 + 顶部 18% {platform}核心卖点留白区",
+                "palette": profile["palette"],
+                "recommended_prompt": (
+                    f"{platform} {market}市场爆款{category_label}，{profile['style_kw']}，{profile['lighting']}，"
+                    f"画面比例{profile['ratio']}，商品主体居中占比62%，顶部预留18%干净标题留白，细腻材质质感，商业级光影层次"
+                ),
+            },
+            {
+                "title": f"{category_label} · 细节转化与卖点强化构图",
+                "ratio": "1:1 方形" if profile["ratio"] != "1:1 方形" else "3:4 竖屏",
+                "lighting": "45° 立体塑形侧光 + 底部微距倒影",
+                "composition": "核心主体偏左 55% + 右侧/底部核心卖点与材质特写区",
+                "palette": list(reversed(profile["palette"])),
+                "recommended_prompt": (
+                    f"{market}电商{category_label}转化细节图，45度立体塑形侧光与微距材质特写，"
+                    f"主体偏左占比55%，右侧预留核心卖点排版留白，干净背景无杂物，高质感商业精修"
+                ),
+            },
+        ]
+
+        return {
+            "is_ai_prediction": True,
+            "llm_used": False,
+            "source": "rule_baseline",
+            "generated_at": generated_at,
+            "platform": platform,
+            "market": market,
+            "category": category_label,
+            "disclaimer": "当前展示基于所选平台与市场特征生成的策略基准（在后台配置文本模型密钥后自动升级为大模型实时洞察）。",
+            "keywords": keywords,
+            "visual_analysis": visual_analysis,
         }
 
     return {"message": f"未识别的辅助动作: {action}"}
