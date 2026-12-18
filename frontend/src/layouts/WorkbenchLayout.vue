@@ -174,48 +174,126 @@
               </span>
             </div>
 
-            <el-popover placement="bottom-end" :width="360" trigger="click" @show="loadNotices">
+            <el-popover
+              placement="bottom-end"
+              :width="400"
+              trigger="click"
+              :popper-style="{
+                padding: '0',
+                borderRadius: '16px',
+                overflow: 'hidden',
+                border: '1px solid #ECEEF4',
+                boxShadow: '0 16px 40px rgba(15, 23, 42, 0.12)',
+              }"
+              @show="loadNotices"
+            >
               <template #reference>
                 <el-badge :value="authStore.profile?.unread_notices || 0" :hidden="!authStore.profile?.unread_notices">
                   <el-button circle size="small" :icon="Bell" />
                 </el-badge>
               </template>
-              <div class="space-y-2 max-h-80 overflow-y-auto">
-                <div class="flex items-center justify-between pb-2 border-b border-[#E8EAF0]">
-                  <span class="font-semibold text-sm text-[#1A1D24]">
-                    消息通知
-                    <span v-if="authStore.profile?.unread_notices" class="text-xs font-normal text-[#3E5BFF] ml-1">
-                      ({{ authStore.profile.unread_notices }} 条未读)
-                    </span>
-                  </span>
-                  <el-button
-                    v-if="(authStore.profile?.unread_notices || 0) > 0 || notices.some((n) => !n.is_read)"
-                    text
-                    type="primary"
-                    size="small"
-                    :loading="markingAllRead"
-                    @click="readAllNotices"
-                  >
-                    全部已读
-                  </el-button>
-                </div>
-                <div v-if="notices.length === 0" class="text-xs text-[#9096A5] py-5 text-center">暂无消息通知</div>
-                <div
-                  v-for="n in notices"
-                  :key="n.id"
-                  class="p-2.5 rounded-lg border text-xs cursor-pointer transition"
-                  :class="n.is_read ? 'border-[#E8EAF0] bg-white' : 'border-[#3E5BFF]/30 bg-[#F5F7FF]'"
-                  @click="readNotice(n)"
-                >
-                  <div class="font-medium text-[#20232B] flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <el-tag size="small" :type="noticeTypeTag(n.notice_type)" effect="plain">{{ noticeTypeLabel(n.notice_type) }}</el-tag>
-                      <span class="truncate">{{ n.title }}</span>
+
+              <div class="bg-white">
+                <!-- 顶部标题栏 + 筛选切换 -->
+                <div class="px-4 pt-3.5 pb-2.5 border-b border-[#F0F2F7] space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                      <span class="text-[14px] font-semibold text-[#1A1D24]">消息通知</span>
+                      <span
+                        v-if="unreadNoticeCount > 0"
+                        class="px-2 py-0.5 rounded-full bg-[#EEF1FF] text-[#3E5BFF] text-[11px] font-medium"
+                      >
+                        {{ unreadNoticeCount }} 未读
+                      </span>
                     </div>
-                    <span v-if="!n.is_read" class="text-[#3E5BFF] shrink-0">未读</span>
+                    <button
+                      v-if="unreadNoticeCount > 0"
+                      type="button"
+                      class="text-xs font-medium text-[#3E5BFF] hover:text-[#2B47E8] disabled:opacity-50 transition"
+                      :disabled="markingAllRead"
+                      @click="readAllNotices"
+                    >
+                      {{ markingAllRead ? '处理中...' : '全部已读' }}
+                    </button>
                   </div>
-                  <div class="text-[#666E80] mt-1 leading-relaxed">{{ n.content }}</div>
-                  <div class="text-[10px] text-[#9096A5] mt-1">{{ n.created_at }}</div>
+
+                  <div class="flex items-center gap-4 text-xs">
+                    <button
+                      type="button"
+                      class="pb-1 border-b-2 transition"
+                      :class="
+                        noticeFilter === 'all'
+                          ? 'border-[#3E5BFF] text-[#1A1D24] font-semibold'
+                          : 'border-transparent text-[#8C93A4] hover:text-[#4B5262]'
+                      "
+                      @click="noticeFilter = 'all'"
+                    >
+                      全部消息 ({{ notices.length }})
+                    </button>
+                    <button
+                      type="button"
+                      class="pb-1 border-b-2 transition"
+                      :class="
+                        noticeFilter === 'unread'
+                          ? 'border-[#3E5BFF] text-[#1A1D24] font-semibold'
+                          : 'border-transparent text-[#8C93A4] hover:text-[#4B5262]'
+                      "
+                      @click="noticeFilter = 'unread'"
+                    >
+                      未读 ({{ unreadNoticeCount }})
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 消息列表区 -->
+                <div class="max-h-[380px] overflow-y-auto divide-y divide-[#F2F4F8]">
+                  <div v-if="filteredNotices.length === 0" class="py-10 px-6 flex flex-col items-center justify-center text-center">
+                    <div class="w-11 h-11 rounded-full bg-[#F5F7FA] text-[#9096A5] flex items-center justify-center mb-2.5">
+                      <el-icon :size="18"><Bell /></el-icon>
+                    </div>
+                    <div class="text-[13px] font-medium text-[#4B5262]">
+                      {{ noticeFilter === 'unread' ? '没有未读消息' : '暂无消息通知' }}
+                    </div>
+                    <div class="text-[11.5px] text-[#9AA1B2] mt-1">
+                      订单变动、积分入账及创作任务提醒将在此展示
+                    </div>
+                  </div>
+
+                  <div
+                    v-for="n in filteredNotices"
+                    :key="n.id"
+                    class="px-4 py-3.5 flex items-start gap-3 cursor-pointer transition"
+                    :class="n.is_read ? 'bg-white hover:bg-[#FAFBFD]' : 'bg-[#F8FAFF] hover:bg-[#F2F6FF]'"
+                    @click="readNotice(n)"
+                  >
+                    <div
+                      class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5"
+                      :class="noticeIconStyle(n.notice_type)"
+                    >
+                      <el-icon :size="15"><component :is="noticeIconComponent(n.notice_type)" /></el-icon>
+                    </div>
+
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center justify-between gap-2">
+                        <span
+                          class="text-[13px] truncate"
+                          :class="n.is_read ? 'font-medium text-[#4B5262]' : 'font-semibold text-[#1A1D24]'"
+                        >
+                          {{ n.title }}
+                        </span>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <span class="text-[11px] text-[#9AA1B2]">{{ formatNoticeTime(n.created_at) }}</span>
+                          <span v-if="!n.is_read" class="w-1.5 h-1.5 rounded-full bg-[#3E5BFF]" />
+                        </div>
+                      </div>
+                      <p class="text-[12px] text-[#666E80] mt-1 leading-[1.6] line-clamp-3">
+                        {{ n.content }}
+                      </p>
+                      <div class="mt-1.5 text-[11px] text-[#9AA1B2]">
+                        {{ noticeTypeLabel(n.notice_type) }}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </el-popover>
@@ -269,7 +347,12 @@ const authStore = useAuthStore()
 const siteStore = useSiteStore()
 const checkingIn = ref(false)
 const notices = ref<any[]>([])
+const noticeFilter = ref<'all' | 'unread'>('all')
 const markingAllRead = ref(false)
+const unreadNoticeCount = computed(() => notices.value.filter((n) => !n.is_read).length)
+const filteredNotices = computed(() =>
+  noticeFilter.value === 'unread' ? notices.value.filter((n) => !n.is_read) : notices.value
+)
 
 const workspaceNav = [
   { path: '/home', label: '首页', icon: House },
@@ -356,19 +439,44 @@ async function handleCheckin() {
 
 function noticeTypeLabel(t: string): string {
   const map: Record<string, string> = {
-    task: '任务',
-    billing: '账单',
-    security: '安全',
-    system: '系统',
+    task: '任务进度',
+    billing: '账单与积分',
+    security: '安全提醒',
+    system: '系统消息',
   }
-  return map[t] || '系统'
+  return map[t] || '系统消息'
 }
 
-function noticeTypeTag(t: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
-  if (t === 'billing') return 'success'
-  if (t === 'task') return 'primary'
-  if (t === 'security') return 'danger'
-  return 'info'
+function noticeIconComponent(t: string) {
+  if (t === 'billing') return Coin
+  if (t === 'task') return Picture
+  if (t === 'security') return Key
+  return Bell
+}
+
+function noticeIconStyle(t: string): string {
+  if (t === 'billing') return 'bg-[#ECFDF5] text-[#059669]'
+  if (t === 'task') return 'bg-[#EEF1FF] text-[#3E5BFF]'
+  if (t === 'security') return 'bg-[#FEF3C7] text-[#D97706]'
+  return 'bg-[#F2F4F8] text-[#5B6275]'
+}
+
+function formatNoticeTime(raw?: string): string {
+  if (!raw) return ''
+  const dt = new Date(String(raw).replace(' ', 'T'))
+  if (Number.isNaN(dt.getTime())) return String(raw)
+  const diffSec = Math.floor((Date.now() - dt.getTime()) / 1000)
+  if (diffSec < 60 && diffSec >= 0) return '刚刚'
+  if (diffSec < 3600 && diffSec >= 0) return `${Math.floor(diffSec / 60)} 分钟前`
+  const now = new Date()
+  const hh = String(dt.getHours()).padStart(2, '0')
+  const mm = String(dt.getMinutes()).padStart(2, '0')
+  if (dt.getFullYear() === now.getFullYear() && dt.getMonth() === now.getMonth() && dt.getDate() === now.getDate()) {
+    return `今天 ${hh}:${mm}`
+  }
+  const mo = String(dt.getMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getDate()).padStart(2, '0')
+  return `${mo}-${dd} ${hh}:${mm}`
 }
 
 async function loadNotices() {
