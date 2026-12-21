@@ -211,4 +211,282 @@ final class ProductionReadinessTest extends TestCase
         $funnel = (new \app\service\EnterpriseLeadService())->funnelSummary();
         $this->assertArrayHasKey('conversion_rate', $funnel);
     }
+
+    public function testP01RechargeAndMembershipRefundClawbackDowngradeAndRevenueReversal(): void
+    {
+        $app = new \think\App(dirname(__DIR__) . DIRECTORY_SEPARATOR);
+        $app->initialize();
+        $billing = new \app\service\BillingService();
+        $now = date('Y-m-d H:i:s');
+        $today = date('Y-m-d');
+        $suffix = bin2hex(random_bytes(4));
+
+        // 创建独立测试租户与用户
+        $freePlan = \think\facade\Db::name('membership_plan')->where('code', 'free')->find();
+        $proPlan = \think\facade\Db::name('membership_plan')->where('code', 'pro')->find();
+        $this->assertNotEmpty($freePlan);
+        $this->assertNotEmpty($proPlan);
+
+        $tenantId = (int)\think\facade\Db::name('sys_tenant')->insertGetId([
+            'tenant_code'         => 'MCH_RFD_' . strtoupper($suffix),
+            'name'                => '退款测试商家_' . $suffix,
+            'audit_status'        => 'approved',
+            'plan_id'             => (int)$freePlan['id'],
+            'plan_expire_at'      => date('Y-m-d H:i:s', strtotime('+30 days')),
+            'storage_quota_bytes' => (int)$freePlan['storage_quota_gb'] * 1024 * 1024 * 1024,
+            'max_concurrency'     => (int)$freePlan['max_concurrency'],
+            'max_members'         => (int)$freePlan['max_team_members'],
+            'status'              => 1,
+            'created_at'          => $now,
+            'updated_at'          => $now,
+        ]);
+        $userId = (int)\think\facade\Db::name('sys_user')->insertGetId([
+            'tenant_id'      => $tenantId,
+            'username'       => 'rfd_u_' . $suffix,
+            'email'          => "rfd_{$suffix}@tide-test.local",
+            'password_hash'  => password_hash('TestPass!123', PASSWORD_BCRYPT),
+            'nickname'       => '退款测试用户',
+            'is_super_admin' => 0,
+            'status'         => 1,
+            'created_at'     => $now,
+            'updated_at'     => $now,
+        ]);
+        \think\facade\Db::name('credit_account')->insert([
+            'tenant_id'         => $tenantId,
+            'available_credits' => 100,
+            'frozen_credits'    => 0,
+            'total_recharged'   => 0,
+            'total_consumed'    => 0,
+            'total_gifted'      => 100,
+            'version'           => 1,
+            'created_at'        => $now,
+            'updated_at'        => $now,
+        ]);
+
+        // 1. 充值单下单 -> 沙箱支付 -> 退款验证 credits_amount + bonus_credits 全额回退与日营收冲减
+        $revBefore = (float)(\think\facade\Db::name('statistics_daily')->where('stat_date', $today)->value('recharge_revenue') ?? 0);
+        $rOrder = $billing->createRechargeOrder($tenantId, $userId, 'pack_500', 'sandbox');
+        $billing->confirmSandboxPayment($tenantId, (string)$rOrder['order_no']);
+
+        $availAfterPay = (int)\think\facade\Db::name('credit_account')->where('tenant_id', $tenantId)->value('available_credits');
+        $this->assertSame(650, $availAfterPay, '100 初始 + 500 基础 + 50 赠送 = 650');
+
+        $rfdRes = $billing->refundPaidOrder((string)$rOrder['order_no'], '集成测试充值单退款', 1);
+        $this->assertSame(550, (int)$rfdRes['deducted_credits']);
+        $availAfterRfd = (int)\think\facade\Db::name('credit_account')->where('tenant_id', $tenantId)->value('available_credits');
+        $this->assertSame(100, $availAfterRfd, '充值单退款后应精确扣回 credits_amount + bonus_credits');
+        $this->assertSame('refunded', \think\facade\Db::name('recharge_order')->where('order_no', $rOrder['order_no'])->value('status'));
+        $revAfterRfd = (float)(\think\facade\Db::name('statistics_daily')->where('stat_date', $today)->value('recharge_revenue') ?? 0);
+        $this->assertEqualsWithDelta($revBefore, $revAfterRfd, 0.01, '日营收应精确冲减');
+
+        // 2. 会员单下单 -> 沙箱支付 -> 退款验证套餐降级回免费版 + 赠送积分回退
+        $mOrder = $billing->createMembershipOrder($tenantId, $userId, (int)$proPlan['id'], 'monthly', 'sandbox');
+        $billing->confirmSandboxPayment($tenantId, (string)$mOrder['order_no']);
+        $this->assertSame((int)$proPlan['id'], (int)\think\facade\Db::name('sys_tenant')->where('id', $tenantId)->value('plan_id'));
+        $granted = (int)\think\facade\Db::name('membership_order')->where('order_no', $mOrder['order_no'])->value('credits_granted');
+        $this->assertSame(100 + $granted, (int)\think\facade\Db::name('credit_account')->where('tenant_id', $tenantId)->value('available_credits'));
+
+        $mRfd = $billing->refundPaidOrder((string)$mOrder['order_no'], '集成测试会员单退款', 1);
+        $this->assertTrue((bool)$mRfd['plan_downgraded']);
+        $this->assertSame($granted, (int)$mRfd['deducted_credits']);
+        $this->assertSame((int)$freePlan['id'], (int)\think\facade\Db::name('sys_tenant')->where('id', $tenantId)->value('plan_id'));
+        $this->assertSame(100, (int)\think\facade\Db::name('credit_account')->where('tenant_id', $tenantId)->value('available_credits'));
+    }
+
+    public function testP02AndP03AlipayWechatCallbacksAndStripeRefundGuard(): void
+    {
+        $app = new \think\App(dirname(__DIR__) . DIRECTORY_SEPARATOR);
+        $app->initialize();
+        $billing = new \app\service\BillingService();
+        $now = date('Y-m-d H:i:s');
+        $suffix = bin2hex(random_bytes(4));
+
+        // 1. 验证路由表已注册支付宝与微信独立回调路由
+        $routesPhp = (string)file_get_contents(dirname(__DIR__) . '/route/app.php');
+        $this->assertStringContainsString("Route::post('payment/callback/alipay'", $routesPhp);
+        $this->assertStringContainsString("Route::post('payment/callback/wechat'", $routesPhp);
+
+        // 2. 验证 Stripe 订单退款绝不落入 SBX_RFD_* 假成功
+        $stripeOrderNo = 'RORD_STR_' . strtoupper($suffix);
+        $stripePayNo = 'PAY_STR_' . strtoupper($suffix);
+        \think\facade\Db::name('payment_transaction')->insert([
+            'payment_no'       => $stripePayNo,
+            'order_type'       => 'recharge',
+            'order_no'         => $stripeOrderNo,
+            'tenant_id'        => 1,
+            'channel'          => 'stripe',
+            'channel_trade_no' => 'pi_test_' . $suffix,
+            'amount'           => 49.00,
+            'status'           => 'succeeded',
+            'paid_at'          => $now,
+            'created_at'       => $now,
+            'updated_at'       => $now,
+        ]);
+
+        $prevStripeKey = getenv('STRIPE_SECRET_KEY');
+        putenv('STRIPE_SECRET_KEY=');
+        try {
+            $threw = false;
+            try {
+                $billing->refundPaidOrder($stripeOrderNo, '测试 Stripe 拦截', 1);
+            } catch (\app\common\BizException $e) {
+                $threw = true;
+                $this->assertSame(42248, $e->getBizCode());
+            }
+            $this->assertTrue($threw, '未配置 Stripe 密钥时必须显式拒绝退款，禁止返回假成功');
+            $this->assertSame('succeeded', \think\facade\Db::name('payment_transaction')->where('order_no', $stripeOrderNo)->value('status'));
+        } finally {
+            putenv($prevStripeKey === false ? 'STRIPE_SECRET_KEY' : "STRIPE_SECRET_KEY={$prevStripeKey}");
+            \think\facade\Db::name('payment_transaction')->where('order_no', $stripeOrderNo)->delete();
+        }
+    }
+
+    public function testAllPlanModelCombinationsMaintainAtLeast35PercentGrossMargin(): void
+    {
+        $audit = \app\service\CommercialPricing::auditPlanModelMargins(0.35);
+        $this->assertGreaterThan(0, $audit['checked_combinations'], '应至少校验一组付费套餐×真实模型组合');
+        $this->assertSame(0, $audit['violation_count'], '存在毛利率低于 35% 的套餐×模型组合: ' . json_encode($audit['violations'], JSON_UNESCAPED_UNICODE));
+        $this->assertTrue($audit['healthy']);
+        $this->assertGreaterThanOrEqual(0.35, $audit['min_observed_margin']);
+    }
+
+    public function testViolatingImageBlockedWithZeroCreditDeduction(): void
+    {
+        $tmpFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'tide_nsfw_test_' . bin2hex(random_bytes(4)) . '.png';
+        $im = imagecreatetruecolor(32, 32);
+        imagepng($im, $tmpFile);
+        imagedestroy($im);
+
+        $beforeAcct = \think\facade\Db::name('credit_account')->where('tenant_id', 1)->find();
+        $beforeAvail = (int)$beforeAcct['available_credits'];
+        $beforeFrozen = (int)$beforeAcct['frozen_credits'];
+
+        try {
+            // 1. 上传违规命名/元数据图片：必须被拦截，且不入库、不扣费
+            $storage = new \app\service\StorageService();
+            $blockedUpload = false;
+            try {
+                $storage->uploadImage(1, 1, $tmpFile, 'high_res_porn_nsfw_sample.png', 'product');
+            } catch (\app\common\BizException $e) {
+                $blockedUpload = true;
+                $this->assertSame(42291, $e->getBizCode());
+            }
+            $this->assertTrue($blockedUpload, '违规图片上传必须被 42291 拦截');
+
+            // 2. 提交含违规标记参考图的生成任务：必须在冻结积分前拦截（零扣费）
+            $now = date('Y-m-d H:i:s');
+            $badAssetId = (int)\think\facade\Db::name('asset_file')->insertGetId([
+                'file_no'        => 'AST_BAD_' . bin2hex(random_bytes(4)),
+                'tenant_id'      => 1,
+                'user_id'        => 1,
+                'category'       => 'product',
+                'original_name'  => 'safe_name.png',
+                'storage_driver' => 'local',
+                'storage_key'    => 'tenant_1/nonexistent_bad.png',
+                'file_url'       => '/storage/tenant_1/nonexistent_bad.png',
+                'mime_type'      => 'image/png',
+                'extension'      => 'png',
+                'file_size'      => 128,
+                'is_violation'   => 1,
+                'status'         => 1,
+                'created_at'     => $now,
+                'updated_at'     => $now,
+            ]);
+
+            try {
+                $taskSvc = new \app\service\TaskQueueService();
+                $blockedTask = false;
+                try {
+                    $taskSvc->createGenerationTask(1, 1, 'image_gen', [
+                        'prompt'          => '干净的咖啡杯电商主图',
+                        'input_asset_ids' => [$badAssetId],
+                    ]);
+                } catch (\app\common\BizException $e) {
+                    $blockedTask = true;
+                    $this->assertSame(42291, $e->getBizCode());
+                }
+                $this->assertTrue($blockedTask, '引用违规参考图的任务必须在冻结积分前拦截');
+
+                $afterAcct = \think\facade\Db::name('credit_account')->where('tenant_id', 1)->find();
+                $this->assertSame($beforeAvail, (int)$afterAcct['available_credits'], '拦截违规图片后可用积分不得减少');
+                $this->assertSame($beforeFrozen, (int)$afterAcct['frozen_credits'], '拦截违规图片后冻结积分不得增加');
+            } finally {
+                \think\facade\Db::name('asset_file')->where('id', $badAssetId)->delete();
+            }
+        } finally {
+            @unlink($tmpFile);
+            \think\facade\Db::name('content_safety_audit')->where('content_excerpt', 'high_res_porn_nsfw_sample.png')->delete();
+        }
+    }
+
+    public function testCloudStorageGcAndPendingOrderReconcileAndLedgerHealthy(): void
+    {
+        $storage = new \app\service\StorageService();
+        $oldDate = date('Y-m-d H:i:s', time() - 45 * 86400);
+        $localKey = 'tenant_1/gc_test_' . bin2hex(random_bytes(4)) . '.png';
+        $absLocal = $storage->getAbsolutePath($localKey);
+        if (!is_dir(dirname($absLocal))) {
+            mkdir(dirname($absLocal), 0775, true);
+        }
+        file_put_contents($absLocal, str_repeat('A', 256));
+
+        $localId = (int)\think\facade\Db::name('asset_file')->insertGetId([
+            'file_no'        => 'AST_GCL_' . bin2hex(random_bytes(4)),
+            'tenant_id'      => 1,
+            'user_id'        => 1,
+            'category'       => 'upload',
+            'original_name'  => 'gc_local.png',
+            'storage_driver' => 'local',
+            'storage_key'    => $localKey,
+            'file_url'       => '/storage/' . $localKey,
+            'mime_type'      => 'image/png',
+            'extension'      => 'png',
+            'file_size'      => 256,
+            'status'         => 1,
+            'deleted_at'     => $oldDate,
+            'created_at'     => $oldDate,
+            'updated_at'     => $oldDate,
+        ]);
+
+        // 模拟未配置云密钥的 OSS 过期记录：GC 应安全记录失败而不是误删数据库索引造成孤儿文件
+        $ossId = (int)\think\facade\Db::name('asset_file')->insertGetId([
+            'file_no'        => 'AST_GCO_' . bin2hex(random_bytes(4)),
+            'tenant_id'      => 1,
+            'user_id'        => 1,
+            'category'       => 'upload',
+            'original_name'  => 'gc_oss.png',
+            'storage_driver' => 'aliyun_oss',
+            'storage_key'    => 'tenant_1/gc_oss_missing_creds.png',
+            'file_url'       => 'https://example-bucket.oss-cn-hangzhou.aliyuncs.com/tenant_1/gc_oss_missing_creds.png',
+            'mime_type'      => 'image/png',
+            'extension'      => 'png',
+            'file_size'      => 512,
+            'status'         => 1,
+            'deleted_at'     => $oldDate,
+            'created_at'     => $oldDate,
+            'updated_at'     => $oldDate,
+        ]);
+
+        try {
+            $gcRes = $storage->purgeExpiredDeletedAssets(30, 100, false);
+            $this->assertGreaterThanOrEqual(1, $gcRes['purged_assets']);
+            $this->assertFileDoesNotExist($absLocal, '过期本地文件应已被物理删除');
+            $this->assertNull(\think\facade\Db::name('asset_file')->where('id', $localId)->find());
+            // OSS 未配置凭证时不应误删 DB 记录，防止云端残留孤儿对象
+            $this->assertGreaterThanOrEqual(1, $gcRes['failed_count']);
+            $this->assertNotNull(\think\facade\Db::name('asset_file')->where('id', $ossId)->find());
+        } finally {
+            @unlink($absLocal);
+            \think\facade\Db::name('asset_file')->whereIn('id', [$localId, $ossId])->delete();
+        }
+
+        // 验证 pending 订单自动补单任务与全平台积分账本一致性
+        $billing = new \app\service\BillingService();
+        $reconcileRes = $billing->reconcilePendingOrders(60, 48, 50);
+        $this->assertArrayHasKey('checked', $reconcileRes);
+        $this->assertArrayHasKey('settled', $reconcileRes);
+
+        $finance = (new \app\service\FinanceReconcileService())->generateReport();
+        $this->assertTrue((bool)($finance['ledger_audit']['healthy'] ?? false), '全平台积分账本必须无漂移');
+    }
 }

@@ -132,7 +132,97 @@ final class StripeCheckoutService
         }
         return (new BillingService())->settleVerifiedPayment($payment, $trade, 'paid', [
             'provider' => 'stripe', 'event_id' => (string)($event['id'] ?? ''),
-            'session_id' => $session['id'], 'amount_minor' => (int)$checkout['amount_minor'], 'currency' => 'cny',
+            'session_id' => $session['id'], 'payment_intent' => $trade,
+            'amount_minor' => (int)$checkout['amount_minor'], 'currency' => 'cny',
         ]);
+    }
+
+    /**
+     * P0-3: 向 Stripe 主动查单（GET /v1/checkout/sessions/{id}）
+     */
+    public function queryOrder(string $orderNo, array $tx): array
+    {
+        $secretKey = (string)EnvLoader::get('STRIPE_SECRET_KEY', '');
+        if ($secretKey === '') {
+            throw new BizException('Stripe 密钥未配置，无法执行主动查单', 50342, 503);
+        }
+        $checkout = Db::name('payment_gateway_checkout')->where('payment_no', (string)$tx['payment_no'])->find();
+        $sessionId = (string)($checkout['session_id'] ?? '');
+        if ($sessionId === '') {
+            throw new BizException("订单 {$orderNo} 缺少 Stripe Checkout Session 记录，无法查单", 42272, 422);
+        }
+        $client = new Client(['timeout' => 20, 'connect_timeout' => 5, 'allow_redirects' => false, 'http_errors' => false]);
+        $resp = $client->get('https://api.stripe.com/v1/checkout/sessions/' . rawurlencode($sessionId), [
+            'headers' => ['Authorization' => 'Bearer ' . $secretKey],
+        ]);
+        $data = json_decode((string)$resp->getBody(), true);
+        if ($resp->getStatusCode() !== 200 || !is_array($data)) {
+            $errMsg = (string)($data['error']['message'] ?? 'Stripe 查单接口返回异常');
+            throw new BizException("Stripe 查单失败：{$errMsg}", 50245, 502);
+        }
+        $paid = ($data['payment_status'] ?? '') === 'paid';
+        return [
+            'order_no'         => $orderNo,
+            'status'           => $paid ? 'paid' : (string)($data['status'] ?? 'pending'),
+            'channel_trade_no' => (string)($data['payment_intent'] ?? $sessionId),
+            'raw_payload'      => $data,
+        ];
+    }
+
+    /**
+     * P0-3: 向 Stripe 发起真实原路退款（POST /v1/refunds，严禁绕过网关返回假成功）
+     */
+    public function refund(string $orderNo, string $refundNo, float $amount, string $reason, array $tx): array
+    {
+        $secretKey = (string)EnvLoader::get('STRIPE_SECRET_KEY', '');
+        if ($secretKey === '') {
+            throw new BizException('Stripe 密钥未配置，无法执行真实原路退款', 42248, 422);
+        }
+        $paymentIntent = '';
+        $tradeNo = (string)($tx['channel_trade_no'] ?? '');
+        if (str_starts_with($tradeNo, 'pi_')) {
+            $paymentIntent = $tradeNo;
+        } else {
+            $cbPayload = json_decode((string)($tx['callback_payload'] ?? '{}'), true) ?: [];
+            if (!empty($cbPayload['payment_intent']) && is_string($cbPayload['payment_intent'])) {
+                $paymentIntent = $cbPayload['payment_intent'];
+            }
+        }
+        if ($paymentIntent === '') {
+            throw new BizException("Stripe 订单 {$orderNo} 缺少有效 payment_intent，无法发起原路退款", 42249, 422);
+        }
+
+        $client = new Client(['timeout' => 20, 'connect_timeout' => 5, 'allow_redirects' => false, 'http_errors' => false]);
+        $resp = $client->post('https://api.stripe.com/v1/refunds', [
+            'headers' => [
+                'Authorization'   => 'Bearer ' . $secretKey,
+                'Idempotency-Key' => $refundNo,
+            ],
+            'form_params' => [
+                'payment_intent' => $paymentIntent,
+                'amount'         => self::cents($amount),
+                'reason'         => 'requested_by_customer',
+                'metadata'       => [
+                    'order_no'  => $orderNo,
+                    'refund_no' => $refundNo,
+                    'note'      => mb_substr($reason, 0, 200),
+                ],
+            ],
+        ]);
+        $data = json_decode((string)$resp->getBody(), true);
+        if ($resp->getStatusCode() !== 200 || !is_array($data) || empty($data['id'])) {
+            $errMsg = (string)($data['error']['message'] ?? 'Stripe 退款请求被拒绝');
+            throw new BizException("Stripe 原路退款失败：{$errMsg}", 50246, 502);
+        }
+        $status = (string)($data['status'] ?? 'pending');
+        if (!in_array($status, ['succeeded', 'pending'], true)) {
+            throw new BizException("Stripe 原路退款未成功（状态：{$status}）", 50247, 502);
+        }
+        return [
+            'refund_no'         => $refundNo,
+            'channel_refund_no' => (string)$data['id'],
+            'status'            => $status === 'succeeded' ? 'succeeded' : 'processing',
+            'raw_payload'       => $data,
+        ];
     }
 }

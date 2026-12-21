@@ -169,7 +169,8 @@ class PlatformIntegrationTest extends TestCase
         $detail = $this->waitForTaskTerminal($taskNo, $this->merchantAToken);
         $this->assertSame('failed', $detail['status']);
         $this->assertSame('PROVIDER_NOT_CONFIGURED', $detail['error_code']);
-        $this->assertSame(10, $detail['refunded_credits']);
+        $this->assertSame(16, $detail['refunded_credits']);
+        $this->assertSame($detail['estimated_credits'], $detail['refunded_credits']);
 
         // 使用新 HMAC 签名发送重复 task_finished 回调 -> 绝不重复退款
         $cbBody = json_encode(['event' => 'task_finished', 'event_id' => 'dup_evt_' . bin2hex(random_bytes(5)), 'task_no' => $taskNo, 'worker_id' => 'worker-test']);

@@ -29,6 +29,8 @@ Route::group('api/v1', function () {
         ->middleware(RateLimitMiddleware::class, ['enterprise_lead', 10, 300]);
     Route::get('billing/plans', 'api.BillingController/plans');
     Route::post('payment/callback', 'api.BillingController/paymentCallback');
+    Route::post('payment/callback/alipay', 'api.BillingController/alipayCallback');
+    Route::post('payment/callback/wechat', 'api.BillingController/wechatCallback');
     Route::post('payment/stripe/webhook', 'api.BillingController/stripeCallback');
     Route::post('internal/worker/callback', 'api.InternalController/workerCallback');
     Route::post('internal/worker/heartbeat', 'api.InternalController/workerHeartbeat');

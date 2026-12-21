@@ -111,6 +111,31 @@ class BillingController
         return ApiResponse::success($res);
     }
 
+    /**
+     * P0-2: 支付宝 RSA2 异步回调通知（验签入账，按支付宝协议返回纯文本 success）
+     */
+    public function alipayCallback(Request $request): Response
+    {
+        $rawBody = $request->getInput();
+        if ($rawBody === '' && !empty($request->post())) {
+            $rawBody = http_build_query($request->post());
+        }
+        $headers = array_change_key_case((array)$request->header(), CASE_LOWER);
+        (new BillingService())->handleAlipayCallback($rawBody, $headers);
+        return Response::create('success', 'html', 200)->header(['Content-Type' => 'text/plain; charset=utf-8']);
+    }
+
+    /**
+     * P0-2: 微信支付 V3 异步回调通知（验签 + AEAD_AES_256_GCM 解密入账，按微信协议返回 JSON）
+     */
+    public function wechatCallback(Request $request): Response
+    {
+        $rawBody = $request->getInput();
+        $headers = array_change_key_case((array)$request->header(), CASE_LOWER);
+        (new BillingService())->handleWechatCallback($rawBody, $headers);
+        return json(['code' => 'SUCCESS', 'message' => '成功'], 200);
+    }
+
     public function invoices(Request $request): Response
     {
         $items = (new \app\service\InvoiceService())->listTenantInvoices((int)$request->tenantId);

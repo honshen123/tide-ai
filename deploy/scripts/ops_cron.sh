@@ -3,6 +3,7 @@
 #
 # 推荐 Crontab 配置（宿主机 crontab -e）：
 #   */5 * * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh alert      >> /var/log/tide-ops-alert.log 2>&1
+#   */5 * * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh reconcile  >> /var/log/tide-ops-reconcile.log 2>&1
 #   0   2 * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh membership >> /var/log/tide-ops-membership.log 2>&1
 #   0   3 * * *  /opt/tide-ai/deploy/scripts/ops_cron.sh backup     >> /var/log/tide-ops-backup.log 2>&1
 #   30  4 * * 0  /opt/tide-ai/deploy/scripts/ops_cron.sh gc         >> /var/log/tide-ops-gc.log 2>&1
@@ -59,38 +60,36 @@ case "$MODE" in
     find "$BACKUP_DIR" -type f -name 'tide_ai_*.sql.gz' -mtime +"$RETENTION_DAYS" -delete
     ;;
 
-  gc)
-    log "Cleaning soft-deleted asset files older than 30 days..."
+  reconcile)
+    log "Reconciling pending payment orders and checking credit ledger integrity..."
     cd "$ROOT_DIR"
     $COMPOSE_CMD exec -T backend php -r '
       require "vendor/autoload.php";
       $app = new \think\App();
       $app->initialize();
-      $cutoff = date("Y-m-d H:i:s", time() - 30 * 86400);
-      $rows = \think\facade\Db::name("asset_file")
-        ->whereNotNull("deleted_at")
-        ->where("deleted_at", "<", $cutoff)
-        ->limit(500)
-        ->select()
-        ->toArray();
+      $billing = new \app\service\BillingService();
+      $ordersRes = $billing->reconcilePendingOrders(60, 48, 100);
+      $finance = new \app\service\FinanceReconcileService();
+      $ledger = $finance->generateReport()["ledger_audit"] ?? [];
+      echo json_encode(["pending_orders" => $ordersRes, "ledger_audit" => $ledger], JSON_UNESCAPED_UNICODE) . PHP_EOL;
+    '
+    ;;
+
+  gc)
+    log "Cleaning soft-deleted asset files older than 30 days across local/OSS/COS/S3..."
+    cd "$ROOT_DIR"
+    $COMPOSE_CMD exec -T backend php -r '
+      require "vendor/autoload.php";
+      $app = new \think\App();
+      $app->initialize();
       $storage = new \app\service\StorageService();
-      $removed = 0;
-      foreach ($rows as $row) {
-        foreach (["storage_key", "preview_key", "thumbnail_key"] as $k) {
-          if (!empty($row[$k])) {
-            $abs = $storage->getAbsolutePath((string)$row[$k]);
-            if (is_file($abs)) { @unlink($abs); }
-          }
-        }
-        \think\facade\Db::name("asset_file")->where("id", $row["id"])->delete();
-        $removed++;
-      }
-      echo json_encode(["purged_assets" => $removed, "cutoff" => $cutoff], JSON_UNESCAPED_UNICODE) . PHP_EOL;
+      $res = $storage->purgeExpiredDeletedAssets(30, 500, false);
+      echo json_encode($res, JSON_UNESCAPED_UNICODE) . PHP_EOL;
     '
     ;;
 
   *)
-    echo "Usage: $0 {alert|backup|gc}" >&2
+    echo "Usage: $0 {alert|reconcile|membership|backup|gc}" >&2
     exit 1
     ;;
 esac

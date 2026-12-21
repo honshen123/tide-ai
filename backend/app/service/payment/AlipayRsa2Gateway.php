@@ -5,6 +5,8 @@ namespace app\service\payment;
 
 use app\common\BizException;
 use app\common\Crypto;
+use app\common\EnvLoader;
+use app\common\SecurityConfig;
 
 /**
  * 支付宝官方电脑网站支付 (alipay.trade.page.pay) RSA2 真实签名网关适配器
@@ -17,8 +19,19 @@ class AlipayRsa2Gateway implements PaymentGatewayInterface
     {
         $extra = json_decode((string)($channel['extra_config_json'] ?? '{}'), true) ?: [];
         $gateway = (string)($extra['gateway_url'] ?? 'https://openapi.alipay.com/gateway.do');
-        $returnUrl = (string)($extra['return_url'] ?? 'http://localhost:5173/billing?pay=success&order=' . urlencode($order['order_no']));
-        $notifyUrl = (string)($channel['notify_url'] ?? '/api/v1/payment/callback/alipay');
+        $appUrl = rtrim((string)EnvLoader::get('APP_URL', ''), '/');
+        if (SecurityConfig::isProduction() && ($appUrl === '' || !str_starts_with($appUrl, 'https://'))) {
+            throw new BizException('生产环境必须配置 HTTPS 格式的 APP_URL 才能发起支付宝支付', 50345, 503);
+        }
+        $baseUrl = $appUrl !== '' ? $appUrl : 'http://localhost:5173';
+        $returnUrl = (string)($extra['return_url'] ?? ($baseUrl . '/billing?pay=success&order=' . urlencode((string)$order['order_no'])));
+        $rawNotify = trim((string)($channel['notify_url'] ?? ''));
+        if ($rawNotify === '' || str_starts_with($rawNotify, '/')) {
+            $notifyPath = $rawNotify !== '' ? $rawNotify : '/api/v1/payment/callback/alipay';
+            $notifyUrl = $baseUrl . $notifyPath;
+        } else {
+            $notifyUrl = $rawNotify;
+        }
 
         $bizContent = json_encode([
             'out_trade_no' => (string)$order['order_no'],

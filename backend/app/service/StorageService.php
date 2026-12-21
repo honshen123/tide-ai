@@ -78,6 +78,15 @@ class StorageService
         $width = (int)$imgInfo[0];
         $height = (int)$imgInfo[1];
 
+        // 图片内容安全审核（鉴黄 / 违禁 / 侵权），违规直接拦截，不落盘、不占配额、不扣费
+        (new ContentSafetyService())->assertSafeImage(
+            $tenantId,
+            $userId,
+            'upload:' . $category,
+            $tmpPath,
+            $originalName
+        );
+
         // 检查租户存储配额
         $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
         if ($tenant && ((int)$tenant['storage_used_bytes'] + $fileSize) > (int)$tenant['storage_quota_bytes']) {
@@ -851,5 +860,240 @@ class StorageService
         $signature = hash_hmac('sha256', $stringToSign, $kSigning);
 
         return "{$baseUrl}{$canonicalUri}?{$canonicalQueryString}&X-Amz-Signature={$signature}";
+    }
+
+    /**
+     * 删除指定对象存储中的单个对象（支持 local / s3 / aliyun_oss / tencent_cos）
+     * 返回 true 表示对象已成功删除或本就不存在（404 视为幂等成功）
+     */
+    public function deleteObject(string $key, ?string $driverOverride = null): bool
+    {
+        $cleanKey = ltrim(str_replace('\\', '/', $key), '/');
+        if ($cleanKey === '') {
+            return true;
+        }
+
+        $localAbs = $this->getAbsolutePath($cleanKey);
+        if (is_file($localAbs)) {
+            @unlink($localAbs);
+        }
+
+        $driver = strtolower(trim((string)($driverOverride ?: '')));
+        if ($driver === '' || $driver === 'local') {
+            return true;
+        }
+        if (!$this->isCloudDriver($driver)) {
+            return true;
+        }
+
+        $cfg = $this->resolveStorageConfig($driver);
+        return match ($driver) {
+            'aliyun_oss'  => $this->deleteFromAliyunOss($cleanKey, $cfg),
+            'tencent_cos' => $this->deleteFromTencentCos($cleanKey, $cfg),
+            's3'          => $this->deleteFromS3($cleanKey, $cfg),
+            default       => true,
+        };
+    }
+
+    /**
+     * 清理软删除超过指定天数的过期资产文件（本地磁盘 + 阿里云 OSS + 腾讯云 COS + S3/MinIO 全覆盖）
+     */
+    public function purgeExpiredDeletedAssets(int $retentionDays = 30, int $batchLimit = 500, bool $dryRun = false): array
+    {
+        $days = max(1, $retentionDays);
+        $limit = max(1, min(2000, $batchLimit));
+        $cutoff = date('Y-m-d H:i:s', time() - $days * 86400);
+
+        $rows = Db::name('asset_file')
+            ->whereNotNull('deleted_at')
+            ->where('deleted_at', '<', $cutoff)
+            ->order('id', 'asc')
+            ->limit($limit)
+            ->select()
+            ->toArray();
+
+        $purged = 0;
+        $deletedLocal = 0;
+        $deletedCloud = 0;
+        $failedAssets = [];
+        $reclaimedBytes = 0;
+
+        foreach ($rows as $row) {
+            $driver = strtolower((string)($row['storage_driver'] ?? 'local'));
+            $isCloud = $this->isCloudDriver($driver);
+            $keys = array_values(array_unique(array_filter([
+                (string)($row['storage_key'] ?? ''),
+                (string)($row['preview_key'] ?? ''),
+                (string)($row['thumbnail_key'] ?? ''),
+            ])));
+
+            if ($dryRun) {
+                $purged++;
+                $reclaimedBytes += (int)($row['file_size'] ?? 0);
+                continue;
+            }
+
+            $allRemoved = true;
+            foreach ($keys as $k) {
+                $abs = $this->getAbsolutePath($k);
+                if (is_file($abs)) {
+                    if (@unlink($abs)) {
+                        $deletedLocal++;
+                    }
+                }
+                if ($isCloud) {
+                    if ($this->deleteObject($k, $driver)) {
+                        $deletedCloud++;
+                    } else {
+                        $allRemoved = false;
+                    }
+                }
+            }
+
+            if (!$allRemoved) {
+                $failedAssets[] = [
+                    'id'             => (int)$row['id'],
+                    'file_no'        => (string)($row['file_no'] ?? ''),
+                    'storage_driver' => $driver,
+                    'storage_key'    => (string)($row['storage_key'] ?? ''),
+                ];
+                continue;
+            }
+
+            $fileSize = max(0, (int)($row['file_size'] ?? 0));
+            Db::name('asset_file')->where('id', (int)$row['id'])->delete();
+            if ($fileSize > 0 && !empty($row['tenant_id'])) {
+                Db::name('sys_tenant')
+                    ->where('id', (int)$row['tenant_id'])
+                    ->update(['storage_used_bytes' => Db::raw("CASE WHEN storage_used_bytes > {$fileSize} THEN storage_used_bytes - {$fileSize} ELSE 0 END")]);
+            }
+            $purged++;
+            $reclaimedBytes += $fileSize;
+        }
+
+        return [
+            'cutoff'                => $cutoff,
+            'dry_run'               => $dryRun,
+            'scanned_assets'        => count($rows),
+            'purged_assets'         => $purged,
+            'deleted_local_files'   => $deletedLocal,
+            'deleted_cloud_objects' => $deletedCloud,
+            'failed_count'          => count($failedAssets),
+            'failed_assets'         => $failedAssets,
+            'reclaimed_bytes'       => $reclaimedBytes,
+        ];
+    }
+
+    private function deleteFromAliyunOss(string $cleanKey, array $cfg): bool
+    {
+        $bucket = $cfg['bucket'];
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
+        if ($bucket === '' || $accessKey === '' || $secretKey === '') {
+            return false;
+        }
+        $endpointUrl = $this->resolveAliyunHostUrl($cfg, false);
+        if ($endpointUrl === '') {
+            return false;
+        }
+        try {
+            $gmtDate = gmdate('D, d M Y H:i:s') . ' GMT';
+            $canonicalResource = "/{$bucket}/{$cleanKey}";
+            $stringToSign = "DELETE\n\n\n{$gmtDate}\n{$canonicalResource}";
+            $signature = base64_encode(hash_hmac('sha1', $stringToSign, $secretKey, true));
+
+            $client = new Client(['timeout' => 15, 'http_errors' => false]);
+            $resp = $client->delete("{$endpointUrl}/{$cleanKey}", [
+                'headers' => [
+                    'Date'          => $gmtDate,
+                    'Authorization' => "OSS {$accessKey}:{$signature}",
+                ],
+            ]);
+            return in_array($resp->getStatusCode(), [200, 204, 404], true);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    private function deleteFromTencentCos(string $cleanKey, array $cfg): bool
+    {
+        $bucket = $cfg['bucket'];
+        $region = $cfg['region'] ?: 'ap-guangzhou';
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
+        if ($bucket === '' || $accessKey === '' || $secretKey === '') {
+            return false;
+        }
+        $endpointUrl = $this->resolveTencentHostUrl($cfg, false);
+        $parsed = parse_url($endpointUrl);
+        if (!$parsed || empty($parsed['host'])) {
+            return false;
+        }
+        try {
+            $host = $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+            $canonicalUri = '/' . implode('/', array_map('rawurlencode', explode('/', $cleanKey)));
+            return $this->sendSigV4Delete($endpointUrl, $host, $canonicalUri, $region, $accessKey, $secretKey);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    private function deleteFromS3(string $cleanKey, array $cfg): bool
+    {
+        $endpoint = $cfg['endpoint'];
+        $bucket = $cfg['bucket'];
+        $region = $cfg['region'] ?: 'us-east-1';
+        $accessKey = $cfg['access_key'];
+        $secretKey = $cfg['secret_key'];
+        if ($endpoint === '' || $bucket === '' || $accessKey === '' || $secretKey === '') {
+            return false;
+        }
+        $parsed = parse_url($endpoint);
+        if (!$parsed || empty($parsed['host'])) {
+            return false;
+        }
+        try {
+            $host = $parsed['host'] . (isset($parsed['port']) ? ':' . $parsed['port'] : '');
+            $canonicalUri = '/' . rawurlencode($bucket) . '/' . implode('/', array_map('rawurlencode', explode('/', $cleanKey)));
+            return $this->sendSigV4Delete($endpoint, $host, $canonicalUri, $region, $accessKey, $secretKey);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    private function sendSigV4Delete(
+        string $endpointUrl,
+        string $host,
+        string $canonicalUri,
+        string $region,
+        string $accessKey,
+        string $secretKey
+    ): bool {
+        $amzDate = gmdate('Ymd\THis\Z');
+        $dateStamp = gmdate('Ymd');
+        $payloadHash = hash('sha256', '');
+        $canonicalHeaders = "host:{$host}\nx-amz-content-sha256:{$payloadHash}\nx-amz-date:{$amzDate}\n";
+        $signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+        $canonicalRequest = "DELETE\n{$canonicalUri}\n\n{$canonicalHeaders}\n{$signedHeaders}\n{$payloadHash}";
+        $credentialScope = "{$dateStamp}/{$region}/s3/aws4_request";
+        $stringToSign = "AWS4-HMAC-SHA256\n{$amzDate}\n{$credentialScope}\n" . hash('sha256', $canonicalRequest);
+
+        $kDate = hash_hmac('sha256', $dateStamp, 'AWS4' . $secretKey, true);
+        $kRegion = hash_hmac('sha256', $region, $kDate, true);
+        $kService = hash_hmac('sha256', 's3', $kRegion, true);
+        $kSigning = hash_hmac('sha256', 'aws4_request', $kService, true);
+        $signature = hash_hmac('sha256', $stringToSign, $kSigning);
+        $authHeader = "AWS4-HMAC-SHA256 Credential={$accessKey}/{$credentialScope}, SignedHeaders={$signedHeaders}, Signature={$signature}";
+
+        $client = new Client(['timeout' => 15, 'http_errors' => false]);
+        $resp = $client->delete("{$endpointUrl}{$canonicalUri}", [
+            'headers' => [
+                'Host'                 => $host,
+                'x-amz-date'           => $amzDate,
+                'x-amz-content-sha256' => $payloadHash,
+                'Authorization'        => $authHeader,
+            ],
+        ]);
+        return in_array($resp->getStatusCode(), [200, 204, 404], true);
     }
 }

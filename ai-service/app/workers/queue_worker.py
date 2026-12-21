@@ -569,8 +569,11 @@ class TideQueueWorker:
                     task_no=task_no,
                     subtask_no=subtask_no,
                     mime_type=output.mime_type,
+                    model_code=str(model_cfg.get("model_code", "")),
                 )
                 metadata = dict(output.metadata or {})
+                if saved.get("aigc_metadata"):
+                    metadata["aigc_compliance"] = saved["aigc_metadata"]
                 if params.get("visual_pro"):
                     metadata["visual_quality"] = assess_dimensions(
                         saved["width"], saved["height"], str(params.get("resolution")),

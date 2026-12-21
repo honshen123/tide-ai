@@ -105,6 +105,26 @@ class TaskQueueService
             if (count($inputAssets) !== count($inputAssetIds)) {
                 throw new BizException('部分参考素材不存在或无权访问', 40330, 403);
             }
+            // 在冻结积分前对全部参考图执行合规复检（违规图 100% 拦截且零扣费）
+            $safetySvc = new ContentSafetyService();
+            $storageSvc = new StorageService();
+            foreach ($inputAssets as $inAsset) {
+                if ((int)($inAsset['is_violation'] ?? 0) === 1) {
+                    throw new BizException('所选参考图已被标记为违规素材，已拦截本次生成（未扣除任何积分）。', 42291, 422);
+                }
+                if (str_starts_with((string)($inAsset['mime_type'] ?? ''), 'image/') && !empty($inAsset['storage_key'])) {
+                    $absInPath = $storageSvc->getAbsolutePath((string)$inAsset['storage_key']);
+                    if (is_file($absInPath)) {
+                        $safetySvc->assertSafeImage(
+                            $tenantId,
+                            $userId,
+                            'task_input:' . $taskType,
+                            $absInPath,
+                            (string)($inAsset['original_name'] ?? '')
+                        );
+                    }
+                }
+            }
         }
 
         if ($professionalQuote !== null) {
@@ -500,6 +520,44 @@ class TaskQueueService
 
                 $storage = new StorageService();
                 $res = (array)($data['result'] ?? []);
+                // 生成结果二次图片安全审核（违规产出拦截并自动退还该子任务冻结积分，不入库、不交付）
+                $resMime = (string)($res['mime_type'] ?? ($task['task_type'] === 'video_gen' ? 'video/mp4' : 'image/png'));
+                if (!empty($res['storage_key']) && str_starts_with($resMime, 'image/')) {
+                    $absGenerated = $storage->getAbsolutePath((string)$res['storage_key']);
+                    if (is_file($absGenerated)) {
+                        try {
+                            (new ContentSafetyService())->assertSafeImage(
+                                (int)$task['tenant_id'],
+                                (int)$task['user_id'],
+                                'task_output:' . $task['task_type'],
+                                $absGenerated,
+                                (string)($res['original_name'] ?? basename($absGenerated))
+                            );
+                        } catch (BizException $safetyEx) {
+                            foreach (['storage_key', 'preview_key', 'thumbnail_key'] as $k) {
+                                if (!empty($res[$k])) {
+                                    $p = $storage->getAbsolutePath((string)$res[$k]);
+                                    if (is_file($p)) {
+                                        @unlink($p);
+                                    }
+                                }
+                            }
+                            Db::name('ai_generation_subtask')->where('id', $subtask['id'])->update([
+                                'status'        => 'failed',
+                                'error_code'    => 'IMAGE_SAFETY_BLOCKED',
+                                'error_message' => $safetyEx->getMessage(),
+                                'finished_at'   => $now,
+                                'updated_at'    => $now,
+                            ]);
+                            $this->recordStateAudit((int)$task['tenant_id'], (int)$task['id'], $taskNo, (int)$subtask['id'], $subtask['status'], 'failed', null, 'safety_guard', $safetyEx->getMessage(), $eventId);
+                            $this->logModelCall($task, $data, false);
+                            $this->recalculateTaskProgress((int)$task['id'], $eventId);
+                            $shouldPublish = true;
+                            return ['handled' => true, 'event' => 'subtask_safety_blocked', 'event_id' => $eventId];
+                        }
+                    }
+                }
+
                 $categoryMap = [
                     'image_gen'   => 'generated',
                     'product_set' => 'generated',
