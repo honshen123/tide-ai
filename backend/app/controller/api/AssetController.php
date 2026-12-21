@@ -54,10 +54,15 @@ class AssetController
         $page = max(1, (int)$request->get('page', 1));
         $pageSize = max(1, min(100, (int)$request->get('page_size', 24)));
 
+        $trashed = in_array(strtolower((string)$request->get('trashed', '')), ['1', 'true', 'yes'], true);
         $query = Db::name('asset_file')
             ->alias('f')
-            ->where('f.tenant_id', $tenantId)
-            ->whereNull('f.deleted_at');
+            ->where('f.tenant_id', $tenantId);
+        if ($trashed) {
+            $query->whereNotNull('f.deleted_at');
+        } else {
+            $query->whereNull('f.deleted_at');
+        }
 
         if ($category = trim((string)$request->get('category', ''))) {
             $query->where('f.category', $category);

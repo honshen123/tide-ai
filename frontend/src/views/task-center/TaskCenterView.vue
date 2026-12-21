@@ -88,8 +88,8 @@
       </div>
     </div>
 
-    <!-- 任务详情抽屉（含子任务拆分、结果预览、执行日志与积分流水） -->
-    <el-drawer v-model="detailVisible" title="任务执行详情与积分审计" size="640px">
+    <!-- 任务详情抽屉（含子任务拆分、结果预览、执行日志与积分明细） -->
+    <el-drawer v-model="detailVisible" title="任务详情与积分明细" size="640px">
       <div v-if="detail" class="space-y-5">
         <div class="p-4 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0] grid grid-cols-2 gap-3 text-xs">
           <div><span class="text-[#9096A5]">任务编号：</span><span class="font-mono">{{ detail.task_no }}</span></div>
@@ -120,16 +120,24 @@
           <h4 class="text-sm font-semibold mb-2">子任务拆分状态 ({{ detail.subtasks?.length || 0 }})</h4>
           <el-table :data="detail.subtasks || []" size="small" border>
             <el-table-column prop="slot_label" label="槽位/SKU" width="130" />
-            <el-table-column prop="status" label="状态" width="95" />
+            <el-table-column label="状态" width="95">
+              <template #default="{ row }">
+                <el-tag size="small" :type="statusTag(row.status)">{{ statusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="unit_credits" label="积分" width="60" />
             <el-table-column prop="error_message" label="备注/错误" show-overflow-tooltip />
           </el-table>
         </div>
 
         <div>
-          <h4 class="text-sm font-semibold mb-2">关联积分流水</h4>
+          <h4 class="text-sm font-semibold mb-2">关联积分明细</h4>
           <el-table :data="detail.credit_transactions || []" size="small" border>
-            <el-table-column prop="tx_type" label="类型" width="95" />
+            <el-table-column label="类型" width="105">
+              <template #default="{ row }">
+                <el-tag size="small" effect="plain">{{ txTypeLabel(row.tx_type) }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="amount" label="变动" width="75" />
             <el-table-column prop="balance_after" label="可用余额" width="85" />
             <el-table-column prop="remark" label="说明" show-overflow-tooltip />
@@ -157,6 +165,25 @@ import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+
+function txTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    freeze: '任务冻结',
+    task_freeze: '任务冻结',
+    consume: '任务消费',
+    task_settle: '任务消费',
+    task_consume: '任务消费',
+    refund: '失败退款',
+    release: '退还解冻',
+    task_refund: '失败退款',
+    recharge: '积分充值',
+    plan_grant: '套餐赠送',
+    register_gift: '注册赠送',
+    checkin: '每日签到',
+    admin_adjust: '平台调整',
+  }
+  return map[t] || t
+}
 
 const loading = ref(false)
 const items = ref<any[]>([])

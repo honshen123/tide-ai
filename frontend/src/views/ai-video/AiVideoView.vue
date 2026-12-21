@@ -168,7 +168,7 @@
                   <div class="flex items-center justify-between w-full gap-2">
                     <span class="truncate">{{ m.display_name }}</span>
                     <el-tag v-if="m.is_configured" size="small" type="success">已就绪</el-tag>
-                    <el-tag v-else size="small" type="info">待配置Key</el-tag>
+                    <el-tag v-else size="small" type="info">暂未开放</el-tag>
                   </div>
                 </el-option>
               </el-select>
@@ -324,15 +324,14 @@
             <video :src="activeTask.results[0].file_url" controls class="w-full max-h-72 rounded-xl bg-black" />
             <div class="flex items-center justify-between text-xs text-[#6D7485]">
               <span>实扣 {{ activeTask.actual_credits }} 积分 · {{ activeTask.created_at }}</span>
-              <a
-                :href="activeTask.results[0].file_url"
-                target="_blank"
-                download
+              <button
+                type="button"
                 class="inline-flex items-center gap-1 text-[#3E5BFF] font-medium hover:underline"
+                @click="downloadVideoResult(activeTask.results[0])"
               >
                 <span>下载高清 MP4</span>
                 <TideIcon name="arrow-right" :size="12" />
-              </a>
+              </button>
             </div>
           </div>
         </div>
@@ -459,6 +458,7 @@ import {
   VideoCamera,
 } from '@element-plus/icons-vue'
 import { assetApi, creditApi, generationApi, modelApi, taskApi } from '@/api'
+import { openSignedAssetDownload, openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { useClientPager } from '@/composables/usePager'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
@@ -604,6 +604,14 @@ function applyTemplate(tpl: any) {
   form.prompt = tpl.prompt_content || tpl.prompt || ''
   refreshEstimate()
   ElMessage.success(`已套用模版「${tpl.title}」`)
+}
+
+async function downloadVideoResult(resItem: any) {
+  if (resItem?.asset_file_id) {
+    await openSignedAssetDownload(Number(resItem.asset_file_id))
+  } else if (activeTask.value?.task_no) {
+    await openSignedTaskZip(activeTask.value.task_no)
+  }
 }
 
 function appendTag(tag: string) {

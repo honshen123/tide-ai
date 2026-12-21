@@ -108,7 +108,7 @@
                 <span class="truncate">{{ m.display_name }}</span>
                 <el-tag v-if="m.is_sandbox" size="small" type="warning">测试模式</el-tag>
                 <el-tag v-else-if="m.is_configured" size="small" type="success">已就绪</el-tag>
-                <el-tag v-else size="small" type="info">待配置Key</el-tag>
+                <el-tag v-else size="small" type="info">暂未开放</el-tag>
               </div>
             </el-option>
           </el-select>

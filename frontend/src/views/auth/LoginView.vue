@@ -332,7 +332,9 @@ async function submitLogin() {
         message: `检测到您上次登录后有 ${res.recent_failed_logins.count} 次登录失败记录（最近 IP：${res.recent_failed_logins.latest_ip}，时间：${res.recent_failed_logins.latest_at}），如非本人操作请前往【设备管理】检查并修改密码。`,
       })
     }
-    router.push('/home')
+    const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+    const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && !rawRedirect.startsWith('/login') ? rawRedirect : '/home'
+    router.push(safeRedirect)
   } catch (err: any) {
     loginError.value = err?.response?.data?.message || err?.message || '登录失败，请检查账号或密码后重试'
   } finally {

@@ -20,18 +20,26 @@
             v-for="cat in categories"
             :key="cat.value"
             class="w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition flex justify-between"
-            :class="filter.category === cat.value && !filter.favorite ? 'bg-[#ECEFFF] text-[#405CFF]' : 'text-[#4B5263] hover:bg-[#F5F6F9]'"
+            :class="filter.category === cat.value && !filter.favorite && !filter.trashed ? 'bg-[#ECEFFF] text-[#405CFF]' : 'text-[#4B5263] hover:bg-[#F5F6F9]'"
             @click="selectCategory(cat.value)"
           >
             <span>{{ cat.label }}</span>
           </button>
           <button
             class="w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition flex items-center gap-1.5"
-            :class="filter.favorite ? 'bg-[#ECEFFF] text-[#405CFF]' : 'text-[#4B5263] hover:bg-[#F5F6F9]'"
+            :class="filter.favorite && !filter.trashed ? 'bg-[#ECEFFF] text-[#405CFF]' : 'text-[#4B5263] hover:bg-[#F5F6F9]'"
             @click="toggleFavoriteFilter"
           >
             <TideIcon name="star" :size="13" :filled="filter.favorite" />
             <span>我的收藏</span>
+          </button>
+          <button
+            class="w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition flex items-center gap-1.5"
+            :class="filter.trashed ? 'bg-[#ECEFFF] text-[#405CFF]' : 'text-[#4B5263] hover:bg-[#F5F6F9]'"
+            @click="toggleTrashedFilter"
+          >
+            <el-icon :size="13"><Delete /></el-icon>
+            <span>回收站</span>
           </button>
         </div>
       </div>
@@ -139,8 +147,17 @@
               <span class="uppercase">{{ item.extension }}</span>
             </div>
             <div class="flex items-center justify-between pt-1.5 border-t border-[#F0F2F7] text-xs">
-              <a :href="item.file_url" target="_blank" download class="text-[#405CFF] hover:underline">下载</a>
-              <button class="text-red-500 hover:underline" @click="deleteOne(item.id)">删除</button>
+              <template v-if="filter.trashed">
+                <span class="text-[11px] text-[#9096A5]">已移入回收站</span>
+                <button class="text-[#405CFF] hover:underline font-medium" @click="restoreOne(item.id)">恢复素材</button>
+              </template>
+              <template v-else>
+                <div class="flex items-center gap-2.5">
+                  <button class="text-[#405CFF] hover:underline" @click="downloadOne(item.id)">下载</button>
+                  <button class="text-[#5B6275] hover:text-[#405CFF]" @click="openOrganizeDialog(item)">归档</button>
+                </div>
+                <button class="text-red-500 hover:underline" @click="deleteOne(item.id)">删除</button>
+              </template>
             </div>
           </div>
         </div>
@@ -158,12 +175,36 @@
         />
       </div>
     </div>
+
+    <!-- 归档到文件夹 / 打标签弹窗 -->
+    <el-dialog v-model="organizeDialog" title="素材归档与标签管理" width="440px">
+      <el-form :model="organizeForm" label-position="top">
+        <el-form-item label="素材名称">
+          <el-input v-model="organizeForm.original_name" />
+        </el-form-item>
+        <el-form-item label="归属文件夹">
+          <el-select v-model="organizeForm.folder_id" clearable class="w-full" placeholder="选择文件夹（留空为未分类）">
+            <el-option v-for="f in folders" :key="f.id" :label="f.name" :value="Number(f.id)" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="关联标签">
+          <el-select v-model="organizeForm.tag_ids" multiple clearable class="w-full" placeholder="选择一个或多个标签">
+            <el-option v-for="t in tags" :key="t.id" :label="t.name" :value="Number(t.id)" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="organizeDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingOrganize" @click="submitOrganize">保存归档</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete } from '@element-plus/icons-vue'
 import TideIcon from '@/components/TideIcon.vue'
 import { assetApi } from '@/api'
 import { openSignedAssetDownload } from '@/api/http'
@@ -189,12 +230,21 @@ const total = ref(0)
 const page = ref(1)
 const selectedIds = ref<number[]>([])
 const storage = reactive({ used_bytes: 0, quota_bytes: 5368709120 })
-const filter = reactive<{ category: string; folder_id: number | null; tag_id: number | null; keyword: string; favorite: boolean }>({
+const filter = reactive<{ category: string; folder_id: number | null; tag_id: number | null; keyword: string; favorite: boolean; trashed: boolean }>({
   category: '',
   folder_id: null,
   tag_id: null,
   keyword: '',
   favorite: false,
+  trashed: false,
+})
+const organizeDialog = ref(false)
+const savingOrganize = ref(false)
+const organizeForm = reactive<{ id: number; original_name: string; folder_id: number | null; tag_ids: number[] }>({
+  id: 0,
+  original_name: '',
+  folder_id: null,
+  tag_ids: [],
 })
 
 const usedPercent = computed(() => Math.min(100, Math.round((storage.used_bytes / Math.max(1, storage.quota_bytes)) * 100)))
@@ -222,6 +272,7 @@ async function loadAssets() {
       tag_id: filter.tag_id || undefined,
       keyword: filter.keyword || undefined,
       favorite: filter.favorite ? '1' : undefined,
+      trashed: filter.trashed ? '1' : undefined,
     })
     items.value = res.items || []
     total.value = res.total || 0
@@ -243,6 +294,7 @@ async function loadMeta() {
 function selectCategory(val: string) {
   filter.category = val
   filter.favorite = false
+  filter.trashed = false
   filter.folder_id = null
   page.value = 1
   loadAssets()
@@ -250,9 +302,54 @@ function selectCategory(val: string) {
 
 function toggleFavoriteFilter() {
   filter.favorite = !filter.favorite
+  filter.trashed = false
   filter.category = ''
   page.value = 1
   loadAssets()
+}
+
+function toggleTrashedFilter() {
+  filter.trashed = !filter.trashed
+  filter.favorite = false
+  filter.category = ''
+  filter.folder_id = null
+  selectedIds.value = []
+  page.value = 1
+  loadAssets()
+}
+
+async function downloadOne(id: number) {
+  await openSignedAssetDownload(id)
+}
+
+async function restoreOne(id: number) {
+  await assetApi.restore(id)
+  ElMessage.success('素材已从回收站恢复')
+  loadAssets()
+}
+
+function openOrganizeDialog(item: any) {
+  organizeForm.id = Number(item.id)
+  organizeForm.original_name = String(item.original_name || '')
+  organizeForm.folder_id = item.folder_id ? Number(item.folder_id) : null
+  organizeForm.tag_ids = Array.isArray(item.tag_ids) ? item.tag_ids.map(Number) : []
+  organizeDialog.value = true
+}
+
+async function submitOrganize() {
+  savingOrganize.value = true
+  try {
+    await assetApi.update(organizeForm.id, {
+      original_name: organizeForm.original_name.trim() || undefined,
+      folder_id: organizeForm.folder_id ?? null,
+      tag_ids: organizeForm.tag_ids,
+    })
+    ElMessage.success('素材归档已更新')
+    organizeDialog.value = false
+    loadAssets()
+  } finally {
+    savingOrganize.value = false
+  }
 }
 
 function selectFolder(id: number) {

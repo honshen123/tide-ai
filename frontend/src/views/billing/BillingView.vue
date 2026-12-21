@@ -89,19 +89,27 @@
           </div>
           <div class="flex items-center justify-between mt-4 pt-3 border-t border-[#F0F2F7]">
             <span class="font-bold text-base">¥{{ pkg.amount }}</span>
-            <el-button size="small" type="primary" plain @click="buyRecharge(pkg.code)">立即充值</el-button>
+            <el-button size="small" type="primary" plain :disabled="!selectedChannel" @click="buyRecharge(pkg.code)">立即充值</el-button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 积分流水与订单记录 -->
+    <!-- 积分明细与订单记录 -->
     <div class="tide-card p-5">
+      <div class="flex items-center justify-between flex-wrap gap-2 mb-1">
+        <div class="text-sm font-semibold text-[#1A1D24]">账单与积分明细</div>
+        <el-button v-if="activeTab === 'tx'" size="small" plain @click="exportCreditsCsv">导出明细 CSV</el-button>
+      </div>
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="不可篡改积分流水" name="tx">
+        <el-tab-pane label="积分明细" name="tx">
           <el-table :data="transactions" size="small" stripe>
             <el-table-column prop="tx_no" label="流水号" width="210" />
-            <el-table-column prop="tx_type" label="类型" width="120" />
+            <el-table-column label="类型" width="120">
+              <template #default="{ row }">
+                <el-tag size="small" :type="txTypeTag(row.tx_type)" effect="plain">{{ txTypeLabel(row.tx_type) }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="变动积分" width="100">
               <template #default="{ row }">
                 <span :class="row.amount >= 0 ? 'text-emerald-600 font-semibold' : 'text-red-500 font-semibold'">
@@ -132,7 +140,11 @@
             <el-table-column prop="order_no" label="订单号" width="220" />
             <el-table-column prop="title" label="商品内容" />
             <el-table-column prop="amount" label="金额(¥)" width="100" />
-            <el-table-column prop="status" label="状态" width="100" />
+            <el-table-column label="状态" width="105">
+              <template #default="{ row }">
+                <el-tag size="small" :type="orderStatusTag(row.status)">{{ orderStatusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="created_at" label="创建时间" width="170" />
             <el-table-column label="发票操作" width="130" fixed="right">
               <template #default="{ row }">
@@ -211,11 +223,23 @@
           <div class="flex justify-between"><span class="text-[#9096A5]">购买项目</span><span class="font-semibold">{{ pendingOrder.title }}</span></div>
           <div class="flex justify-between"><span class="text-[#9096A5]">应付金额</span><span class="text-lg font-bold text-[#405CFF]">¥{{ pendingOrder.amount }}</span></div>
         </div>
-        <el-alert type="info" show-icon :closable="false" :title="pendingOrder.sandbox_note" />
+        <div v-if="pendingOrder.code_url" class="p-4 rounded-xl bg-white border border-[#E8EAF0] text-center space-y-2">
+          <div class="text-xs font-medium text-[#1A1D24]">请使用微信扫描下方二维码完成支付</div>
+          <img
+            :src="`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(pendingOrder.code_url)}`"
+            alt="微信支付二维码"
+            class="w-44 h-44 mx-auto rounded-lg border border-[#ECEEF4] p-1"
+          />
+          <div class="text-[11px] text-[#9096A5]">支付完成后点击下方「我已完成支付」刷新到账状态</div>
+        </div>
+        <el-alert v-if="pendingOrder.sandbox_note" type="info" show-icon :closable="false" :title="pendingOrder.sandbox_note" />
       </div>
       <template #footer>
         <el-button @click="payDialogVisible = false">关闭</el-button>
         <el-button v-if="pendingOrder?.checkout_url" type="primary" @click="openCheckout">前往安全收银台</el-button>
+        <el-button v-if="pendingOrder?.code_url || pendingOrder?.checkout_url" plain :loading="refreshingPay" @click="refreshOrderPayment">
+          我已完成支付
+        </el-button>
         <el-button v-if="pendingOrder?.confirm_supported" type="primary" :loading="confirmingPay" @click="confirmSandboxPay">
           模拟支付成功（测试模式）
         </el-button>
@@ -392,13 +416,108 @@ async function buyRecharge(code: string) {
   payDialogVisible.value = true
 }
 
+const ALLOWED_CHECKOUT_HOSTS = [
+  'checkout.stripe.com',
+  'openapi.alipay.com',
+  'openapi-sandbox.dl.alipaydev.com',
+  'mapi.alipay.com',
+]
+const refreshingPay = ref(false)
+
+function txTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    recharge: '积分充值',
+    plan_grant: '套餐赠送',
+    register_gift: '注册赠送',
+    gift: '系统赠送',
+    bonus: '活动赠送',
+    checkin: '每日签到',
+    freeze: '任务冻结',
+    task_freeze: '任务冻结',
+    consume: '任务消费',
+    task_settle: '任务消费',
+    task_consume: '任务消费',
+    refund: '失败退款',
+    release: '退还解冻',
+    task_refund: '失败退款',
+    admin_adjust: '平台调整',
+  }
+  return map[t] || t
+}
+
+function txTypeTag(t: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
+  if (['recharge', 'plan_grant', 'register_gift', 'gift', 'bonus', 'checkin'].includes(t)) return 'success'
+  if (['refund', 'release', 'task_refund'].includes(t)) return 'warning'
+  if (['consume', 'freeze', 'task_settle', 'task_consume', 'task_freeze'].includes(t)) return 'primary'
+  return 'info'
+}
+
+function orderStatusLabel(s: string): string {
+  const map: Record<string, string> = {
+    paid: '已支付',
+    pending: '待支付',
+    refunded: '已退款',
+    failed: '支付失败',
+    cancelled: '已取消',
+  }
+  return map[s] || s
+}
+
+function orderStatusTag(s: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
+  if (s === 'paid') return 'success'
+  if (s === 'pending') return 'warning'
+  if (s === 'refunded') return 'info'
+  if (s === 'failed') return 'danger'
+  return 'info'
+}
+
+async function exportCreditsCsv() {
+  const token = localStorage.getItem('tide_access_token') || ''
+  const resp = await fetch('/api/v1/credits/export', {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!resp.ok) {
+    ElMessage.error('导出积分明细失败')
+    return
+  }
+  const blob = await resp.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `tide_credits_${Date.now()}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 function openCheckout() {
-  const url = new URL(pendingOrder.value.checkout_url)
-  if (url.protocol !== 'https:' || url.hostname !== 'checkout.stripe.com') {
+  let url: URL
+  try {
+    url = new URL(pendingOrder.value.checkout_url)
+  } catch {
     ElMessage.error('收银台地址无效')
     return
   }
-  window.location.assign(url.href)
+  if (url.protocol !== 'https:' || !ALLOWED_CHECKOUT_HOSTS.includes(url.hostname)) {
+    ElMessage.error('收银台地址不受信任，已拦截跳转')
+    return
+  }
+  window.open(url.href, '_blank', 'noopener,noreferrer')
+}
+
+async function refreshOrderPayment() {
+  refreshingPay.value = true
+  try {
+    await Promise.all([loadAll(), authStore.fetchProfile()])
+    const hit = allOrders.value.find((o: any) => o.order_no === pendingOrder.value?.order_no)
+    if (hit && hit.status === 'paid') {
+      ElMessage.success('支付已确认，积分与套餐已实时到账')
+      payDialogVisible.value = false
+    } else {
+      ElMessage.info('暂未收到支付成功通知，若刚完成付款请稍候几秒再试')
+    }
+  } finally {
+    refreshingPay.value = false
+  }
 }
 
 async function confirmSandboxPay() {
@@ -406,7 +525,7 @@ async function confirmSandboxPay() {
   confirmingPay.value = true
   try {
     await billingApi.confirmSandbox(pendingOrder.value.order_no)
-    ElMessage.success('支付回调验签成功，积分/套餐已实时生效！')
+    ElMessage.success('支付成功，积分与套餐已实时到账')
     payDialogVisible.value = false
     await Promise.all([loadAll(), authStore.fetchProfile()])
   } finally {

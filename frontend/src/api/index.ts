@@ -53,6 +53,7 @@ export const assetApi = {
   delete: (id: number) => http.delete(`/assets/${id}`) as Promise<any>,
   batchDelete: (ids: number[]) => http.post('/assets/batch-delete', { ids }) as Promise<any>,
   toggleFavorite: (id: number) => http.post(`/assets/${id}/favorite`) as Promise<any>,
+  restore: (id: number) => http.post(`/assets/${id}/restore`) as Promise<any>,
   folders: () => http.get('/assets/folders') as Promise<any[]>,
   createFolder: (name: string) => http.post('/assets/folders', { name }) as Promise<any>,
   deleteFolder: (id: number) => http.delete(`/assets/folders/${id}`) as Promise<any>,
