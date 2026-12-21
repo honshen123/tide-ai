@@ -100,27 +100,233 @@ class GenerationController
 
     public function templates(Request $request): Response
     {
-        $query = Db::name('ai_prompt_template')
-            ->where('status', 1)
-            ->where(function ($q) use ($request) {
-                $q->whereNull('tenant_id')->whereOr('tenant_id', (int)$request->tenantId);
+        $tenantId = (int)$request->tenantId;
+        $userId = (int)$request->userId;
+        $scope = trim((string)$request->get('scope', 'all'));
+        $cat = trim((string)$request->get('category', ''));
+        $platform = trim((string)$request->get('platform', ''));
+        $style = trim((string)$request->get('style', ''));
+        $keyword = trim((string)$request->get('keyword', ''));
+
+        $favIds = [];
+        try {
+            $favIds = array_map('intval', Db::name('ai_prompt_template_favorite')
+                ->where('user_id', $userId)
+                ->column('template_id'));
+        } catch (Throwable) {
+            $favIds = [];
+        }
+        $favSet = array_flip($favIds);
+
+        $query = Db::name('ai_prompt_template')->where('status', 1);
+        if ($scope === 'official') {
+            $query->whereNull('tenant_id');
+        } elseif ($scope === 'mine') {
+            $query->where('tenant_id', $tenantId);
+        } elseif ($scope === 'favorites') {
+            if (empty($favIds)) {
+                return ApiResponse::success([]);
+            }
+            $query->whereIn('id', $favIds)->where(function ($q) use ($tenantId) {
+                $q->whereNull('tenant_id')->whereOr('tenant_id', $tenantId);
             });
-        if ($cat = trim((string)$request->get('category', ''))) {
+        } else {
+            $query->where(function ($q) use ($tenantId) {
+                $q->whereNull('tenant_id')->whereOr('tenant_id', $tenantId);
+            });
+        }
+
+        if ($cat !== '') {
             $query->where('category', $cat);
         }
-        $items = $query->order('is_featured', 'desc')->order('usage_count', 'desc')->order('id', 'asc')->select()->toArray();
+        if ($platform !== '') {
+            $query->where('platform_tag', $platform);
+        }
+        if ($style !== '') {
+            $query->where('style_tag', $style);
+        }
+        if ($keyword !== '') {
+            $query->where(function ($q) use ($keyword) {
+                $q->whereLike('title', "%{$keyword}%")
+                  ->whereOrLike('description', "%{$keyword}%")
+                  ->whereOrLike('prompt_content', "%{$keyword}%")
+                  ->whereOrLike('style_tag', "%{$keyword}%")
+                  ->whereOrLike('platform_tag', "%{$keyword}%");
+            });
+        }
+
+        $items = $query->order('is_featured', 'desc')->order('usage_count', 'desc')->order('id', 'desc')->select()->toArray();
         $deduped = [];
         $seen = [];
         foreach ($items as $item) {
-            $dedupKey = ($item['category'] ?? '') . '::' . trim((string)($item['title'] ?? ''));
+            $isMine = $item['tenant_id'] !== null && (int)$item['tenant_id'] === $tenantId;
+            $dedupKey = ($isMine ? 'mine:' . $item['id'] : 'official:') . ($item['category'] ?? '') . '::' . trim((string)($item['title'] ?? ''));
             if (isset($seen[$dedupKey])) {
                 continue;
             }
             $seen[$dedupKey] = true;
             $item['default_params'] = json_decode((string)($item['default_params'] ?? '{}'), true) ?: [];
+            $item['is_mine'] = $isMine;
+            $item['is_favorited'] = isset($favSet[(int)$item['id']]);
+            $item['variables'] = $this->extractTemplateVariables((string)($item['prompt_content'] ?? ''));
             $deduped[] = $item;
         }
         return ApiResponse::success($deduped);
+    }
+
+    public function createTemplate(Request $request): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $category = trim((string)$request->post('category', 'image_gen'));
+        if (!in_array($category, ['image_gen', 'video', 'product_set', 'detail_page', 'sku_batch', 'replicate'], true)) {
+            $category = 'image_gen';
+        }
+        $title = trim((string)$request->post('title', ''));
+        $prompt = trim((string)$request->post('prompt_content', ''));
+        $description = trim((string)$request->post('description', ''));
+        $styleTag = trim((string)$request->post('style_tag', '')) ?: '我的模版';
+        $platformTag = trim((string)$request->post('platform_tag', ''));
+        $coverUrl = trim((string)$request->post('cover_url', ''));
+        $defaultParams = $request->post('default_params', []);
+
+        if ($title === '' || mb_strlen($title) > 100) {
+            throw new BizException('模版名称必填且不能超过 100 字', 42270, 422);
+        }
+        if ($prompt === '') {
+            throw new BizException('提示词或脚本内容不能为空', 42271, 422);
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $id = (int)Db::name('ai_prompt_template')->insertGetId([
+            'tenant_id'      => $tenantId,
+            'category'       => $category,
+            'title'          => $title,
+            'description'    => $description !== '' ? mb_substr($description, 0, 500) : null,
+            'prompt_content' => $prompt,
+            'style_tag'      => mb_substr($styleTag, 0, 60),
+            'platform_tag'   => $platformTag !== '' ? mb_substr($platformTag, 0, 60) : null,
+            'cover_url'      => $coverUrl !== '' ? mb_substr($coverUrl, 0, 500) : null,
+            'default_params' => is_string($defaultParams) ? $defaultParams : json_encode($defaultParams ?: [], JSON_UNESCAPED_UNICODE),
+            'usage_count'    => 0,
+            'is_featured'    => 0,
+            'status'         => 1,
+            'created_at'     => $now,
+            'updated_at'     => $now,
+        ]);
+
+        $row = Db::name('ai_prompt_template')->where('id', $id)->find();
+        if ($row) {
+            $row['default_params'] = json_decode((string)($row['default_params'] ?? '{}'), true) ?: [];
+            $row['is_mine'] = true;
+            $row['is_favorited'] = false;
+            $row['variables'] = $this->extractTemplateVariables((string)$row['prompt_content']);
+        }
+        return ApiResponse::success($row, '已保存至我的模版', 201);
+    }
+
+    public function updateTemplate(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $row = Db::name('ai_prompt_template')->where('id', $id)->where('tenant_id', $tenantId)->find();
+        if (!$row) {
+            throw new BizException('仅支持编辑当前商家自建的私有模版', 40370, 403);
+        }
+        $update = ['updated_at' => date('Y-m-d H:i:s')];
+        if ($request->has('title')) {
+            $title = trim((string)$request->param('title'));
+            if ($title === '' || mb_strlen($title) > 100) {
+                throw new BizException('模版名称必填且不能超过 100 字', 42270, 422);
+            }
+            $update['title'] = $title;
+        }
+        if ($request->has('prompt_content')) {
+            $prompt = trim((string)$request->param('prompt_content'));
+            if ($prompt === '') {
+                throw new BizException('提示词或脚本内容不能为空', 42271, 422);
+            }
+            $update['prompt_content'] = $prompt;
+        }
+        foreach (['description', 'style_tag', 'platform_tag', 'cover_url'] as $field) {
+            if ($request->has($field)) {
+                $val = trim((string)$request->param($field));
+                $update[$field] = $val !== '' ? $val : null;
+            }
+        }
+        if ($request->has('default_params')) {
+            $dp = $request->param('default_params');
+            $update['default_params'] = is_string($dp) ? $dp : json_encode($dp ?: [], JSON_UNESCAPED_UNICODE);
+        }
+        Db::name('ai_prompt_template')->where('id', $id)->where('tenant_id', $tenantId)->update($update);
+        return ApiResponse::success(['updated' => true], '模版已更新');
+    }
+
+    public function deleteTemplate(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $deleted = Db::name('ai_prompt_template')->where('id', $id)->where('tenant_id', $tenantId)->delete();
+        if (!$deleted) {
+            throw new BizException('仅支持删除当前商家自建的私有模版', 40371, 403);
+        }
+        try {
+            Db::name('ai_prompt_template_favorite')->where('template_id', $id)->delete();
+        } catch (Throwable) {
+        }
+        return ApiResponse::success(['deleted' => true], '模版已删除');
+    }
+
+    public function toggleTemplateFavorite(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $userId = (int)$request->userId;
+        $tpl = Db::name('ai_prompt_template')
+            ->where('id', $id)
+            ->where('status', 1)
+            ->where(function ($q) use ($tenantId) {
+                $q->whereNull('tenant_id')->whereOr('tenant_id', $tenantId);
+            })
+            ->find();
+        if (!$tpl) {
+            throw new BizException('模版不存在', 40470, 404);
+        }
+
+        $exists = Db::name('ai_prompt_template_favorite')
+            ->where('user_id', $userId)
+            ->where('template_id', $id)
+            ->find();
+        if ($exists) {
+            Db::name('ai_prompt_template_favorite')->where('id', $exists['id'])->delete();
+            return ApiResponse::success(['is_favorited' => false], '已取消收藏');
+        }
+
+        Db::name('ai_prompt_template_favorite')->insert([
+            'tenant_id'   => $tenantId,
+            'user_id'     => $userId,
+            'template_id' => $id,
+            'created_at'  => date('Y-m-d H:i:s'),
+        ]);
+        return ApiResponse::success(['is_favorited' => true], '已收藏模版');
+    }
+
+    public function recordTemplateUse(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        Db::name('ai_prompt_template')
+            ->where('id', $id)
+            ->where('status', 1)
+            ->where(function ($q) use ($tenantId) {
+                $q->whereNull('tenant_id')->whereOr('tenant_id', $tenantId);
+            })
+            ->inc('usage_count', 1)
+            ->update();
+        return ApiResponse::success(['recorded' => true]);
+    }
+
+    private function extractTemplateVariables(string $prompt): array
+    {
+        if (!preg_match_all('/\{\{\s*([^{}\s][^{}]{0,24})\s*\}\}/u', $prompt, $m)) {
+            return [];
+        }
+        return array_values(array_unique(array_map('trim', $m[1])));
     }
 
     /**

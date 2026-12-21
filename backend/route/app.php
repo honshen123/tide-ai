@@ -23,6 +23,7 @@ Route::group('api/v1', function () {
     Route::get('dicts', 'api.AuthController/dicts');
     Route::get('public/site-config', 'api.AuthController/siteConfig');
     Route::get('brand/logo/:filename', 'admin.AdminController/serveBrandLogo');
+    Route::get('public/template-cover/:filename', 'admin.AdminController/serveTemplateCover');
     Route::get('legal/documents', 'api.AuthController/legalDocuments');
     Route::post('leads/enterprise', 'api.AuthController/submitEnterpriseLead')
         ->middleware(RateLimitMiddleware::class, ['enterprise_lead', 10, 300]);
@@ -82,6 +83,11 @@ Route::group('api/v1', function () {
         Route::post('generation/video', 'api.GenerationController/video');
         Route::post('generation/assist', 'api.GenerationController/assist');
         Route::get('generation/templates', 'api.GenerationController/templates');
+        Route::post('generation/templates', 'api.GenerationController/createTemplate');
+        Route::put('generation/templates/:id', 'api.GenerationController/updateTemplate');
+        Route::delete('generation/templates/:id', 'api.GenerationController/deleteTemplate');
+        Route::post('generation/templates/:id/favorite', 'api.GenerationController/toggleTemplateFavorite');
+        Route::post('generation/templates/:id/use', 'api.GenerationController/recordTemplateUse');
         Route::get('generation/history', 'api.GenerationController/history');
         Route::get('generation/:id', 'api.GenerationController/show');
         Route::post('generation/:id/retry', 'api.GenerationController/retry');
@@ -263,6 +269,15 @@ Route::group('api/v1', function () {
                 ->middleware(RbacMiddleware::class, 'admin:order:view');
             Route::put('payment-channels/:id', 'admin.AdminController/updatePaymentChannel')
                 ->middleware(RbacMiddleware::class, 'admin:system:edit');
+
+            Route::get('templates', 'admin.AdminController/templates')
+                ->middleware(RbacMiddleware::class, 'admin:template:view');
+            Route::post('templates', 'admin.AdminController/saveTemplate')
+                ->middleware(RbacMiddleware::class, 'admin:template:edit');
+            Route::delete('templates/:id', 'admin.AdminController/deleteTemplate')
+                ->middleware(RbacMiddleware::class, 'admin:template:edit');
+            Route::post('templates/cover', 'admin.AdminController/uploadTemplateCover')
+                ->middleware(RbacMiddleware::class, 'admin:template:edit');
         });
     })->middleware([JwtAuthMiddleware::class, OperationLogMiddleware::class]);
 });

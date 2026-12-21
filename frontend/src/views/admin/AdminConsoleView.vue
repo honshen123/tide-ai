@@ -701,6 +701,90 @@
       </div>
     </div>
 
+    <!-- 8.6 模版管理 -->
+    <div v-else-if="tab === 'templates'" class="space-y-4">
+      <div class="tide-card p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base font-semibold">官方模版库管理</h3>
+            <p class="text-xs text-[#9096A5] mt-0.5">统一维护 AI 图片与 AI 视频的官方精选模版、样片封面与默认参数，保存后实时同步至商家创作工作台</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <el-select v-model="adminTemplateCategory" size="small" clearable placeholder="全部分类" style="width: 120px" @change="loadTab('templates')">
+              <el-option label="AI 图片" value="image_gen" />
+              <el-option label="AI 视频" value="video" />
+              <el-option label="商品套图" value="product_set" />
+              <el-option label="详情长图" value="detail_page" />
+              <el-option label="爆款复刻" value="replicate" />
+            </el-select>
+            <el-input
+              v-model="adminTemplateKeyword"
+              size="small"
+              clearable
+              placeholder="搜索标题/风格/平台"
+              style="width: 170px"
+              @keyup.enter="loadTab('templates')"
+              @clear="loadTab('templates')"
+            />
+            <el-button size="small" @click="loadTab('templates')">刷新</el-button>
+            <el-button size="small" type="primary" @click="openAdminTemplateEdit(null)">新增官方模版</el-button>
+          </div>
+        </div>
+
+        <el-table :data="adminTemplatesPager.paged.value" size="small" stripe>
+          <el-table-column label="封面" width="76">
+            <template #default="{ row }">
+              <img
+                v-if="row.cover_url"
+                :src="row.cover_url"
+                class="w-12 h-9 rounded-lg object-cover border border-[#E5E8F0]"
+              />
+              <div v-else class="w-12 h-9 rounded-lg bg-[#F2F4F8] text-[10px] text-[#9096A5] flex items-center justify-center">无图</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="模版名称" min-width="180">
+            <template #default="{ row }">
+              <div class="font-semibold text-[#1A1D24]">{{ row.title }}</div>
+              <div v-if="row.description" class="text-[11px] text-[#9096A5] line-clamp-1">{{ row.description }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="分类" width="95">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.category === 'video' ? 'warning' : 'primary'" effect="plain">
+                {{ templateCategoryLabel(row.category) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="style_tag" label="风格标签" width="110" />
+          <el-table-column prop="platform_tag" label="适用平台" width="105" />
+          <el-table-column prop="usage_count" label="引用次数" width="85" />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '上架' : '下架' }}</el-tag>
+              <el-tag v-if="row.is_featured === 1" size="small" type="warning" class="ml-1">精选</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="120" fixed="right">
+            <template #default="{ row }">
+              <el-button text type="primary" size="small" @click="openAdminTemplateEdit(row)">编辑</el-button>
+              <el-button text type="danger" size="small" @click="removeAdminTemplate(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="flex justify-end pt-1">
+          <el-pagination
+            v-model:current-page="adminTemplatesPager.page.value"
+            v-model:page-size="adminTemplatesPager.pageSize.value"
+            :page-sizes="[10, 20, 50]"
+            :total="adminTemplatesPager.total.value"
+            layout="total, sizes, prev, pager, next"
+            small
+          />
+        </div>
+      </div>
+    </div>
+
     <!-- 9. 系统设置（一体化选项卡卡片 + 底部保存栏） -->
     <div v-else-if="tab === 'settings'" class="max-w-[1360px] mx-auto">
       <div class="bg-white rounded-2xl border border-[#ECEEF4] shadow-[0_2px_10px_rgba(32,35,43,0.02)] overflow-hidden">
@@ -1429,6 +1513,117 @@
       </template>
     </el-dialog>
 
+    <!-- 官方模版新增 / 编辑弹窗 -->
+    <el-dialog v-model="adminTemplateDialog" :title="adminTemplateForm.id ? '编辑官方模版' : '新增官方模版'" width="620px">
+      <el-form :model="adminTemplateForm" label-position="top">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <el-form-item label="模版分类 *">
+            <el-select v-model="adminTemplateForm.category" class="w-full">
+              <el-option label="AI 图片" value="image_gen" />
+              <el-option label="AI 视频" value="video" />
+              <el-option label="商品套图" value="product_set" />
+              <el-option label="详情长图" value="detail_page" />
+              <el-option label="爆款复刻" value="replicate" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="风格标签">
+            <el-input v-model="adminTemplateForm.style_tag" placeholder="如：奶油居家风 / 爆款带货" />
+          </el-form-item>
+          <el-form-item label="适用平台">
+            <el-select v-model="adminTemplateForm.platform_tag" clearable class="w-full" placeholder="选填">
+              <el-option v-for="p in ['天猫', '淘宝', '抖音', '京东', 'TikTok Shop', 'Shopee', 'Lazada']" :key="p" :label="p" :value="p" />
+            </el-select>
+          </el-form-item>
+        </div>
+
+        <el-form-item label="模版名称 *">
+          <el-input v-model="adminTemplateForm.title" placeholder="请输入模版展示标题" />
+        </el-form-item>
+
+        <el-form-item label="样片封面图（支持 PNG / JPG / WEBP，大小不超过 5MB）">
+          <div class="flex items-center gap-3 w-full">
+            <div class="w-24 h-16 rounded-xl border border-[#E5E8F0] bg-[#FAFBFD] overflow-hidden flex items-center justify-center shrink-0">
+              <img v-if="adminTemplateForm.cover_url" :src="adminTemplateForm.cover_url" class="w-full h-full object-cover" />
+              <span v-else class="text-[11px] text-[#9096A5]">未上传</span>
+            </div>
+            <input
+              ref="templateCoverInput"
+              type="file"
+              accept=".png,.jpg,.jpeg,.webp"
+              class="hidden"
+              @change="onTemplateCoverChange"
+            />
+            <el-button size="small" type="primary" plain :loading="uploadingTemplateCover" @click="templateCoverInput?.click()">
+              上传封面图
+            </el-button>
+            <el-button v-if="adminTemplateForm.cover_url" size="small" text @click="adminTemplateForm.cover_url = ''">
+              清除
+            </el-button>
+          </div>
+        </el-form-item>
+
+        <el-form-item label="提示词 / 视频脚本 *（支持 {{商品名称}}、{{核心卖点}} 等变量占位符）">
+          <el-input v-model="adminTemplateForm.prompt_content" type="textarea" :rows="4" placeholder="输入完整商业摄影提示词或视频分镜脚本" />
+        </el-form-item>
+
+        <el-form-item label="一句话适用说明">
+          <el-input v-model="adminTemplateForm.description" placeholder="简述适用商品类目与画面卖点" />
+        </el-form-item>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <el-form-item label="默认画面比例">
+            <el-select v-model="adminTemplateForm.aspect_ratio" class="w-full">
+              <el-option v-for="ar in ['1:1', '3:4', '4:3', '9:16', '16:9']" :key="ar" :label="ar" :value="ar" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="默认清晰度">
+            <el-select v-model="adminTemplateForm.resolution" class="w-full">
+              <template v-if="adminTemplateForm.category === 'video'">
+                <el-option label="720p" value="720p" />
+                <el-option label="1080p" value="1080p" />
+              </template>
+              <template v-else>
+                <el-option label="1K" value="1K" />
+                <el-option label="2K" value="2K" />
+                <el-option label="4K" value="4K" />
+              </template>
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="adminTemplateForm.category === 'video'" label="推荐时长 (秒)">
+            <el-input-number v-model="adminTemplateForm.duration" :min="4" :max="12" class="!w-full" />
+          </el-form-item>
+        </div>
+
+        <div v-if="adminTemplateForm.category === 'video'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <el-form-item label="推荐视频模型">
+            <el-select v-model="adminTemplateForm.recommended_model" clearable class="w-full" placeholder="可选">
+              <el-option label="OpenAI Sora 2" value="video-sora-2" />
+              <el-option label="Seedance" value="video-seedance-pro" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="分镜节奏标签（英文逗号分隔）">
+            <el-input v-model="adminTemplateForm.shots_text" placeholder="如：0-2s 强钩子特写, 2-5s 卖点演示" />
+          </el-form-item>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-6">
+          <el-form-item label="上架状态" class="!mb-0">
+            <el-switch v-model="adminTemplateForm.status" :active-value="1" :inactive-value="0" active-text="上架" inactive-text="下架" />
+          </el-form-item>
+          <el-form-item label="设为精选" class="!mb-0">
+            <el-switch v-model="adminTemplateForm.is_featured" :active-value="1" :inactive-value="0" />
+          </el-form-item>
+          <el-form-item v-if="adminTemplateForm.category === 'video'" label="推荐开启原生音效" class="!mb-0">
+            <el-switch v-model="adminTemplateForm.with_audio" />
+          </el-form-item>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="adminTemplateDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingAdminTemplate" @click="submitAdminTemplate">保存模版</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 商家编辑弹窗 -->
     <el-dialog v-model="tenantEditDialog" title="编辑商家信息与配额" width="540px">
       <el-form :model="tenantForm" label-position="top">
@@ -1572,6 +1767,7 @@ const sectionTitleMap: Record<string, string> = {
   users: '用户管理',
   roles: '角色管理',
   models: '模型管理',
+  templates: '模版管理',
   tasks: '任务监控',
   credits: '积分管理',
   orders: '订单管理',
@@ -1629,6 +1825,151 @@ const queueMonitor = ref<any>({ pending_in_redis: 0, dead_letter_size: 0, worker
 const creditsData = ref<any>({ accounts: [], transactions: [] })
 const ordersData = ref<any>({ payments: [] })
 const adminPlans = ref<any[]>([])
+const adminTemplates = ref<any[]>([])
+const adminTemplateCategory = ref('')
+const adminTemplateKeyword = ref('')
+const adminTemplatesPager = useClientPager(() => adminTemplates.value, 10)
+const adminTemplateDialog = ref(false)
+const savingAdminTemplate = ref(false)
+const uploadingTemplateCover = ref(false)
+const templateCoverInput = ref<HTMLInputElement>()
+const adminTemplateForm = reactive({
+  id: 0,
+  category: 'image_gen',
+  title: '',
+  description: '',
+  prompt_content: '',
+  style_tag: '',
+  platform_tag: '',
+  cover_url: '',
+  aspect_ratio: '3:4',
+  resolution: '2K',
+  duration: 8,
+  with_audio: true,
+  recommended_model: 'video-sora-2',
+  shots_text: '',
+  is_featured: 1,
+  status: 1,
+})
+
+function templateCategoryLabel(c: string): string {
+  const map: Record<string, string> = {
+    image_gen: 'AI 图片',
+    video: 'AI 视频',
+    product_set: '商品套图',
+    detail_page: '详情长图',
+    sku_batch: 'SKU 批量图',
+    replicate: '爆款复刻',
+  }
+  return map[c] || c
+}
+
+function openAdminTemplateEdit(row: any | null) {
+  if (row) {
+    const dp = row.default_params || {}
+    adminTemplateForm.id = Number(row.id)
+    adminTemplateForm.category = String(row.category || 'image_gen')
+    adminTemplateForm.title = String(row.title || '')
+    adminTemplateForm.description = String(row.description || '')
+    adminTemplateForm.prompt_content = String(row.prompt_content || '')
+    adminTemplateForm.style_tag = String(row.style_tag || '')
+    adminTemplateForm.platform_tag = String(row.platform_tag || '')
+    adminTemplateForm.cover_url = String(row.cover_url || '')
+    adminTemplateForm.aspect_ratio = String(dp.aspect_ratio || (adminTemplateForm.category === 'video' ? '9:16' : '3:4'))
+    adminTemplateForm.resolution = String(dp.resolution || (adminTemplateForm.category === 'video' ? '1080p' : '2K'))
+    adminTemplateForm.duration = Number(dp.duration || 8)
+    adminTemplateForm.with_audio = Boolean(dp.with_audio)
+    adminTemplateForm.recommended_model = String(dp.recommended_model || 'video-sora-2')
+    adminTemplateForm.shots_text = Array.isArray(dp.shots) ? dp.shots.join(', ') : ''
+    adminTemplateForm.is_featured = Number(row.is_featured ?? 1)
+    adminTemplateForm.status = Number(row.status ?? 1)
+  } else {
+    adminTemplateForm.id = 0
+    adminTemplateForm.category = adminTemplateCategory.value || 'image_gen'
+    adminTemplateForm.title = ''
+    adminTemplateForm.description = ''
+    adminTemplateForm.prompt_content = ''
+    adminTemplateForm.style_tag = ''
+    adminTemplateForm.platform_tag = ''
+    adminTemplateForm.cover_url = ''
+    adminTemplateForm.aspect_ratio = adminTemplateForm.category === 'video' ? '9:16' : '3:4'
+    adminTemplateForm.resolution = adminTemplateForm.category === 'video' ? '1080p' : '2K'
+    adminTemplateForm.duration = 8
+    adminTemplateForm.with_audio = true
+    adminTemplateForm.recommended_model = 'video-sora-2'
+    adminTemplateForm.shots_text = ''
+    adminTemplateForm.is_featured = 1
+    adminTemplateForm.status = 1
+  }
+  adminTemplateDialog.value = true
+}
+
+async function onTemplateCoverChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (file.size > 5 * 1024 * 1024) {
+    ElMessage.warning('封面图不能超过 5MB')
+    return
+  }
+  uploadingTemplateCover.value = true
+  try {
+    const res = await adminApi.uploadTemplateCover(file)
+    if (res?.cover_url) {
+      adminTemplateForm.cover_url = res.cover_url
+      ElMessage.success('封面图已上传')
+    }
+  } finally {
+    uploadingTemplateCover.value = false
+  }
+}
+
+async function submitAdminTemplate() {
+  if (!adminTemplateForm.title.trim() || !adminTemplateForm.prompt_content.trim()) {
+    ElMessage.warning('请填写模版名称和提示词内容')
+    return
+  }
+  savingAdminTemplate.value = true
+  try {
+    const defaultParams: Record<string, any> = {
+      aspect_ratio: adminTemplateForm.aspect_ratio,
+      resolution: adminTemplateForm.resolution,
+    }
+    if (adminTemplateForm.category === 'video') {
+      defaultParams.duration = adminTemplateForm.duration
+      defaultParams.with_audio = adminTemplateForm.with_audio
+      if (adminTemplateForm.recommended_model) defaultParams.recommended_model = adminTemplateForm.recommended_model
+      const shots = adminTemplateForm.shots_text.split(',').map((s) => s.trim()).filter(Boolean)
+      if (shots.length) defaultParams.shots = shots
+    }
+    await adminApi.saveTemplate({
+      id: adminTemplateForm.id,
+      category: adminTemplateForm.category,
+      title: adminTemplateForm.title.trim(),
+      description: adminTemplateForm.description.trim(),
+      prompt_content: adminTemplateForm.prompt_content.trim(),
+      style_tag: adminTemplateForm.style_tag.trim(),
+      platform_tag: adminTemplateForm.platform_tag,
+      cover_url: adminTemplateForm.cover_url,
+      default_params: defaultParams,
+      is_featured: adminTemplateForm.is_featured,
+      status: adminTemplateForm.status,
+    })
+    ElMessage.success('官方模版已保存')
+    adminTemplateDialog.value = false
+    loadTab('templates')
+  } finally {
+    savingAdminTemplate.value = false
+  }
+}
+
+async function removeAdminTemplate(row: any) {
+  await ElMessageBox.confirm(`确认删除官方模版「${row.title}」？`, '删除确认', { type: 'warning' })
+  await adminApi.deleteTemplate(Number(row.id))
+  ElMessage.success('官方模版已删除')
+  loadTab('templates')
+}
 const adminRechargePackages = ref<any[]>([])
 const rechargePkgDialog = ref(false)
 const savingRechargePkg = ref(false)
@@ -2241,6 +2582,11 @@ async function loadTab(name: string | number) {
     rolesData.value = await adminApi.roles()
   } else if (t === 'models') {
     modelsData.value = await adminApi.models()
+  } else if (t === 'templates') {
+    adminTemplates.value = await adminApi.templates({
+      category: adminTemplateCategory.value || undefined,
+      keyword: adminTemplateKeyword.value.trim() || undefined,
+    })
   } else if (t === 'tasks') {
     const res = await adminApi.tasks({ page: taskPage.value, page_size: taskPageSize.value })
     platformTasks.value = res.items || []

@@ -119,6 +119,28 @@
               class="w-full rounded-2xl border border-[#E5E8F0] focus:border-[#3E5BFF] outline-none p-3.5 text-[13.5px] leading-relaxed text-[#20232B] placeholder:text-[#A3AAB9] resize-none transition"
             />
 
+            <!-- 模版变量快捷替换条 -->
+            <div
+              v-if="promptVariables.length > 0"
+              class="mt-2.5 p-3 rounded-xl bg-[#F5F7FF] border border-[#DCE3FF] space-y-2"
+            >
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-[#3E5BFF]">脚本变量快捷替换</span>
+                <el-button size="small" type="primary" @click="applyPromptVariables">一键替换</el-button>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <el-input
+                  v-for="v in promptVariables"
+                  :key="v"
+                  v-model="variableValues[v]"
+                  size="small"
+                  :placeholder="`输入 ${v}`"
+                >
+                  <template #prepend>{{ v }}</template>
+                </el-input>
+              </div>
+            </div>
+
             <div class="flex flex-wrap gap-1.5 mt-2.5">
               <button
                 v-for="tag in cameraTags"
@@ -335,11 +357,7 @@
               </button>
             </div>
 
-            <div v-if="bottomTab === 'templates'" class="flex items-center gap-4 text-xs">
-              <span class="font-semibold text-[#1A1D24] border-b-2 border-[#1A1D24] pb-1">精选脚本</span>
-              <span class="text-[#9096A5]">带货运镜</span>
-            </div>
-            <div v-else class="flex items-center gap-2">
+            <div v-if="bottomTab === 'history'" class="flex items-center gap-2">
               <el-select v-model="statusFilter" size="small" style="width: 105px">
                 <el-option label="全部状态" value="" />
                 <el-option label="生成中" value="processing" />
@@ -350,28 +368,20 @@
             </div>
           </div>
 
-          <!-- 精选脚本模版 -->
-          <div v-if="bottomTab === 'templates'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div
-              v-for="tpl in videoTemplates"
-              :key="tpl.id"
-              class="p-4 rounded-2xl border border-[#ECEEF4] hover:border-[#3E5BFF] cursor-pointer transition bg-[#FAFBFD] flex flex-col justify-between"
-              @click="applyTemplate(tpl)"
-            >
-              <div>
-                <div class="flex items-center justify-between gap-2 mb-1.5">
-                  <span class="font-semibold text-sm text-[#1A1D24]">{{ tpl.title }}</span>
-                  <span class="text-[11px] px-2 py-0.5 rounded-full bg-white border border-[#E5E8F0] text-[#5B6275]">
-                    {{ tpl.tag }}
-                  </span>
-                </div>
-                <p class="text-xs text-[#6D7485] line-clamp-3 leading-relaxed">{{ tpl.prompt }}</p>
-              </div>
-              <div class="inline-flex items-center gap-1 text-[11px] text-[#3E5BFF] font-medium mt-3">
-                <span>使用此模版</span>
-                <TideIcon name="arrow-right" :size="12" />
-              </div>
-            </div>
+          <!-- 精选视频脚本模版（入库 + 收藏 + 私有模版 + 多维筛选） -->
+          <div v-if="bottomTab === 'templates'">
+            <StudioTemplateGallery
+              category="video"
+              :current-prompt="form.prompt"
+              :current-params="{
+                aspect_ratio: form.aspect_ratio,
+                resolution: form.resolution,
+                duration: form.duration,
+                with_audio: form.with_audio,
+                recommended_model: selectedModel?.model_code,
+              }"
+              @apply="applyTemplate"
+            />
           </div>
 
           <!-- 生成历史 -->
@@ -453,6 +463,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useClientPager } from '@/composables/usePager'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 import PrivateAssetImage from '@/components/PrivateAssetImage.vue'
+import StudioTemplateGallery from '@/components/StudioTemplateGallery.vue'
 import TideIcon from '@/components/TideIcon.vue'
 
 const authStore = useAuthStore()
@@ -508,44 +519,33 @@ const modeScripts: Record<string, string> = {
     '高转化电商信息流广告视频：开场 1 秒快速动态切入吸引注意力，中段多角度微距特写展示核心卖点与真实使用场景，画面明亮通透，结尾定格产品主视觉并预留大促价格贴纸位置。',
 }
 
-const videoTemplates = [
-  {
-    id: 'tpl-skincare',
-    title: '美妆精华液 · 水感高光特写',
-    tag: 'TikTok 爆款',
-    mode: 'image_to_video',
-    aspect_ratio: '9:16',
-    prompt:
-      '基于首帧精华液瓶身实拍图，镜头以微距缓慢推近，晶莹水珠沿玻璃瓶身自然滑落，柔和阳光穿透透明液体折射出高级琥珀光泽，背景为纯净极简奶油白石材台面，声画同步清脆水滴氛围音。',
-  },
-  {
-    id: 'tpl-apparel',
-    title: '女装穿搭 · 自然光轻奢走秀',
-    tag: '抖音带货',
-    mode: 'model_walk',
-    aspect_ratio: '9:16',
-    prompt:
-      '时尚女模特身着展示款轻奢连衣裙，在暖阳落日极简室内空间优雅漫步并自然转身，面料垂坠飘逸细节清晰可见，镜头平稳跟拍并轻微虚化背景，高级商业时装大片质感。',
-  },
-  {
-    id: 'tpl-3c',
-    title: '3C 数码 · 360° 金属科技环绕',
-    tag: '天猫主图视频',
-    mode: 'product_showcase',
-    aspect_ratio: '16:9',
-    prompt:
-      '暗调高级摄影棚场景，镜头 360° 平滑环绕数码产品，冷白轮廓光依次勾勒精密金属倒角与磨砂质感，节奏干脆利落，结尾定格产品正面主视觉并留出核心卖点展示空间。',
-  },
-  {
-    id: 'tpl-home',
-    title: '家居好物 · 生活氛围种草',
-    tag: 'Shopee / 拼多多',
-    mode: 'marketing',
-    aspect_ratio: '9:16',
-    prompt:
-      '开场快速展示温馨现代客厅使用场景，自然晨光洒落在商品表面，镜头从全景平滑切换至细节特写，呈现真实材质触感与便捷使用体验，画面通透明亮，结尾居中定格促转化。',
-  },
-]
+const variableValues = reactive<Record<string, string>>({})
+const promptVariables = computed<string[]>(() => {
+  const matches = form.prompt.matchAll(/\{\{\s*([^{}\s][^{}]{0,24})\s*\}\}/g)
+  const set = new Set<string>()
+  for (const m of matches) {
+    if (m[1]) set.add(m[1].trim())
+  }
+  return Array.from(set)
+})
+
+function applyPromptVariables() {
+  let next = form.prompt
+  let replaced = 0
+  for (const key of promptVariables.value) {
+    const val = (variableValues[key] || '').trim()
+    if (!val) continue
+    const re = new RegExp(`\\{\\{\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}\\}`, 'g')
+    next = next.replace(re, val)
+    replaced++
+  }
+  if (replaced === 0) {
+    ElMessage.warning('请先填写至少一个变量内容')
+    return
+  }
+  form.prompt = next
+  ElMessage.success('已替换脚本变量')
+}
 
 const selectedModel = computed(() => videoModels.value.find((m) => m.id === form.model_id))
 
@@ -587,10 +587,22 @@ function applyModeScript() {
   form.prompt = modeScripts[form.video_mode] || modeScripts.image_to_video
 }
 
-function applyTemplate(tpl: (typeof videoTemplates)[number]) {
-  form.video_mode = tpl.mode
-  form.aspect_ratio = tpl.aspect_ratio
-  form.prompt = tpl.prompt
+function applyTemplate(tpl: any) {
+  const dp = tpl.default_params || {}
+  if (dp.recommended_model) {
+    const matched = videoModels.value.find((m) => m.model_code === dp.recommended_model)
+    if (matched) form.model_id = matched.id
+  }
+  if (dp.aspect_ratio) form.aspect_ratio = dp.aspect_ratio
+  if (dp.resolution) form.resolution = dp.resolution
+  if (dp.duration) {
+    const d = Number(dp.duration)
+    const allowed = availableDurations.value
+    form.duration = allowed.includes(d) ? d : allowed[0]
+  }
+  if (typeof dp.with_audio === 'boolean') form.with_audio = dp.with_audio
+  form.prompt = tpl.prompt_content || tpl.prompt || ''
+  refreshEstimate()
   ElMessage.success(`已套用模版「${tpl.title}」`)
 }
 

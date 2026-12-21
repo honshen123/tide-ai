@@ -104,7 +104,13 @@ export const generationApi = {
   video: (data: any) =>
     http.post('/generation/video', data, { headers: { 'X-Idempotency-Key': makeIdempotencyKey('vid') } }) as Promise<any>,
   assist: (data: any) => http.post('/generation/assist', data) as Promise<any>,
-  templates: (category?: string) => http.get('/generation/templates', { params: category ? { category } : {} }) as Promise<any[]>,
+  templates: (category?: string, params?: Record<string, any>) =>
+    http.get('/generation/templates', { params: { ...(category ? { category } : {}), ...(params || {}) } }) as Promise<any[]>,
+  createTemplate: (data: any) => http.post('/generation/templates', data) as Promise<any>,
+  updateTemplate: (id: number, data: any) => http.put(`/generation/templates/${id}`, data) as Promise<any>,
+  deleteTemplate: (id: number) => http.delete(`/generation/templates/${id}`) as Promise<any>,
+  toggleTemplateFavorite: (id: number) => http.post(`/generation/templates/${id}/favorite`) as Promise<any>,
+  recordTemplateUse: (id: number) => http.post(`/generation/templates/${id}/use`) as Promise<any>,
   history: (params?: any) => http.get('/generation/history', { params }) as Promise<any>,
 }
 
@@ -196,4 +202,12 @@ export const adminApi = {
   testAlert: () => http.post('/admin/alerts/test') as Promise<any>,
   paymentChannels: () => http.get('/admin/payment-channels') as Promise<any[]>,
   updatePaymentChannel: (id: number, data: any) => http.put(`/admin/payment-channels/${id}`, data) as Promise<any>,
+  templates: (params?: { category?: string; keyword?: string }) => http.get('/admin/templates', { params }) as Promise<any[]>,
+  saveTemplate: (data: any) => http.post('/admin/templates', data) as Promise<any>,
+  deleteTemplate: (id: number) => http.delete(`/admin/templates/${id}`) as Promise<any>,
+  uploadTemplateCover: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return http.post('/admin/templates/cover', fd, { headers: { 'Content-Type': 'multipart/form-data' } }) as Promise<any>
+  },
 }

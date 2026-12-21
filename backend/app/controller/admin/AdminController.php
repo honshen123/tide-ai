@@ -1406,6 +1406,143 @@ class AdminController
         ]);
     }
 
+    public function templates(Request $request): Response
+    {
+        $category = trim((string)$request->get('category', ''));
+        $keyword = trim((string)$request->get('keyword', ''));
+        $query = Db::name('ai_prompt_template')->whereNull('tenant_id');
+        if ($category !== '') {
+            $query->where('category', $category);
+        }
+        if ($keyword !== '') {
+            $query->where(function ($q) use ($keyword) {
+                $q->whereLike('title', "%{$keyword}%")
+                  ->whereOrLike('style_tag', "%{$keyword}%")
+                  ->whereOrLike('platform_tag', "%{$keyword}%");
+            });
+        }
+        $items = $query->order('is_featured', 'desc')->order('usage_count', 'desc')->order('id', 'desc')->select()->toArray();
+        foreach ($items as &$item) {
+            $item['default_params'] = json_decode((string)($item['default_params'] ?? '{}'), true) ?: [];
+        }
+        unset($item);
+        return ApiResponse::success($items);
+    }
+
+    public function saveTemplate(Request $request): Response
+    {
+        $id = (int)$request->post('id', 0);
+        $category = trim((string)$request->post('category', 'image_gen'));
+        if (!in_array($category, ['image_gen', 'video', 'product_set', 'detail_page', 'sku_batch', 'replicate'], true)) {
+            $category = 'image_gen';
+        }
+        $title = trim((string)$request->post('title', ''));
+        $prompt = trim((string)$request->post('prompt_content', ''));
+        if ($title === '' || mb_strlen($title) > 100) {
+            throw new BizException('模版名称必填且不能超过 100 字', 42270, 422);
+        }
+        if ($prompt === '') {
+            throw new BizException('提示词或脚本内容不能为空', 42271, 422);
+        }
+        $defaultParams = $request->post('default_params', []);
+        $now = date('Y-m-d H:i:s');
+        $data = [
+            'category'       => $category,
+            'title'          => $title,
+            'description'    => trim((string)$request->post('description', '')) ?: null,
+            'prompt_content' => $prompt,
+            'style_tag'      => trim((string)$request->post('style_tag', '')) ?: null,
+            'platform_tag'   => trim((string)$request->post('platform_tag', '')) ?: null,
+            'cover_url'      => trim((string)$request->post('cover_url', '')) ?: null,
+            'default_params' => is_string($defaultParams) ? $defaultParams : json_encode($defaultParams ?: [], JSON_UNESCAPED_UNICODE),
+            'is_featured'    => (int)$request->post('is_featured', 1) === 1 ? 1 : 0,
+            'status'         => (int)$request->post('status', 1) === 1 ? 1 : 0,
+            'updated_at'     => $now,
+        ];
+
+        if ($id > 0) {
+            $exists = Db::name('ai_prompt_template')->where('id', $id)->whereNull('tenant_id')->find();
+            if (!$exists) {
+                throw new BizException('官方模版不存在', 40470, 404);
+            }
+            Db::name('ai_prompt_template')->where('id', $id)->update($data);
+        } else {
+            $data['tenant_id'] = null;
+            $data['usage_count'] = 0;
+            $data['created_at'] = $now;
+            $id = (int)Db::name('ai_prompt_template')->insertGetId($data);
+        }
+
+        $saved = Db::name('ai_prompt_template')->where('id', $id)->find();
+        if ($saved) {
+            $saved['default_params'] = json_decode((string)($saved['default_params'] ?? '{}'), true) ?: [];
+        }
+        return ApiResponse::success($saved, '官方模版已保存');
+    }
+
+    public function deleteTemplate(int $id): Response
+    {
+        $deleted = Db::name('ai_prompt_template')->where('id', $id)->whereNull('tenant_id')->delete();
+        if (!$deleted) {
+            throw new BizException('官方模版不存在', 40470, 404);
+        }
+        try {
+            Db::name('ai_prompt_template_favorite')->where('template_id', $id)->delete();
+        } catch (Throwable) {
+        }
+        return ApiResponse::success(['deleted' => true], '官方模版已删除');
+    }
+
+    public function uploadTemplateCover(Request $request): Response
+    {
+        $file = $request->file('file');
+        if (!$file) {
+            throw new BizException('请选择要上传的模版封面图', 42240, 422);
+        }
+        $tmpPath = $file->getPathname();
+        $fileSize = (int)$file->getSize();
+        if ($fileSize <= 0 || $fileSize > 5 * 1024 * 1024) {
+            throw new BizException('封面图大小不能超过 5MB', 42241, 422);
+        }
+        $mime = (string)(new \finfo(FILEINFO_MIME_TYPE))->file($tmpPath);
+        $extMap = [
+            'image/png'  => 'png',
+            'image/jpeg' => 'jpg',
+            'image/webp' => 'webp',
+        ];
+        if (!isset($extMap[$mime])) {
+            throw new BizException('仅支持 PNG、JPG、WEBP 格式的封面图', 42242, 422);
+        }
+        $saved = (new \app\service\StorageService())->uploadTemplateCover($tmpPath, $mime, $extMap[$mime]);
+        return ApiResponse::success($saved, '模版封面图上传成功');
+    }
+
+    public function serveTemplateCover(string $filename): Response
+    {
+        if (!preg_match('/^tpl_[0-9]{14}_[a-f0-9]{8}\.(png|jpg|jpeg|webp)$/', $filename)) {
+            throw new BizException('封面图文件名无效', 40425, 404);
+        }
+        $storage = new \app\service\StorageService();
+        $tplRoot = realpath($storage->getLocalRoot() . DIRECTORY_SEPARATOR . 'templates');
+        $target = $tplRoot ? realpath($tplRoot . DIRECTORY_SEPARATOR . $filename) : false;
+        if (!$tplRoot || !$target || !str_starts_with($target, $tplRoot . DIRECTORY_SEPARATOR) || !is_file($target)) {
+            throw new BizException('封面图不存在', 40426, 404);
+        }
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($target);
+        if (!in_array($mime, ['image/png', 'image/jpeg', 'image/webp'], true)) {
+            throw new BizException('非法图片文件', 40326, 403);
+        }
+        $data = file_get_contents($target);
+        if ($data === false) {
+            throw new BizException('读取封面图失败', 50022, 500);
+        }
+        return Response::create($data, 'html', 200)->header([
+            'Content-Type'           => $mime,
+            'Cache-Control'          => 'public, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function paymentChannels(): Response
     {
         return ApiResponse::success((new \app\service\BillingService())->listAdminChannels());

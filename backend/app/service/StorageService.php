@@ -377,6 +377,46 @@ class StorageService
     }
 
     /**
+     * 上传模版样片封面图：优先同步至已配置的云对象存储，未配置或失败时回退到本地公开路由
+     */
+    public function uploadTemplateCover(string $tmpPath, string $mime, string $ext): array
+    {
+        $tplDir = $this->getLocalRoot() . DIRECTORY_SEPARATOR . 'templates';
+        if (!is_dir($tplDir)) {
+            mkdir($tplDir, 0775, true);
+        }
+
+        $filename = sprintf('tpl_%s_%s.%s', date('YmdHis'), bin2hex(random_bytes(4)), $ext);
+        $destPath = $tplDir . DIRECTORY_SEPARATOR . $filename;
+        if (!@copy($tmpPath, $destPath)) {
+            throw new BizException('保存模版封面图失败', 50023, 500);
+        }
+
+        $storageKey = 'templates/' . $filename;
+        $coverUrl = '/api/v1/public/template-cover/' . $filename;
+        $usedDriver = 'local';
+
+        $cfg = $this->resolveStorageConfig();
+        if ($this->isCloudDriver($cfg['driver'])) {
+            $body = file_get_contents($destPath);
+            if ($body !== false) {
+                $cloudUrl = $this->uploadToCloud($storageKey, $body, $mime, $cfg);
+                if ($cloudUrl !== '') {
+                    $coverUrl = $cloudUrl;
+                    $usedDriver = $cfg['driver'];
+                }
+            }
+        }
+
+        return [
+            'cover_url'      => $coverUrl,
+            'filename'       => $filename,
+            'storage_driver' => $usedDriver,
+            'storage_key'    => $storageKey,
+        ];
+    }
+
+    /**
      * 解析指定渠道（或当前生效渠道）的对象存储独立配置（system_config 优先于 .env）
      */
     public function resolveStorageConfig(?string $driverOverride = null): array
