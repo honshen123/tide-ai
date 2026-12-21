@@ -172,6 +172,7 @@ export const adminApi = {
   tasks: (params?: any) => http.get('/admin/tasks', { params }) as Promise<any>,
   retryTask: (taskNo: string) => http.post(`/admin/tasks/${taskNo}/retry`) as Promise<any>,
   cancelTask: (taskNo: string) => http.post(`/admin/tasks/${taskNo}/cancel`) as Promise<any>,
+  dispatchOutbox: () => http.post('/admin/outbox/dispatch') as Promise<any>,
   credits: () => http.get('/admin/credits') as Promise<any>,
   adjustCredits: (data: { tenant_id: number; delta: number; remark: string }) => http.post('/admin/credits/adjust', data) as Promise<any>,
   updateCreditRule: (id: number, data: any) => http.put(`/admin/credits/rules/${id}`, data) as Promise<any>,

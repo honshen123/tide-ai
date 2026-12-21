@@ -367,7 +367,16 @@ class AdminController
         $update = ['updated_at' => date('Y-m-d H:i:s')];
         foreach (['name', 'contact_name', 'contact_phone', 'contact_email', 'industry', 'audit_status', 'status', 'plan_id', 'max_concurrency', 'max_members', 'storage_quota_bytes', 'plan_expire_at'] as $field) {
             if ($request->has($field)) {
-                $update[$field] = $request->param($field);
+                $val = $request->param($field);
+                if ($field === 'plan_expire_at' && is_string($val)) {
+                    $val = trim($val);
+                    if ($val === '') {
+                        $val = null;
+                    } elseif (strlen($val) === 10) {
+                        $val .= ' 23:59:59';
+                    }
+                }
+                $update[$field] = $val;
             }
         }
         Db::name('sys_tenant')->where('id', $id)->update($update);
@@ -914,6 +923,11 @@ class AdminController
         if ($type = trim((string)$request->get('task_type', ''))) {
             $query->where('t.task_type', $type);
         }
+        if ($kw = trim((string)$request->get('keyword', ''))) {
+            $query->where(function ($q) use ($kw) {
+                $q->whereLike('t.task_no', "%{$kw}%")->whereOrLike('tn.name', "%{$kw}%");
+            });
+        }
 
         $total = (int)(clone $query)->count();
         $items = $query->field('t.*, tn.name as tenant_name, u.username')
@@ -1259,7 +1273,14 @@ class AdminController
             }
         }
         unset($row);
-        $opLogs = Db::name('sys_operation_log')->order('id', 'desc')->limit(80)->select()->toArray();
+        $opLogs = Db::name('sys_operation_log')
+            ->alias('l')
+            ->leftJoin('sys_user u', 'u.id = l.user_id')
+            ->field('l.*, u.username as operator_username, u.nickname as operator_nickname')
+            ->order('l.id', 'desc')
+            ->limit(80)
+            ->select()
+            ->toArray();
         $modelPrices = Db::name('ai_model_price')
             ->alias('p')
             ->join('ai_model m', 'm.id = p.model_id')

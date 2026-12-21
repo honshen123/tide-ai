@@ -247,8 +247,6 @@ Route::group('api/v1', function () {
                 ->middleware(RbacMiddleware::class, 'admin:order:view');
             Route::put('invoices/:id', 'admin.AdminController/reviewInvoice')
                 ->middleware(RbacMiddleware::class, 'admin:order:refund');
-            Route::post('orders/:orderNo/refund', 'admin.AdminController/refundOrder')
-                ->middleware(RbacMiddleware::class, 'admin:order:refund');
 
             Route::get('assets', 'admin.AdminController/assets')
                 ->middleware(RbacMiddleware::class, 'admin:system:view');

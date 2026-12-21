@@ -37,10 +37,19 @@
     <!-- 2. 商家管理 + 官网企业定制咨询线索 -->
     <div v-else-if="tab === 'tenants'" class="space-y-5">
       <div class="tide-card p-5 space-y-4">
-        <div class="flex justify-between items-center">
+        <div class="flex flex-wrap justify-between items-center gap-2">
           <h3 class="text-base font-semibold">商家管理</h3>
-          <div class="flex items-center gap-2">
-            <el-button size="small" @click="loadTab('tenants')">刷新</el-button>
+          <div class="flex flex-wrap items-center gap-2">
+            <el-input
+              v-model="tenantKeyword"
+              size="small"
+              clearable
+              placeholder="搜索商家名称 / 编码"
+              style="width: 190px"
+              @keyup.enter="() => { tenantPage = 1; loadTab('tenants') }"
+              @clear="() => { tenantPage = 1; loadTab('tenants') }"
+            />
+            <el-button size="small" @click="() => { tenantPage = 1; loadTab('tenants') }">查询</el-button>
             <el-button v-if="authStore.hasPermission('admin:tenant:create')" size="small" type="primary" @click="openTenantCreate">新增商家</el-button>
           </div>
         </div>
@@ -53,7 +62,9 @@
         <el-table-column prop="max_concurrency" label="并发数" width="80" />
         <el-table-column label="审核状态" width="100">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.audit_status === 'approved' ? 'success' : 'warning'">{{ row.audit_status }}</el-tag>
+            <el-tag size="small" :type="row.audit_status === 'approved' ? 'success' : row.audit_status === 'rejected' ? 'danger' : 'warning'">
+              {{ auditStatusLabel(row.audit_status) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="80">
@@ -167,10 +178,19 @@
 
     <!-- 3. 用户管理 -->
     <div v-else-if="tab === 'users'" class="tide-card p-5 space-y-4">
-      <div class="flex justify-between items-center">
+      <div class="flex flex-wrap justify-between items-center gap-2">
         <h3 class="text-base font-semibold">平台用户管理</h3>
-        <div class="flex items-center gap-2">
-          <el-button size="small" @click="loadTab('users')">刷新</el-button>
+        <div class="flex flex-wrap items-center gap-2">
+          <el-input
+            v-model="userKeyword"
+            size="small"
+            clearable
+            placeholder="搜索账号 / 昵称 / 邮箱"
+            style="width: 200px"
+            @keyup.enter="() => { userPage = 1; loadTab('users') }"
+            @clear="() => { userPage = 1; loadTab('users') }"
+          />
+          <el-button size="small" @click="() => { userPage = 1; loadTab('users') }">查询</el-button>
           <el-button v-if="authStore.hasPermission('admin:user:create')" size="small" type="primary" @click="openUserCreate">新增用户</el-button>
         </div>
       </div>
@@ -290,8 +310,15 @@
         <el-table :data="modelsData.models || []" size="small" stripe>
           <el-table-column prop="display_name" label="模型名称" width="220" />
           <el-table-column prop="model_code" label="模型编码" width="190" />
-          <el-table-column prop="model_type" label="类型" width="110" />
-          <el-table-column prop="max_concurrency" label="并发限额" width="90" />
+          <el-table-column label="类型" width="105">
+            <template #default="{ row }">{{ modelTypeLabel(row.model_type) }}</template>
+          </el-table-column>
+          <el-table-column prop="max_concurrency" label="并发限额" width="85" />
+          <el-table-column label="状态" width="75">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '启用' : '停用' }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="积分单价">
             <template #default="{ row }">
               <span v-for="p in row.prices || []" :key="p.id" class="mr-2 text-xs">
@@ -299,8 +326,9 @@
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="测试连接" width="120">
+          <el-table-column label="操作" width="170" fixed="right">
             <template #default="{ row }">
+              <el-button size="small" text type="primary" @click="openModelEdit(row)">编辑</el-button>
               <el-button size="small" type="primary" plain :loading="testingModelId === row.id" @click="testModel(row.id)">
                 测试连接
               </el-button>
@@ -362,19 +390,54 @@
           <el-table-column prop="active_jobs" label="运行中" width="80" />
           <el-table-column prop="processed_total" label="累计处理" width="95" />
           <el-table-column prop="failed_total" label="失败数" width="85" />
-          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 'online' ? 'success' : 'info'">{{ row.status === 'online' ? '在线' : '离线' }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="last_heartbeat_at" label="最后心跳时间" />
         </el-table>
       </div>
 
       <div class="tide-card p-5 space-y-3">
-        <h3 class="text-sm font-semibold">全平台生成任务列表</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-semibold">全平台生成任务列表</h3>
+          <div class="flex flex-wrap items-center gap-2">
+            <el-input
+              v-model="taskKeyword"
+              size="small"
+              clearable
+              placeholder="搜索任务号 / 商家"
+              style="width: 180px"
+              @keyup.enter="() => { taskPage = 1; loadTab('tasks') }"
+              @clear="() => { taskPage = 1; loadTab('tasks') }"
+            />
+            <el-select v-model="taskStatusFilter" size="small" clearable placeholder="全部状态" style="width: 115px" @change="() => { taskPage = 1; loadTab('tasks') }">
+              <el-option label="排队中" value="queued" />
+              <el-option label="处理中" value="processing" />
+              <el-option label="已完成" value="succeeded" />
+              <el-option label="部分成功" value="partial_success" />
+              <el-option label="失败" value="failed" />
+              <el-option label="已取消" value="cancelled" />
+            </el-select>
+            <el-button size="small" @click="loadTab('tasks')">刷新</el-button>
+            <el-button size="small" type="warning" plain :loading="dispatchingOutbox" @click="handleDispatchOutbox">
+              重试异常积压
+            </el-button>
+          </div>
+        </div>
         <el-table :data="platformTasks" size="small" stripe>
           <el-table-column prop="task_no" label="任务号" width="220" />
           <el-table-column prop="tenant_name" label="商家" width="160" />
-          <el-table-column prop="task_type" label="类型" width="110" />
+          <el-table-column label="类型" width="110">
+            <template #default="{ row }">{{ taskTypeLabel(row.task_type) }}</template>
+          </el-table-column>
           <el-table-column prop="model_code" label="模型" width="170" />
-          <el-table-column prop="status" label="状态" width="110" />
+          <el-table-column label="状态" width="105">
+            <template #default="{ row }">
+              <el-tag size="small" :type="adminTaskStatusTag(row.status)">{{ adminTaskStatusLabel(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="error_message" label="错误" show-overflow-tooltip />
           <el-table-column label="操作" width="140">
             <template #default="{ row }">
@@ -477,11 +540,15 @@
       </div>
 
       <div class="tide-card p-5 space-y-3">
-        <h3 class="text-sm font-semibold">最近全平台积分流水（只读不可篡改）</h3>
+        <h3 class="text-sm font-semibold">最近全平台积分流水</h3>
         <el-table :data="creditTxPager.paged.value" size="small">
           <el-table-column prop="tx_no" label="流水号" width="210" />
           <el-table-column prop="tenant_name" label="商家" width="150" />
-          <el-table-column prop="tx_type" label="类型" width="110" />
+          <el-table-column label="类型" width="110">
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain">{{ adminTxTypeLabel(row.tx_type) }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="amount" label="变动" width="80" />
           <el-table-column prop="balance_after" label="余额" width="85" />
           <el-table-column prop="remark" label="备注" show-overflow-tooltip />
@@ -540,14 +607,33 @@
       </div>
 
       <div class="tide-card p-5 space-y-3">
-        <h3 class="text-base font-semibold">全平台支付交易与退款管理</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-base font-semibold">全平台支付交易与退款管理</h3>
+          <div class="flex flex-wrap items-center gap-2">
+            <el-input v-model="orderKeyword" size="small" clearable placeholder="搜索订单号 / 商家" style="width: 190px" />
+            <el-select v-model="orderStatusFilter" size="small" clearable placeholder="全部状态" style="width: 110px">
+              <el-option label="已支付" value="paid" />
+              <el-option label="待支付" value="pending" />
+              <el-option label="已退款" value="refunded" />
+              <el-option label="支付失败" value="failed" />
+            </el-select>
+          </div>
+        </div>
         <el-table :data="paymentsPager.paged.value" size="small" stripe>
           <el-table-column prop="order_no" label="订单号" width="220" />
           <el-table-column prop="tenant_name" label="商家" width="160" />
-          <el-table-column prop="order_type" label="类型" width="100" />
+          <el-table-column label="类型" width="100">
+            <template #default="{ row }">{{ row.order_type === 'membership' ? '订阅套餐' : '积分充值' }}</template>
+          </el-table-column>
           <el-table-column prop="amount" label="金额(¥)" width="100" />
-          <el-table-column prop="channel" label="渠道" width="90" />
-          <el-table-column prop="status" label="状态" width="100" />
+          <el-table-column label="渠道" width="100">
+            <template #default="{ row }">{{ paymentChannelLabel(row.channel) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag size="small" :type="adminOrderStatusTag(row.status)">{{ adminOrderStatusLabel(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="paid_at" label="支付时间" width="160" />
           <el-table-column label="操作" width="150" fixed="right">
             <template #default="{ row }">
@@ -1040,7 +1126,7 @@
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div>
             <h3 class="text-base font-semibold">内容安全审核与生产告警巡检</h3>
-            <p class="text-xs text-[#9096A5] mt-0.5">实时监控队列积压、1 小时失败率、死信队列与违规词拦截；支持配置飞书/钉钉/企业微信 HTTPS 告警机器人</p>
+            <p class="text-xs text-[#9096A5] mt-0.5">实时监控队列积压、1 小时失败率、异常未投递任务与违规词拦截；支持配置飞书/钉钉/企业微信群通知机器人</p>
           </div>
           <div class="flex items-center gap-2">
             <el-button size="small" @click="loadTab('logs')">刷新巡检</el-button>
@@ -1120,11 +1206,16 @@
             <p class="text-xs text-[#9096A5] mt-0.5">记录全平台关键业务请求、管理后台操作与响应耗时</p>
           </div>
           <div class="flex items-center gap-2">
-            <el-input v-model="logKeyword" size="small" clearable placeholder="按模块 / 动作 / IP 筛选" style="width: 210px" />
+            <el-input v-model="logKeyword" size="small" clearable placeholder="按操作人 / 模块 / 动作 / IP 筛选" style="width: 230px" />
             <el-button size="small" @click="loadTab('logs')">刷新</el-button>
           </div>
         </div>
         <el-table :data="opLogsPager.paged.value" size="small" stripe>
+          <el-table-column label="操作人" width="120">
+            <template #default="{ row }">
+              {{ row.operator_nickname || row.operator_username || (row.user_id ? `用户#${row.user_id}` : '系统') }}
+            </template>
+          </el-table-column>
           <el-table-column prop="module" label="模块" width="120" />
           <el-table-column prop="action" label="动作" min-width="240" show-overflow-tooltip />
           <el-table-column prop="ip" label="IP" width="125" />
@@ -1155,7 +1246,7 @@
           <el-input v-model="providerForm.api_base_url" placeholder="例如：https://ark.cn-beijing.volces.com/api/v3" />
         </el-form-item>
         <el-form-item label="新 API Key（留空则保留现有加密密钥）">
-          <el-input v-model="providerForm.api_key" type="password" show-password placeholder="输入新的 API Key，保存后服务端 AES-256-GCM 加密" />
+          <el-input v-model="providerForm.api_key" type="password" show-password placeholder="输入新的 API Key，保存后服务端自动加密存储" />
         </el-form-item>
         <div class="grid grid-cols-2 gap-3">
           <el-form-item label="并发限制"><el-input-number v-model="providerForm.max_concurrency" :min="1" :max="100" /></el-form-item>
@@ -1329,7 +1420,7 @@
           </el-form-item>
         </div>
         <el-form-item label="商户密钥（留空不修改）">
-          <el-input v-model="channelForm.secret" type="password" show-password placeholder="保存后服务端 AES-256-GCM 加密存库" />
+          <el-input v-model="channelForm.secret" type="password" show-password placeholder="保存后服务端自动加密存储" />
         </el-form-item>
         <el-form-item label="平台公钥（选填）">
           <el-input v-model="channelForm.public_key" type="textarea" :rows="2" placeholder="可选填写支付宝公钥等" />
@@ -1625,7 +1716,7 @@
     </el-dialog>
 
     <!-- 商家编辑弹窗 -->
-    <el-dialog v-model="tenantEditDialog" title="编辑商家信息与配额" width="540px">
+    <el-dialog v-model="tenantEditDialog" title="编辑商家信息与套餐配额" width="580px">
       <el-form :model="tenantForm" label-position="top">
         <div class="grid grid-cols-2 gap-3">
           <el-form-item label="商家名称"><el-input v-model="tenantForm.name" /></el-form-item>
@@ -1636,12 +1727,28 @@
           <el-form-item label="联系电话"><el-input v-model="tenantForm.contact_phone" /></el-form-item>
           <el-form-item label="联系邮箱"><el-input v-model="tenantForm.contact_email" /></el-form-item>
         </div>
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="当前订阅套餐">
+            <el-select v-model="tenantForm.plan_id" class="w-full" placeholder="选择订阅套餐">
+              <el-option v-for="p in adminPlans" :key="p.id" :label="`${p.name} (¥${p.price_monthly}/月)`" :value="Number(p.id)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="套餐到期日期">
+            <el-date-picker
+              v-model="tenantForm.plan_expire_at"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="选择到期日"
+              class="!w-full"
+            />
+          </el-form-item>
+        </div>
         <div class="grid grid-cols-3 gap-3">
           <el-form-item label="审核状态">
             <el-select v-model="tenantForm.audit_status" class="w-full">
-              <el-option label="已通过 (approved)" value="approved" />
-              <el-option label="待审核 (pending)" value="pending" />
-              <el-option label="已拒绝 (rejected)" value="rejected" />
+              <el-option label="已通过" value="approved" />
+              <el-option label="待审核" value="pending" />
+              <el-option label="已拒绝" value="rejected" />
             </el-select>
           </el-form-item>
           <el-form-item label="最大并发数"><el-input-number v-model="tenantForm.max_concurrency" :min="1" :max="100" class="!w-full" /></el-form-item>
@@ -1654,6 +1761,30 @@
       <template #footer>
         <el-button @click="tenantEditDialog = false">取消</el-button>
         <el-button type="primary" @click="saveTenantEdit">保存商家修改</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 模型配置编辑弹窗 -->
+    <el-dialog v-model="modelEditDialog" :title="`编辑模型配置 - ${modelEditForm.display_name}`" width="480px">
+      <el-form :model="modelEditForm" label-position="top">
+        <el-form-item label="模型显示名称">
+          <el-input v-model="modelEditForm.display_name" />
+        </el-form-item>
+        <div class="grid grid-cols-2 gap-3">
+          <el-form-item label="最大并发限额">
+            <el-input-number v-model="modelEditForm.max_concurrency" :min="1" :max="200" class="!w-full" />
+          </el-form-item>
+          <el-form-item label="请求超时 (秒)">
+            <el-input-number v-model="modelEditForm.timeout_seconds" :min="10" :max="600" class="!w-full" />
+          </el-form-item>
+        </div>
+        <el-form-item label="启用状态">
+          <el-switch v-model="modelEditForm.status" :active-value="1" :inactive-value="0" active-text="启用" inactive-text="停用" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="modelEditDialog = false">取消</el-button>
+        <el-button type="primary" :loading="savingModel" @click="submitModelEdit">保存配置</el-button>
       </template>
     </el-dialog>
 
@@ -1810,7 +1941,174 @@ const groupedPermissions = computed(() => {
 const tenantDetailDrawer = ref(false)
 const tenantDetailData = ref<any>(null)
 const tenantEditDialog = ref(false)
-const tenantForm = reactive<any>({ id: 0, name: '', contact_name: '', contact_phone: '', contact_email: '', industry: '', audit_status: 'approved', max_concurrency: 5, max_members: 5, status: 1 })
+const tenantKeyword = ref('')
+const userKeyword = ref('')
+const taskKeyword = ref('')
+const taskStatusFilter = ref('')
+const dispatchingOutbox = ref(false)
+const orderKeyword = ref('')
+const orderStatusFilter = ref('')
+const modelEditDialog = ref(false)
+const savingModel = ref(false)
+const modelEditForm = reactive<any>({
+  id: 0,
+  provider_id: 1,
+  model_code: '',
+  provider_model_name: '',
+  display_name: '',
+  model_type: 'image_gen',
+  description: '',
+  is_default: 0,
+  max_concurrency: 10,
+  timeout_seconds: 120,
+  weight: 100,
+  status: 1,
+})
+const tenantForm = reactive<any>({
+  id: 0,
+  name: '',
+  contact_name: '',
+  contact_phone: '',
+  contact_email: '',
+  industry: '',
+  plan_id: 1,
+  plan_expire_at: '',
+  audit_status: 'approved',
+  max_concurrency: 5,
+  max_members: 5,
+  status: 1,
+})
+
+function auditStatusLabel(s: string): string {
+  const map: Record<string, string> = { approved: '已通过', pending: '待审核', rejected: '已拒绝' }
+  return map[s] || s || '-'
+}
+
+function modelTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    image_gen: 'AI 图片',
+    video_gen: 'AI 视频',
+    image_vision: '视觉理解',
+    prompt_opt: '文本优化',
+    text: '文本模型',
+  }
+  return map[t] || t
+}
+
+function adminTaskStatusLabel(s: string): string {
+  const map: Record<string, string> = {
+    queued: '排队中',
+    processing: '处理中',
+    succeeded: '已完成',
+    partial_success: '部分成功',
+    failed: '失败',
+    cancelled: '已取消',
+  }
+  return map[s] || s
+}
+
+function adminTaskStatusTag(s: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
+  if (s === 'succeeded') return 'success'
+  if (s === 'failed') return 'danger'
+  if (s === 'partial_success') return 'warning'
+  if (s === 'processing' || s === 'queued') return 'primary'
+  return 'info'
+}
+
+function adminTxTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    recharge: '积分充值',
+    plan_grant: '套餐赠送',
+    register_gift: '注册赠送',
+    gift: '系统赠送',
+    bonus: '活动赠送',
+    checkin: '每日签到',
+    freeze: '任务冻结',
+    task_freeze: '任务冻结',
+    consume: '任务消费',
+    task_settle: '任务消费',
+    task_consume: '任务消费',
+    refund: '失败退款',
+    release: '退还解冻',
+    task_refund: '失败退款',
+    admin_adjust: '平台调整',
+  }
+  return map[t] || t
+}
+
+function paymentChannelLabel(c: string): string {
+  const map: Record<string, string> = {
+    sandbox: '沙箱测试',
+    wechat: '微信支付',
+    alipay: '支付宝',
+    stripe: 'Stripe',
+  }
+  return map[c] || c
+}
+
+function adminOrderStatusLabel(s: string): string {
+  const map: Record<string, string> = {
+    succeeded: '已支付',
+    paid: '已支付',
+    pending: '待支付',
+    refunded: '已退款',
+    failed: '支付失败',
+    cancelled: '已取消',
+  }
+  return map[s] || s
+}
+
+function adminOrderStatusTag(s: string): 'primary' | 'success' | 'warning' | 'danger' | 'info' {
+  if (s === 'succeeded' || s === 'paid') return 'success'
+  if (s === 'pending') return 'warning'
+  if (s === 'failed') return 'danger'
+  return 'info'
+}
+
+function openModelEdit(row: any) {
+  Object.assign(modelEditForm, {
+    id: Number(row.id),
+    provider_id: Number(row.provider_id || 1),
+    model_code: String(row.model_code || ''),
+    provider_model_name: String(row.provider_model_name || ''),
+    display_name: String(row.display_name || ''),
+    model_type: String(row.model_type || 'image_gen'),
+    description: String(row.description || ''),
+    is_default: Number(row.is_default || 0),
+    max_concurrency: Number(row.max_concurrency || 10),
+    timeout_seconds: Number(row.timeout_seconds || 120),
+    weight: Number(row.weight || 100),
+    status: Number(row.status ?? 1),
+  })
+  modelEditDialog.value = true
+}
+
+async function submitModelEdit() {
+  if (!modelEditForm.display_name.trim()) {
+    ElMessage.warning('请填写模型显示名称')
+    return
+  }
+  savingModel.value = true
+  try {
+    await adminApi.saveModel({ ...modelEditForm, display_name: modelEditForm.display_name.trim() })
+    ElMessage.success('模型配置已更新')
+    modelEditDialog.value = false
+    loadTab('models')
+  } finally {
+    savingModel.value = false
+  }
+}
+
+async function handleDispatchOutbox() {
+  dispatchingOutbox.value = true
+  try {
+    await adminApi.dispatchOutbox()
+    ElMessage.success('已触发异常积压任务重试')
+    loadTab('tasks')
+  } finally {
+    dispatchingOutbox.value = false
+  }
+}
 
 const userDetailDrawer = ref(false)
 const userDetailData = ref<any>(null)
@@ -2322,17 +2620,36 @@ const filteredOpLogs = computed(() => {
   if (!kw) return rows
   return rows.filter(
     (r: any) =>
+      String(r.operator_username || '').toLowerCase().includes(kw) ||
+      String(r.operator_nickname || '').toLowerCase().includes(kw) ||
       String(r.module || '').toLowerCase().includes(kw) ||
       String(r.action || '').toLowerCase().includes(kw) ||
       String(r.ip || '').toLowerCase().includes(kw)
   )
 })
 
+const filteredPayments = computed(() => {
+  const rows = ordersData.value.payments || []
+  const kw = orderKeyword.value.trim().toLowerCase()
+  const st = orderStatusFilter.value
+  return rows.filter((r: any) => {
+    if (st) {
+      if (st === 'paid' && !['paid', 'succeeded'].includes(String(r.status))) return false
+      if (st !== 'paid' && String(r.status) !== st) return false
+    }
+    if (kw) {
+      const hay = `${r.order_no || ''} ${r.tenant_name || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+})
+
 const rolesPager = useClientPager(() => rolesData.value.roles || [], 10)
 const callLogsPager = useClientPager(() => modelsData.value.call_logs || [], 10)
 const creditAccountsPager = useClientPager(() => creditsData.value.accounts || [], 10)
 const creditTxPager = useClientPager(() => creditsData.value.transactions || [], 10)
-const paymentsPager = useClientPager(() => ordersData.value.payments || [], 10)
+const paymentsPager = useClientPager(() => filteredPayments.value, 10)
 const invoicesPager = useClientPager(() => adminInvoices.value || [], 10)
 const safetyLogsPager = useClientPager(() => alertsData.value?.safety_audit_logs || [], 10)
 const opLogsPager = useClientPager(() => filteredOpLogs.value, 10)
@@ -2565,7 +2882,11 @@ async function loadTab(name: string | number) {
     renderChart()
   } else if (t === 'tenants') {
     const [res, leads, summary] = await Promise.all([
-      adminApi.tenants({ page: tenantPage.value, page_size: tenantPageSize.value }),
+      adminApi.tenants({
+        page: tenantPage.value,
+        page_size: tenantPageSize.value,
+        keyword: tenantKeyword.value.trim() || undefined,
+      }),
       adminApi.leads(),
       adminApi.leadsSummary().catch(() => null),
     ])
@@ -2574,7 +2895,11 @@ async function loadTab(name: string | number) {
     enterpriseLeads.value = leads || []
     leadSummary.value = summary
   } else if (t === 'users') {
-    const res = await adminApi.users({ page: userPage.value, page_size: userPageSize.value })
+    const res = await adminApi.users({
+      page: userPage.value,
+      page_size: userPageSize.value,
+      keyword: userKeyword.value.trim() || undefined,
+    })
     users.value = res.items || []
     userTotal.value = Number(res.total ?? users.value.length)
     availableRoles.value = res.roles || []
@@ -2588,7 +2913,12 @@ async function loadTab(name: string | number) {
       keyword: adminTemplateKeyword.value.trim() || undefined,
     })
   } else if (t === 'tasks') {
-    const res = await adminApi.tasks({ page: taskPage.value, page_size: taskPageSize.value })
+    const res = await adminApi.tasks({
+      page: taskPage.value,
+      page_size: taskPageSize.value,
+      status: taskStatusFilter.value || undefined,
+      keyword: taskKeyword.value.trim() || undefined,
+    })
     platformTasks.value = res.items || []
     taskTotal.value = Number(res.total ?? platformTasks.value.length)
     queueMonitor.value = res.queue_monitor || queueMonitor.value
@@ -2648,7 +2978,11 @@ async function openTenantDetail(id: number) {
   tenantDetailDrawer.value = true
 }
 
-function openTenantEdit(row: any) {
+async function openTenantEdit(row: any) {
+  if (!adminPlans.value.length) {
+    adminPlans.value = await adminApi.plans().catch(() => [])
+  }
+  const rawExp = String(row.plan_expire_at || '')
   Object.assign(tenantForm, {
     id: row.id,
     name: row.name || '',
@@ -2656,6 +2990,8 @@ function openTenantEdit(row: any) {
     contact_phone: row.contact_phone || '',
     contact_email: row.contact_email || '',
     industry: row.industry || '',
+    plan_id: Number(row.plan_id || 1),
+    plan_expire_at: rawExp ? rawExp.slice(0, 10) : '',
     audit_status: row.audit_status || 'approved',
     max_concurrency: row.max_concurrency || 3,
     max_members: row.max_members || 5,
@@ -2975,20 +3311,22 @@ async function submitPlanEdit() {
   }
 }
 
-function exportFinanceCsv() {
+async function exportFinanceCsv() {
   const token = localStorage.getItem('tide_access_token') || ''
-  fetch('/api/v1/admin/finance/reconcile/export', {
+  const r = await fetch('/api/v1/admin/finance/reconcile/export', {
     headers: { Authorization: `Bearer ${token}` },
   })
-    .then((r) => r.blob())
-    .then((blob) => {
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `tide_finance_reconcile_${Date.now()}.csv`
-      a.click()
-      URL.revokeObjectURL(url)
-    })
+  if (!r.ok) {
+    ElMessage.error('导出财务对账 CSV 失败')
+    return
+  }
+  const blob = await r.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `tide_finance_reconcile_${Date.now()}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 async function runMembershipCheck() {
@@ -3035,7 +3373,7 @@ async function handleTestAlert() {
   testingAlert.value = true
   try {
     await adminApi.testAlert()
-    ElMessage.success('测试告警已成功发送至配置的 Webhook 机器人')
+    ElMessage.success('测试告警已发送至配置的群通知机器人')
   } finally {
     testingAlert.value = false
   }

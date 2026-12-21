@@ -25,20 +25,20 @@ const router = createRouter({
         { path: 'operations/accounts', name: 'OpsAccounts', component: () => import('@/views/operations/OperationsView.vue'), meta: { title: '账号管理' } },
         { path: 'operations/devices', name: 'OpsDevices', component: () => import('@/views/operations/OperationsView.vue'), meta: { title: '设备管理' } },
         { path: 'operations/trends', name: 'OpsTrends', component: () => import('@/views/operations/OperationsView.vue'), meta: { title: '爆款趋势' } },
-        { path: 'admin', redirect: '/admin/dashboard', meta: { requiresAdmin: true } },
-        { path: 'admin/dashboard', name: 'AdminDashboard', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '控制台', requiresAdmin: true, adminTab: 'dashboard' } },
-        { path: 'admin/tenants', name: 'AdminTenants', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '商家管理', requiresAdmin: true, adminTab: 'tenants' } },
-        { path: 'admin/users', name: 'AdminUsers', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '用户管理', requiresAdmin: true, adminTab: 'users' } },
-        { path: 'admin/roles', name: 'AdminRoles', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '角色管理', requiresAdmin: true, adminTab: 'roles' } },
-        { path: 'admin/models', name: 'AdminModels', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '模型管理', requiresAdmin: true, adminTab: 'models' } },
-        { path: 'admin/templates', name: 'AdminTemplates', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '模版管理', requiresAdmin: true, adminTab: 'templates' } },
-        { path: 'admin/tasks', name: 'AdminTasks', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '任务监控', requiresAdmin: true, adminTab: 'tasks' } },
-        { path: 'admin/credits', name: 'AdminCredits', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '积分管理', requiresAdmin: true, adminTab: 'credits' } },
-        { path: 'admin/orders', name: 'AdminOrders', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '订单管理', requiresAdmin: true, adminTab: 'orders' } },
-        { path: 'admin/plans', name: 'AdminPlans', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '套餐管理', requiresAdmin: true, adminTab: 'plans' } },
-        { path: 'admin/payments', name: 'AdminPayments', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '支付管理', requiresAdmin: true, adminTab: 'payments' } },
-        { path: 'admin/settings', name: 'AdminSettings', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '系统设置', requiresAdmin: true, adminTab: 'settings' } },
-        { path: 'admin/logs', name: 'AdminLogs', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '日志管理', requiresAdmin: true, adminTab: 'logs' } },
+        { path: 'admin', name: 'AdminEntry', redirect: '/admin/dashboard', meta: { requiresAdmin: true } },
+        { path: 'admin/dashboard', name: 'AdminDashboard', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '控制台', requiresAdmin: true, adminTab: 'dashboard', adminPermission: 'admin:dashboard:view' } },
+        { path: 'admin/tenants', name: 'AdminTenants', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '商家管理', requiresAdmin: true, adminTab: 'tenants', adminPermission: 'admin:tenant:view' } },
+        { path: 'admin/users', name: 'AdminUsers', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '用户管理', requiresAdmin: true, adminTab: 'users', adminPermission: 'admin:user:view' } },
+        { path: 'admin/roles', name: 'AdminRoles', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '角色管理', requiresAdmin: true, adminTab: 'roles', adminPermission: 'admin:user:view' } },
+        { path: 'admin/models', name: 'AdminModels', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '模型管理', requiresAdmin: true, adminTab: 'models', adminPermission: 'admin:model:view' } },
+        { path: 'admin/templates', name: 'AdminTemplates', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '模版管理', requiresAdmin: true, adminTab: 'templates', adminPermission: 'admin:template:view' } },
+        { path: 'admin/tasks', name: 'AdminTasks', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '任务监控', requiresAdmin: true, adminTab: 'tasks', adminPermission: 'admin:task:view' } },
+        { path: 'admin/credits', name: 'AdminCredits', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '积分管理', requiresAdmin: true, adminTab: 'credits', adminPermission: 'admin:credit:view' } },
+        { path: 'admin/orders', name: 'AdminOrders', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '订单管理', requiresAdmin: true, adminTab: 'orders', adminPermission: 'admin:order:view' } },
+        { path: 'admin/plans', name: 'AdminPlans', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '套餐管理', requiresAdmin: true, adminTab: 'plans', adminPermission: 'admin:order:view' } },
+        { path: 'admin/payments', name: 'AdminPayments', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '支付管理', requiresAdmin: true, adminTab: 'payments', adminPermission: 'admin:order:view' } },
+        { path: 'admin/settings', name: 'AdminSettings', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '系统设置', requiresAdmin: true, adminTab: 'settings', adminPermission: 'admin:system:view' } },
+        { path: 'admin/logs', name: 'AdminLogs', component: () => import('@/views/admin/AdminConsoleView.vue'), meta: { title: '日志管理', requiresAdmin: true, adminTab: 'logs', adminPermission: 'admin:system:view' } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
@@ -65,8 +65,26 @@ router.beforeEach(async (to) => {
   }
   if (authStore.profile?.password_change_required && to.path !== '/change-password') return '/change-password'
   if (to.meta.workspacePermission && !authStore.hasPermission(String(to.meta.workspacePermission))) return '/home'
-  if (to.meta.requiresAdmin && !authStore.isAdmin) {
-    return '/home'
+  if (to.meta.requiresAdmin) {
+    if (!authStore.isAdmin) return '/home'
+    const reqPerm = to.meta.adminPermission ? String(to.meta.adminPermission) : ''
+    if (reqPerm && !authStore.hasPermission(reqPerm)) {
+      const adminFallbacks: Array<{ path: string; perm: string }> = [
+        { path: '/admin/dashboard', perm: 'admin:dashboard:view' },
+        { path: '/admin/tenants', perm: 'admin:tenant:view' },
+        { path: '/admin/users', perm: 'admin:user:view' },
+        { path: '/admin/models', perm: 'admin:model:view' },
+        { path: '/admin/templates', perm: 'admin:template:view' },
+        { path: '/admin/tasks', perm: 'admin:task:view' },
+        { path: '/admin/credits', perm: 'admin:credit:view' },
+        { path: '/admin/orders', perm: 'admin:order:view' },
+        { path: '/admin/logs', perm: 'admin:system:view' },
+        { path: '/admin/settings', perm: 'admin:system:view' },
+      ]
+      const firstAllowed = adminFallbacks.find((x) => authStore.hasPermission(x.perm))
+      if (firstAllowed && firstAllowed.path !== to.path) return firstAllowed.path
+      return '/home'
+    }
   }
   return true
 })

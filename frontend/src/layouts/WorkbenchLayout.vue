@@ -70,10 +70,10 @@
           </router-link>
         </div>
 
-        <div v-if="authStore.isAdmin">
+        <div v-if="authStore.isAdmin && visibleAdminNav.length > 0">
           <div class="px-3 mb-2 text-[11px] font-medium text-[#A0A6B5]">管理</div>
           <router-link
-            v-for="item in adminNav"
+            v-for="item in visibleAdminNav"
             :key="item.path"
             :to="item.path"
             class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition mb-1"
@@ -374,20 +374,24 @@ const spaceNav = [
 ]
 
 const adminNav = [
-  { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis },
-  { path: '/admin/tenants', label: '商家管理', icon: Shop },
-  { path: '/admin/users', label: '用户管理', icon: User },
-  { path: '/admin/roles', label: '角色管理', icon: Key },
-  { path: '/admin/models', label: '模型管理', icon: Cpu },
-  { path: '/admin/templates', label: '模版管理', icon: Collection },
-  { path: '/admin/tasks', label: '任务监控', icon: List },
-  { path: '/admin/credits', label: '积分管理', icon: Coin },
-  { path: '/admin/orders', label: '订单管理', icon: Tickets },
-  { path: '/admin/plans', label: '套餐管理', icon: Present },
-  { path: '/admin/payments', label: '支付管理', icon: Wallet },
-  { path: '/admin/logs', label: '日志管理', icon: Document },
-  { path: '/admin/settings', label: '系统设置', icon: Setting },
+  { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis, permission: 'admin:dashboard:view' },
+  { path: '/admin/tenants', label: '商家管理', icon: Shop, permission: 'admin:tenant:view' },
+  { path: '/admin/users', label: '用户管理', icon: User, permission: 'admin:user:view' },
+  { path: '/admin/roles', label: '角色管理', icon: Key, permission: 'admin:user:view' },
+  { path: '/admin/models', label: '模型管理', icon: Cpu, permission: 'admin:model:view' },
+  { path: '/admin/templates', label: '模版管理', icon: Collection, permission: 'admin:template:view' },
+  { path: '/admin/tasks', label: '任务监控', icon: List, permission: 'admin:task:view' },
+  { path: '/admin/credits', label: '积分管理', icon: Coin, permission: 'admin:credit:view' },
+  { path: '/admin/orders', label: '订单管理', icon: Tickets, permission: 'admin:order:view' },
+  { path: '/admin/plans', label: '套餐管理', icon: Present, permission: 'admin:order:view' },
+  { path: '/admin/payments', label: '支付管理', icon: Wallet, permission: 'admin:order:view' },
+  { path: '/admin/logs', label: '日志管理', icon: Document, permission: 'admin:system:view' },
+  { path: '/admin/settings', label: '系统设置', icon: Setting, permission: 'admin:system:view' },
 ]
+
+const visibleAdminNav = computed(() =>
+  adminNav.filter((item) => !item.permission || authStore.hasPermission(item.permission))
+)
 
 const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创作')
 const shortPlanName = computed(() => {
