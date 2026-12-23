@@ -244,7 +244,7 @@ def run_agent_plan(request_data: Dict[str, Any]) -> Dict[str, Any]:
             f"- **视觉风格与比例**：{entities['style']} / {entities['aspect_ratio']} / {entities['resolution']}\n"
             f"- **建议产出**：{entities['image_count']} 张（推荐模型：{rec_model_name}）\n\n"
             f"### 分镜执行方案\n{slots_desc}\n\n"
-            f"> 提示：当前为规则+OpenCV视觉引擎解析结果；在【管理后台-模型管理】配置文本/视觉大模型 API Key 后将自动启用深度 LLM 营销策划。"
+            "> 提示：当前为基础规则解析结果，如需更深入的智能策划可稍后重试。"
         )
 
     return {
@@ -342,6 +342,7 @@ def run_assist_action(request_data: Dict[str, Any]) -> Dict[str, Any]:
     if action == "trend_insights":
         platform = str(payload.get("platform") or "").strip() or "综合电商平台"
         market = str(payload.get("market") or "").strip() or "东南亚及国内综合市场"
+        market_label = market if market.endswith("市场") else f"{market}市场"
         category_raw = str(payload.get("category") or "").strip()
         category_names = {
             "image_gen": "商品主图",
@@ -502,7 +503,7 @@ def run_assist_action(request_data: Dict[str, Any]) -> Dict[str, Any]:
                 "growth": growth,
                 "scene": f"{market} · {scene}",
                 "recommended_prompt": (
-                    f"{market}市场{platform}{category_label}，采用「{kw}」视觉风格，"
+                    f"{market_label}{platform}{category_label}，采用「{kw}」视觉风格，"
                     f"适配{scene}，{profile['lighting']}，主体居中突出材质细节，预留干净文案空间，8K商业精修"
                 ),
             })
@@ -515,7 +516,7 @@ def run_assist_action(request_data: Dict[str, Any]) -> Dict[str, Any]:
                 "composition": f"主体占比 62% 居中聚焦 + 顶部 18% {platform}核心卖点留白区",
                 "palette": profile["palette"],
                 "recommended_prompt": (
-                    f"{platform} {market}市场爆款{category_label}，{profile['style_kw']}，{profile['lighting']}，"
+                    f"{platform} {market_label}爆款{category_label}，{profile['style_kw']}，{profile['lighting']}，"
                     f"画面比例{profile['ratio']}，商品主体居中占比62%，顶部预留18%干净标题留白，细腻材质质感，商业级光影层次"
                 ),
             },
@@ -540,7 +541,7 @@ def run_assist_action(request_data: Dict[str, Any]) -> Dict[str, Any]:
             "platform": platform,
             "market": market,
             "category": category_label,
-            "disclaimer": "当前展示基于所选平台与市场特征生成的策略基准（在后台配置文本模型密钥后自动升级为大模型实时洞察）。",
+            "disclaimer": "当前展示基于所选平台与市场特征生成的策略基准，供选品与视觉策划参考。",
             "keywords": keywords,
             "visual_analysis": visual_analysis,
         }

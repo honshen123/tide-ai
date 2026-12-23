@@ -682,6 +682,43 @@ class BillingService
     }
 
     /**
+     * 巡检超期仍处于 refunding / processing 状态的退款单（供 ops_cron.sh reconcile 收口告警）
+     */
+    public function reconcileRefundingOrders(int $minAgeMinutes = 5, int $limit = 100): array
+    {
+        $cutoff = date('Y-m-d H:i:s', time() - max(0, $minAgeMinutes) * 60);
+        $rows = Db::name('payment_refund')
+            ->alias('r')
+            ->join('payment_transaction t', 't.order_no = r.order_no')
+            ->whereIn('r.status', ['pending', 'processing'])
+            ->where('r.created_at', '<=', $cutoff)
+            ->field('r.refund_no, r.order_no, r.tenant_id, r.amount, r.status AS refund_status, r.created_at, t.channel, t.status AS tx_status')
+            ->order('r.id', 'asc')
+            ->limit(max(1, min(500, $limit)))
+            ->select()
+            ->toArray();
+
+        $pendingReview = [];
+        foreach ($rows as $row) {
+            $pendingReview[] = [
+                'refund_no'     => (string)$row['refund_no'],
+                'order_no'      => (string)$row['order_no'],
+                'channel'       => (string)$row['channel'],
+                'amount'        => (float)$row['amount'],
+                'refund_status' => (string)$row['refund_status'],
+                'tx_status'     => (string)$row['tx_status'],
+                'created_at'    => (string)$row['created_at'],
+            ];
+        }
+
+        return [
+            'stale_count'    => count($pendingReview),
+            'cutoff'         => $cutoff,
+            'pending_review' => $pendingReview,
+        ];
+    }
+
+    /**
      * P0-002: 主动向支付网关查单并自动补单入账（解决异步回调丢包/延迟）
      */
     public function syncOrderStatus(string $orderNo): array

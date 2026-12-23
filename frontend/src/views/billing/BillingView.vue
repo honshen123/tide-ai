@@ -62,16 +62,17 @@
               <li>• 套餐每月折算 {{ plan.monthly_credits }} 积分</li>
               <li>• 最大并发 {{ plan.max_concurrency }} / 成员 {{ plan.max_team_members }} 人</li>
               <li>• 存储空间 {{ plan.storage_quota_gb }} GB</li>
-              <li v-for="(f, i) in plan.features || []" :key="i">• {{ f }}</li>
+              <li v-for="(f, i) in uniquePlanFeatures(plan)" :key="i">• {{ f }}</li>
             </ul>
           </div>
           <el-button
             class="w-full mt-5 !rounded-xl"
-            :type="plan.code === 'pro' ? 'primary' : 'default'"
+            :type="plan.code === authStore.plan?.code ? 'success' : plan.code === 'pro' ? 'primary' : 'default'"
+            :plain="plan.code === authStore.plan?.code"
             :disabled="Number(plan.price_monthly) === 0 || !selectedChannel"
             @click="buyPlan(plan)"
           >
-            {{ Number(plan.price_monthly) === 0 ? '默认免费版' : '立即订阅 / 升级' }}
+            {{ Number(plan.price_monthly) === 0 ? '默认免费版' : plan.code === authStore.plan?.code ? '当前套餐 / 续费' : '立即订阅 / 升级' }}
           </el-button>
         </div>
       </div>
@@ -138,7 +139,9 @@
         <el-tab-pane label="充值与套餐订单" name="orders">
           <el-table :data="ordersPager.paged.value" size="small" stripe>
             <el-table-column prop="order_no" label="订单号" width="220" />
-            <el-table-column prop="title" label="商品内容" />
+            <el-table-column label="商品内容">
+              <template #default="{ row }">{{ formatOrderTitle(row.title) }}</template>
+            </el-table-column>
             <el-table-column prop="amount" label="金额(¥)" width="100" />
             <el-table-column label="状态" width="105">
               <template #default="{ row }">
@@ -305,6 +308,17 @@ import { useAuthStore } from '@/stores/auth'
 import { useClientPager } from '@/composables/usePager'
 
 const authStore = useAuthStore()
+
+function formatOrderTitle(title: string): string {
+  return String(title || '')
+    .replace(/\s*\(monthly\)\s*/gi, '（月付）')
+    .replace(/\s*\(yearly\)\s*/gi, '（年付）')
+}
+
+function uniquePlanFeatures(plan: any): string[] {
+  const raw: string[] = Array.isArray(plan?.features) ? plan.features : []
+  return raw.filter((f) => !/(积分|存储空间|素材空间|高速存储|资产库|团队成员|企业团队|协作)/.test(String(f)))
+}
 const cycle = ref<'monthly' | 'yearly'>('monthly')
 const activeTab = ref('tx')
 const channels = ref<any[]>([])

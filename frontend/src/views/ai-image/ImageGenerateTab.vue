@@ -150,7 +150,7 @@
         </div>
 
         <div v-if="selectedModel && !selectedModel.is_configured && !selectedModel.is_sandbox" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-          当前模型暂未启用，请联系管理员在后台完成配置；如提交失败，积分将自动退回。
+          当前模型暂未开放，请选择其他可用模型；如生成失败，积分将自动退回。
         </div>
 
         <div class="text-[11.5px] text-[#8C93A4]">
@@ -545,6 +545,8 @@ async function submitGeneration() {
     await authStore.fetchProfile()
     startPolling(res.task.task_no)
     loadHistory()
+  } catch {
+    // 业务拦截（如内容安全审核 422）已由请求拦截器统一提示，此处消化异常避免控制台未捕获报错
   } finally {
     submitting.value = false
   }

@@ -50,7 +50,7 @@
         <el-table-column label="类型 / 模型" width="180">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ typeLabel(row.task_type) }}</el-tag>
-            <div class="text-[11px] text-[#9096A5] mt-1 truncate">{{ row.model_code }}</div>
+            <div class="text-[11px] text-[#9096A5] mt-1 truncate">{{ modelLabel(row.model_code) }}</div>
           </template>
         </el-table-column>
         <el-table-column label="状态与进度" width="175">
@@ -94,7 +94,7 @@
         <div class="p-4 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0] grid grid-cols-2 gap-3 text-xs">
           <div><span class="text-[#9096A5]">任务编号：</span><span class="font-mono">{{ detail.task_no }}</span></div>
           <div><span class="text-[#9096A5]">当前状态：</span><el-tag size="small" :type="statusTag(detail.status)">{{ statusLabel(detail.status) }}</el-tag></div>
-          <div><span class="text-[#9096A5]">使用模型：</span>{{ detail.model_code }}</div>
+          <div><span class="text-[#9096A5]">使用模型：</span>{{ modelLabel(detail.model_code) }}</div>
           <div><span class="text-[#9096A5]">积分明细：</span>冻结 {{ detail.estimated_credits }} / 实扣 {{ detail.actual_credits }} / 退款 {{ detail.refunded_credits }}</div>
           <div class="col-span-2"><span class="text-[#9096A5]">提示词：</span>{{ detail.prompt }}</div>
           <div v-if="detail.error_message" class="col-span-2 text-red-600">错误信息：{{ detail.error_message }}</div>
@@ -165,6 +165,18 @@ import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+
+function modelLabel(code: string): string {
+  const map: Record<string, string> = {
+    'seedream-5.0-pro': 'Seedream 5.0 Pro',
+    'seedream-4.0': 'Seedream 4.0',
+    'openai-image-1': 'GPT Image 1',
+    'video-sora-2': 'OpenAI Sora 2',
+    'video-seedance-pro': 'Seedance 电商视频',
+    'verification-sandbox-image': '联调测试通道',
+  }
+  return map[code] || code || '-'
+}
 
 function txTypeLabel(t: string): string {
   const map: Record<string, string> = {
@@ -258,8 +270,18 @@ async function connectSSE() {
 }
 
 async function openDetail(taskNo: string) {
-  detail.value = await taskApi.detail(taskNo)
-  detailVisible.value = true
+  try {
+    detail.value = await taskApi.detail(taskNo)
+    detailVisible.value = true
+  } catch {
+    const fallback = items.value.find((it) => it.task_no === taskNo)
+    if (fallback) {
+      detail.value = fallback
+      detailVisible.value = true
+    } else {
+      ElMessage.error('暂时无法加载任务详情，请稍后重试')
+    }
+  }
 }
 
 async function retryOne(taskNo: string) {

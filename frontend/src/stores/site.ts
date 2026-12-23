@@ -13,7 +13,8 @@ export const useSiteStore = defineStore('site', () => {
   const shortBrandName = computed(() => {
     const raw = siteName.value.trim()
     if (!raw) return 'TIDE 潮汐 AI'
-    return raw.length > 14 ? raw.slice(0, 14) : raw
+    if (raw.includes('TIDE 潮汐 AI')) return 'TIDE 潮汐 AI'
+    return raw.length > 18 ? raw.slice(0, 18) : raw
   })
 
   const hasCustomLogo = computed(() => {

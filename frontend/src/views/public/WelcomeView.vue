@@ -743,7 +743,7 @@
                 <el-icon :size="14" class="text-[#405CFF]"><Select /></el-icon>
                 <span>专属私有资产库 <strong class="tabular-nums">{{ plan.storage_quota_gb }} GB</strong></span>
               </li>
-              <li v-for="(feat, i) in (plan.features || []).slice(0, 3)" :key="i" class="flex items-center gap-2">
+              <li v-for="(feat, i) in uniquePlanFeatures(plan).slice(0, 3)" :key="i" class="flex items-center gap-2">
                 <el-icon :size="14" class="text-[#405CFF]"><Select /></el-icon>
                 <span>{{ feat }}</span>
               </li>
@@ -1076,6 +1076,11 @@ const activeSection = ref('cases')
 const scrollProgress = ref(0)
 
 const billingCycle = ref<'monthly' | 'yearly'>('monthly')
+
+function uniquePlanFeatures(plan: any): string[] {
+  const raw: string[] = Array.isArray(plan?.features) ? plan.features : []
+  return raw.filter((f) => !/(积分|存储空间|素材空间|高速存储|资产库|团队成员|企业团队|协作|并发)/.test(String(f)))
+}
 const activeShowcase = ref<'apparel' | 'beauty' | 'home'>('apparel')
 const activeRole = ref<'crossborder' | 'factory' | 'brand' | 'agency'>('crossborder')
 const activeFaqCat = ref<'all' | 'billing' | 'visual'>('all')

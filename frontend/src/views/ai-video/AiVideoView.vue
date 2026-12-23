@@ -248,7 +248,7 @@
             v-if="selectedModel && !selectedModel.is_configured"
             class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed"
           >
-            当前视频模型暂未启用，请联系管理员在后台完成配置；如生成失败，积分将自动退回。
+            当前视频模型暂未开放，请选择其他可用模型；如生成失败，积分将自动退回。
           </div>
 
           <div class="text-[11.5px] text-[#8C93A4]">

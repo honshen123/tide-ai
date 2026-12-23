@@ -61,7 +61,7 @@ case "$MODE" in
     ;;
 
   reconcile)
-    log "Reconciling pending payment orders and checking credit ledger integrity..."
+    log "Reconciling pending orders, stale refunding orders, and credit ledger integrity..."
     cd "$ROOT_DIR"
     $COMPOSE_CMD exec -T backend php -r '
       require "vendor/autoload.php";
@@ -69,9 +69,10 @@ case "$MODE" in
       $app->initialize();
       $billing = new \app\service\BillingService();
       $ordersRes = $billing->reconcilePendingOrders(60, 48, 100);
+      $refundsRes = $billing->reconcileRefundingOrders(5, 100);
       $finance = new \app\service\FinanceReconcileService();
       $ledger = $finance->generateReport()["ledger_audit"] ?? [];
-      echo json_encode(["pending_orders" => $ordersRes, "ledger_audit" => $ledger], JSON_UNESCAPED_UNICODE) . PHP_EOL;
+      echo json_encode(["pending_orders" => $ordersRes, "stale_refunds" => $refundsRes, "ledger_audit" => $ledger], JSON_UNESCAPED_UNICODE) . PHP_EOL;
     '
     ;;
 

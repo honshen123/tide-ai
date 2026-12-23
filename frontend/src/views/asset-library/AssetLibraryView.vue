@@ -163,7 +163,7 @@
         </div>
       </div>
 
-      <el-empty v-if="!loading && items.length === 0" description="当前分类暂无素材，请点击右上角上传" />
+      <el-empty v-if="!loading && items.length === 0" :description="filter.trashed ? '回收站暂无已删除素材' : '当前分类暂无素材，请点击右上角上传'" />
 
       <div class="flex justify-end pt-2">
         <el-pagination
