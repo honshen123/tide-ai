@@ -11,6 +11,7 @@ use app\common\SecurityConfig;
 use app\service\payment\AlipayRsa2Gateway;
 use app\service\payment\WechatV3Gateway;
 use think\facade\Db;
+use Throwable;
 
 class BillingService
 {
@@ -336,6 +337,11 @@ class BillingService
             throw new BizException("支付宝回调订单 {$orderNo} 不存在", 40445, 404);
         }
         $rawPayload = (array)($verified['raw_payload'] ?? []);
+        $expectedAppId = trim((string)($channel['app_id'] ?? ''));
+        $callbackAppId = trim((string)($rawPayload['app_id'] ?? ''));
+        if ($expectedAppId !== '' && $callbackAppId !== '' && !hash_equals($expectedAppId, $callbackAppId)) {
+            throw new BizException('支付宝回调 app_id 与当前商户配置不一致，拒绝入账', 42297, 422);
+        }
         if (isset($rawPayload['total_amount']) && StripeCheckoutService::cents((string)$rawPayload['total_amount']) !== StripeCheckoutService::cents((string)$payment['amount'])) {
             throw new BizException('支付宝回调金额与订单金额不一致，拒绝入账', 42296, 422);
         }
@@ -745,106 +751,201 @@ class BillingService
     public function refundPaidOrder(string $orderNo, string $reason, int $adminUserId): array
     {
         $reason = trim($reason) ?: '管理员审核原路退款';
-        $tx = Db::name('payment_transaction')->where('order_no', $orderNo)->order('id', 'desc')->find();
-        if (!$tx) {
-            throw new BizException("订单 {$orderNo} 不存在", 40471, 404);
-        }
-        if (!in_array((string)$tx['status'], ['paid', 'succeeded'], true)) {
-            throw new BizException("仅已支付订单支持退款（当前状态：{$tx['status']}）", 40971, 409);
-        }
-        if (Db::name('payment_refund')->where('order_no', $orderNo)->whereIn('status', ['succeeded', 'processing'])->find()) {
-            throw new BizException('该订单已存在退款记录，禁止重复退款', 40972, 409);
-        }
-
-        $channel = Db::name('payment_channel')->where('code', (string)$tx['channel'])->find();
-        $driver = (string)($channel['driver'] ?? 'sandbox');
-        if ($driver === 'sandbox' && \app\common\SecurityConfig::isProduction()) {
-            throw new BizException('生产环境禁止模拟沙箱退款，请使用真实支付渠道', 42249, 422);
-        }
-        $refundNo = IdGenerator::generate('PRFD');
-        $amount = (float)$tx['amount'];
-
-        // P0-3: 严禁非沙箱驱动绕过网关返回假成功，全部按驱动显式分发
-        $gatewayRes = match ($driver) {
-            'sandbox' => [
-                'refund_no'         => $refundNo,
-                'channel_refund_no' => 'SBX_RFD_' . bin2hex(random_bytes(6)),
-                'status'            => 'succeeded',
-                'raw_payload'       => ['driver' => 'sandbox', 'sandbox' => true],
-            ],
-            'alipay_rsa2' => (new AlipayRsa2Gateway())->refund(
-                [
-                    'order_no'     => $orderNo,
-                    'refund_no'    => $refundNo,
-                    'amount'       => $amount,
-                    'total_amount' => $amount,
-                    'reason'       => $reason,
-                ],
-                $channel,
-                $this->resolveChannelSecret((string)$channel['code'])
-            ),
-            'wechat_v3' => (new WechatV3Gateway())->refund(
-                [
-                    'order_no'     => $orderNo,
-                    'refund_no'    => $refundNo,
-                    'amount'       => $amount,
-                    'total_amount' => $amount,
-                    'reason'       => $reason,
-                ],
-                $channel,
-                $this->resolveChannelSecret((string)$channel['code'])
-            ),
-            'stripe_checkout' => (new StripeCheckoutService())->refund($orderNo, $refundNo, $amount, $reason, $tx),
-            default => throw new BizException("支付渠道驱动 {$driver} 暂不支持原路退款，已拒绝假成功回写", 42248, 422),
-        };
-
         $now = date('Y-m-d H:i:s');
-        return Db::transaction(function () use ($tx, $orderNo, $refundNo, $amount, $reason, $adminUserId, $gatewayRes, $now) {
-            $lockedTx = Db::name('payment_transaction')->where('id', $tx['id'])->lock(true)->find();
-            if (!$lockedTx || !in_array((string)$lockedTx['status'], ['paid', 'succeeded'], true)) {
-                throw new BizException('订单状态已变更，无法重复退款', 40973, 409);
+
+        // P1: 先在事务内加行锁抢占 refunding 状态并持久化唯一 refund_no，严禁并发双退
+        $claim = Db::transaction(function () use ($orderNo, $reason, $now) {
+            $tx = Db::name('payment_transaction')
+                ->where('order_no', $orderNo)
+                ->order('id', 'desc')
+                ->lock(true)
+                ->find();
+            if (!$tx) {
+                throw new BizException("订单 {$orderNo} 不存在", 40471, 404);
+            }
+            if ((string)$tx['status'] === 'refunding') {
+                throw new BizException('该订单退款正在处理中，请勿重复提交', 40972, 409);
+            }
+            if (!in_array((string)$tx['status'], ['paid', 'succeeded'], true)) {
+                throw new BizException("仅已支付订单支持退款（当前状态：{$tx['status']}）", 40971, 409);
+            }
+            if (Db::name('payment_refund')->where('order_no', $orderNo)->whereIn('status', ['pending', 'processing', 'succeeded'])->find()) {
+                throw new BizException('该订单已存在退款记录，禁止重复退款', 40972, 409);
             }
 
-            $tenantId = (int)$lockedTx['tenant_id'];
-            $orderUserId = 0;
+            $channel = Db::name('payment_channel')->where('code', (string)$tx['channel'])->find();
+            $driver = (string)($channel['driver'] ?? 'sandbox');
+            if ($driver === 'sandbox' && SecurityConfig::isProduction()) {
+                throw new BizException('生产环境禁止模拟沙箱退款，请使用真实支付渠道', 42249, 422);
+            }
+
+            $refundNo = IdGenerator::generate('PRFD');
+            $amount = (float)$tx['amount'];
+            $originalStatus = (string)$tx['status'];
 
             Db::name('payment_refund')->insert([
                 'refund_no'    => $refundNo,
-                'payment_no'   => (string)$lockedTx['payment_no'],
+                'payment_no'   => (string)$tx['payment_no'],
                 'order_no'     => $orderNo,
-                'tenant_id'    => $tenantId,
+                'tenant_id'    => (int)$tx['tenant_id'],
                 'amount'       => $amount,
                 'reason'       => mb_substr($reason, 0, 255),
-                'status'       => (string)($gatewayRes['status'] ?? 'succeeded'),
-                'processed_at' => $now,
+                'status'       => 'processing',
+                'processed_at' => null,
                 'created_at'   => $now,
             ]);
 
-            Db::name('payment_transaction')->where('id', $lockedTx['id'])->update([
-                'status'     => 'refunded',
+            Db::name('payment_transaction')->where('id', (int)$tx['id'])->update([
+                'status'     => 'refunding',
                 'updated_at' => $now,
+            ]);
+
+            return [
+                'tx'              => $tx,
+                'channel'         => $channel,
+                'driver'          => $driver,
+                'refund_no'       => $refundNo,
+                'amount'          => $amount,
+                'original_status' => $originalStatus,
+            ];
+        });
+
+        $tx = $claim['tx'];
+        $channel = $claim['channel'];
+        $driver = $claim['driver'];
+        $refundNo = $claim['refund_no'];
+        $amount = $claim['amount'];
+        $originalStatus = $claim['original_status'];
+
+        // P0-3: 在数据库事务外使用已持久化的唯一 refund_no 调外部网关；失败时回滚状态为原已支付状态
+        try {
+            $gatewayRes = match ($driver) {
+                'sandbox' => [
+                    'refund_no'         => $refundNo,
+                    'channel_refund_no' => 'SBX_RFD_' . bin2hex(random_bytes(6)),
+                    'status'            => 'succeeded',
+                    'raw_payload'       => ['driver' => 'sandbox', 'sandbox' => true],
+                ],
+                'alipay_rsa2' => (new AlipayRsa2Gateway())->refund(
+                    [
+                        'order_no'     => $orderNo,
+                        'refund_no'    => $refundNo,
+                        'amount'       => $amount,
+                        'total_amount' => $amount,
+                        'reason'       => $reason,
+                    ],
+                    $channel,
+                    $this->resolveChannelSecret((string)$channel['code'])
+                ),
+                'wechat_v3' => (new WechatV3Gateway())->refund(
+                    [
+                        'order_no'     => $orderNo,
+                        'refund_no'    => $refundNo,
+                        'amount'       => $amount,
+                        'total_amount' => $amount,
+                        'reason'       => $reason,
+                    ],
+                    $channel,
+                    $this->resolveChannelSecret((string)$channel['code'])
+                ),
+                'stripe_checkout' => (new StripeCheckoutService())->refund($orderNo, $refundNo, $amount, $reason, $tx),
+                default => throw new BizException("支付渠道驱动 {$driver} 暂不支持原路退款，已拒绝假成功回写", 42248, 422),
+            };
+        } catch (Throwable $e) {
+            Db::transaction(function () use ($tx, $refundNo, $originalStatus) {
+                $failNow = date('Y-m-d H:i:s');
+                Db::name('payment_refund')->where('refund_no', $refundNo)->update([
+                    'status'       => 'failed',
+                    'processed_at' => $failNow,
+                ]);
+                Db::name('payment_transaction')
+                    ->where('id', (int)$tx['id'])
+                    ->where('status', 'refunding')
+                    ->update([
+                        'status'     => $originalStatus,
+                        'updated_at' => $failNow,
+                    ]);
+            });
+            throw $e;
+        }
+
+        $gatewayStatus = (string)($gatewayRes['status'] ?? 'succeeded');
+        $doneNow = date('Y-m-d H:i:s');
+
+        return Db::transaction(function () use ($tx, $orderNo, $refundNo, $amount, $reason, $adminUserId, $gatewayRes, $gatewayStatus, $doneNow) {
+            $lockedTx = Db::name('payment_transaction')->where('id', (int)$tx['id'])->lock(true)->find();
+            if (!$lockedTx) {
+                throw new BizException('订单记录不存在', 40471, 404);
+            }
+
+            $tenantId = (int)$lockedTx['tenant_id'];
+
+            // P1: 若上游网关返回异步处理中（processing），仅保留退款中状态，严禁提前扣分/降级/冲减营收
+            if ($gatewayStatus !== 'succeeded') {
+                Db::name('payment_refund')->where('refund_no', $refundNo)->update([
+                    'status'       => 'processing',
+                    'processed_at' => null,
+                ]);
+                Db::name('sys_operation_log')->insert([
+                    'tenant_id'       => $tenantId,
+                    'user_id'         => $adminUserId,
+                    'module'          => 'admin_order',
+                    'action'          => 'refund_order_processing',
+                    'http_method'     => 'POST',
+                    'path'            => "/api/v1/admin/orders/{$orderNo}/refund",
+                    'ip'              => '127.0.0.1',
+                    'request_summary' => json_encode([
+                        'order_no' => $orderNo,
+                        'refund_no' => $refundNo,
+                        'amount' => $amount,
+                        'status' => 'processing',
+                        'reason' => $reason,
+                    ], JSON_UNESCAPED_UNICODE),
+                    'response_code'   => 202,
+                    'duration_ms'     => 0,
+                    'created_at'      => $doneNow,
+                ]);
+                return [
+                    'order_no'          => $orderNo,
+                    'refund_no'         => $refundNo,
+                    'channel_refund_no' => (string)($gatewayRes['channel_refund_no'] ?? $refundNo),
+                    'amount'            => $amount,
+                    'deducted_credits'  => 0,
+                    'plan_downgraded'   => false,
+                    'status'            => 'processing',
+                    'message'           => '上游渠道已受理退款，待异步回调确认到账后再执行积分回退与权益降级',
+                ];
+            }
+
+            Db::name('payment_refund')->where('refund_no', $refundNo)->update([
+                'status'       => 'succeeded',
+                'processed_at' => $doneNow,
+            ]);
+
+            Db::name('payment_transaction')->where('id', (int)$lockedTx['id'])->update([
+                'status'     => 'refunded',
+                'updated_at' => $doneNow,
             ]);
 
             $clawbackCredits = 0;
             $planDowngraded = false;
+            $orderUserId = 0;
             if ((string)$lockedTx['order_type'] === 'recharge') {
                 $ord = Db::name('recharge_order')->where('order_no', $orderNo)->lock(true)->find();
-                Db::name('recharge_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
-                // P0-1: 修正字段名为 credits_amount
+                Db::name('recharge_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $doneNow]);
                 $clawbackCredits = (int)($ord['credits_amount'] ?? 0) + (int)($ord['bonus_credits'] ?? 0);
                 $orderUserId = (int)($ord['user_id'] ?? 0);
             } else {
                 $ord = Db::name('membership_order')->where('order_no', $orderNo)->lock(true)->find();
-                Db::name('membership_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $now]);
+                Db::name('membership_order')->where('order_no', $orderNo)->update(['status' => 'refunded', 'updated_at' => $doneNow]);
                 $clawbackCredits = (int)($ord['credits_granted'] ?? 0);
                 $orderUserId = (int)($ord['user_id'] ?? 0);
 
-                // P0-1: 会员单退款回退租户套餐权益（若无其他有效付费会员单则降级回免费版）
                 $otherActiveOrder = Db::name('membership_order')
                     ->where('tenant_id', $tenantId)
                     ->where('status', 'paid')
                     ->where('order_no', '<>', $orderNo)
-                    ->where('expire_at', '>', $now)
+                    ->where('expire_at', '>', $doneNow)
                     ->order('expire_at', 'desc')
                     ->find();
                 if ($otherActiveOrder) {
@@ -861,7 +962,7 @@ class BillingService
                         'storage_quota_bytes' => (int)$fallbackPlan['storage_quota_gb'] * 1024 * 1024 * 1024,
                         'max_concurrency'     => (int)$fallbackPlan['max_concurrency'],
                         'max_members'         => (int)$fallbackPlan['max_team_members'],
-                        'updated_at'          => $now,
+                        'updated_at'          => $doneNow,
                     ]);
                     $planDowngraded = true;
                 }
@@ -872,7 +973,6 @@ class BillingService
                 $acct = Db::name('credit_account')->where('tenant_id', $tenantId)->lock(true)->find();
                 $deduct = min($clawbackCredits, max(0, (int)($acct['available_credits'] ?? 0)));
                 if ($deduct > 0) {
-                    // P0-1: 调用正确方法 CreditService::adminAdjust(tenantId, operatorId, delta, remark)
                     (new CreditService())->adminAdjust(
                         $tenantId,
                         $adminUserId,
@@ -883,14 +983,12 @@ class BillingService
                 }
             }
 
-            // P0-1: 冲减 statistics_daily 对应支付日期的实收营收
             $statDate = !empty($lockedTx['paid_at']) ? substr((string)$lockedTx['paid_at'], 0, 10) : date('Y-m-d');
             Db::execute(
                 'UPDATE statistics_daily SET recharge_revenue = GREATEST(0, recharge_revenue - ?) WHERE stat_date = ?',
                 [$amount, $statDate]
             );
 
-            // 修复 sys_operation_log 实际列名（http_method / request_summary / response_code / duration_ms）
             Db::name('sys_operation_log')->insert([
                 'tenant_id'       => $tenantId,
                 'user_id'         => $adminUserId,
@@ -909,7 +1007,7 @@ class BillingService
                 ], JSON_UNESCAPED_UNICODE),
                 'response_code'   => 200,
                 'duration_ms'     => 0,
-                'created_at'      => $now,
+                'created_at'      => $doneNow,
             ]);
 
             if ($orderUserId > 0) {
@@ -929,7 +1027,7 @@ class BillingService
                 'amount'            => $amount,
                 'deducted_credits'  => $deductedCredits,
                 'plan_downgraded'   => $planDowngraded,
-                'status'            => (string)($gatewayRes['status'] ?? 'succeeded'),
+                'status'            => 'succeeded',
             ];
         });
     }

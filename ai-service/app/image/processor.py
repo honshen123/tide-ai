@@ -146,8 +146,10 @@ def save_image_variants(
     subtask_no: str,
     mime_type: str = "image/png",
     model_code: str = "",
+    embed_metadata: bool = True,
+    add_visible_badge: bool | None = None,
 ) -> Dict[str, Any]:
-    """将生成的原图（注入 AIGC 合规元数据）、1280px 压缩预览图和 360px 缩略图写入共享存储目录"""
+    """将生成的原图（按配置注入 AIGC 合规元数据与可见角标）、1280px 压缩预览图和 360px 缩略图写入共享存储目录"""
     root = Path(settings.STORAGE_LOCAL_ROOT)
     date_prefix = datetime.now().strftime("%Y/%m/%d")
     ext = "jpg" if "jpeg" in mime_type else ("webp" if "webp" in mime_type else "png")
@@ -160,14 +162,20 @@ def save_image_variants(
     preview_key = f"{rel_dir}/{subtask_no}_preview.jpg"
     thumb_key = f"{rel_dir}/{subtask_no}_thumb.jpg"
 
-    labeled_bytes, aigc_meta = embed_aigc_compliance_metadata(
-        image_bytes=image_bytes,
-        mime_type=mime_type,
-        task_no=task_no,
-        subtask_no=subtask_no,
-        model_code=model_code,
-    )
-    aigc_comment = json.dumps(aigc_meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if embed_metadata:
+        labeled_bytes, aigc_meta = embed_aigc_compliance_metadata(
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            task_no=task_no,
+            subtask_no=subtask_no,
+            model_code=model_code,
+            add_visible_badge=add_visible_badge,
+        )
+        aigc_comment = json.dumps(aigc_meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    else:
+        labeled_bytes = image_bytes
+        aigc_meta = {}
+        aigc_comment = b""
 
     (root / orig_key).write_bytes(labeled_bytes)
 
@@ -177,11 +185,11 @@ def save_image_variants(
 
         p_im = rgb.copy()
         p_im.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
-        p_im.save(root / preview_key, format="JPEG", quality=84, optimize=True, comment=aigc_comment)
+        p_im.save(root / preview_key, format="JPEG", quality=84, optimize=True, **({"comment": aigc_comment} if aigc_comment else {}))
 
         t_im = rgb.copy()
         t_im.thumbnail((360, 360), Image.Resampling.LANCZOS)
-        t_im.save(root / thumb_key, format="JPEG", quality=80, optimize=True, comment=aigc_comment)
+        t_im.save(root / thumb_key, format="JPEG", quality=80, optimize=True, **({"comment": aigc_comment} if aigc_comment else {}))
 
     return {
         "storage_key": orig_key,

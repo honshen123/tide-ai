@@ -570,6 +570,8 @@ class TideQueueWorker:
                     subtask_no=subtask_no,
                     mime_type=output.mime_type,
                     model_code=str(model_cfg.get("model_code", "")),
+                    embed_metadata=bool(params.get("aigc_metadata_enabled", True)),
+                    add_visible_badge=bool(params["aigc_visible_watermark"]) if "aigc_visible_watermark" in params else None,
                 )
                 metadata = dict(output.metadata or {})
                 if saved.get("aigc_metadata"):

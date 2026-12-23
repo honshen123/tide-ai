@@ -489,4 +489,55 @@ final class ProductionReadinessTest extends TestCase
         $finance = (new \app\service\FinanceReconcileService())->generateReport();
         $this->assertTrue((bool)($finance['ledger_audit']['healthy'] ?? false), '全平台积分账本必须无漂移');
     }
+
+    public function testModerationWebhookSsrfGuardAndRefundRefundingLock(): void
+    {
+        // 1. 自定义审核 Webhook 必须拒绝非 HTTPS 与私网/回环/元数据 IP（防 SSRF）
+        $badUrls = [
+            'http://example.com/moderate',
+            'https://localhost/moderate',
+            'https://127.0.0.1/moderate',
+            'https://10.0.0.8/moderate',
+            'https://169.254.169.254/latest/meta-data/',
+        ];
+        foreach ($badUrls as $u) {
+            $blocked = false;
+            try {
+                \app\service\ContentSafetyService::assertSafeModerationEndpoint($u);
+            } catch (\app\common\BizException $e) {
+                $blocked = true;
+                $this->assertContains($e->getBizCode(), [42292, 42293]);
+            }
+            $this->assertTrue($blocked, "SSRF 防护未拦截危险地址: {$u}");
+        }
+
+        // 2. 订单已处于 refunding 时并发重复退款必须被 40972 拒绝
+        $suffix = bin2hex(random_bytes(4));
+        $orderNo = 'ORD_LOCK_' . $suffix;
+        $now = date('Y-m-d H:i:s');
+        \think\facade\Db::name('payment_transaction')->insert([
+            'payment_no' => 'PAY_LOCK_' . $suffix,
+            'order_type' => 'recharge',
+            'order_no'   => $orderNo,
+            'tenant_id'  => 1,
+            'channel'    => 'sandbox',
+            'amount'     => 49.00,
+            'status'     => 'refunding',
+            'paid_at'    => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        try {
+            $lockedRejected = false;
+            try {
+                (new \app\service\BillingService())->refundPaidOrder($orderNo, '并发双退测试', 1);
+            } catch (\app\common\BizException $e) {
+                $lockedRejected = true;
+                $this->assertSame(40972, $e->getBizCode());
+            }
+            $this->assertTrue($lockedRejected, 'refunding 状态必须拒绝并发重复退款');
+        } finally {
+            \think\facade\Db::name('payment_transaction')->where('order_no', $orderNo)->delete();
+        }
+    }
 }

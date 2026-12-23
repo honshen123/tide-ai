@@ -206,6 +206,12 @@ class TaskQueueService
             $now = date('Y-m-d H:i:s');
             $cleanParams = $payload;
             unset($cleanParams['api_key']);
+            // 从 system_config 透传 AIGC 合规元数据与可见角标开关至 AI Worker
+            $aigcCfg = Db::name('system_config')
+                ->whereIn('config_key', ['aigc_metadata_enabled', 'aigc_visible_watermark'])
+                ->column('config_value', 'config_key');
+            $cleanParams['aigc_metadata_enabled'] = !in_array(strtolower((string)($aigcCfg['aigc_metadata_enabled'] ?? '1')), ['0', 'false', 'off'], true);
+            $cleanParams['aigc_visible_watermark'] = in_array(strtolower((string)($aigcCfg['aigc_visible_watermark'] ?? '0')), ['1', 'true', 'yes', 'on'], true);
 
             $assetsSnapshot = array_map(fn($a) => [
                 'id'          => (int)$a['id'],

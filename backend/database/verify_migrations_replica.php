@@ -59,7 +59,7 @@ try {
         "VALUES ('FRZ_LEGACY_001', 1, 1, 'TSK_LEGACY_001', 30, 30, 0, 'settled', NOW())"
     );
 
-    // 2. 顺序执行全部增量迁移（V1.1 -> Stage9 -> V1.1.1 -> V1.1.2）
+    // 2. 顺序执行全部增量迁移（V1.1 -> V1.4.3）
     $migrations = [
         "{$base}/migrations/20261215_v11_hardening.sql",
         "{$base}/migrations/20261215_v11_stage9_features.sql",
@@ -72,6 +72,14 @@ try {
         "{$base}/migrations/20261222_v133_safety_alerts.sql",
         "{$base}/migrations/20261223_v134_enterprise_leads.sql",
         "{$base}/migrations/20261224_v135_sora2_video.sql",
+        "{$base}/migrations/20261225_v136_storage_mail_settings.sql",
+        "{$base}/migrations/20261226_v137_storage_per_driver.sql",
+        "{$base}/migrations/20261227_v138_recharge_package.sql",
+        "{$base}/migrations/20261228_v139_admin_create_permissions.sql",
+        "{$base}/migrations/20261229_v140_notice_read_state.sql",
+        "{$base}/migrations/20261230_v141_dedup_and_enrich_templates.sql",
+        "{$base}/migrations/20261231_v142_template_upgrade.sql",
+        "{$base}/migrations/20270101_v143_pricing_safety_aigc_compliance.sql",
     ];
     foreach ($migrations as $mf) {
         $runSql($pdo, $mf);
@@ -99,17 +107,27 @@ try {
     if ((int)$pdo->query("SELECT COUNT(*) FROM visual_brand_profile WHERE name='Migration Canary'")->fetchColumn() !== 1) {
         throw new RuntimeException('Catalog repeat migration damaged existing data');
     }
-    // 4. 在副本中执行 V1.1.2 非破坏性回滚脚本，验证业务数据零丢失
+    // 4. 在副本中执行 V1.1.2 与 V1.4.3 非破坏性回滚脚本，验证业务数据零丢失
     $runSql($pdo, "{$base}/migrations/20261217_v112_release_readiness_rollback.sql");
     $afterRb = (int)$pdo->query("SELECT COUNT(*) FROM credit_freeze WHERE freeze_no='FRZ_LEGACY_001' AND billing_batch_id LIKE 'BAT_LEGACY_%'")->fetchColumn();
     if ($afterRb !== 1) {
         throw new RuntimeException('Rollback damaged legacy credit_freeze data!');
     }
+    $runSql($pdo, "{$base}/migrations/20270101_v143_pricing_safety_aigc_compliance_rollback.sql");
+    $proAfterRb = (int)$pdo->query("SELECT monthly_credits FROM membership_plan WHERE code='pro'")->fetchColumn();
+    if ($proAfterRb !== 8000) {
+        throw new RuntimeException("v143 rollback failed, expected pro monthly_credits=8000, got {$proAfterRb}");
+    }
 
-    // 5. 再次前向应用 V1.1.2 恢复目标状态
+    // 5. 再次前向应用 V1.1.2 与 V1.4.3 恢复目标状态
     $runSql($pdo, "{$base}/migrations/20261217_v112_release_readiness.sql");
+    $runSql($pdo, "{$base}/migrations/20270101_v143_pricing_safety_aigc_compliance.sql");
+    $proAfterReapply = (int)$pdo->query("SELECT monthly_credits FROM membership_plan WHERE code='pro'")->fetchColumn();
+    if ($proAfterReapply !== 6000) {
+        throw new RuntimeException("v143 re-apply failed, expected pro monthly_credits=6000, got {$proAfterReapply}");
+    }
 
-    echo "[P1-021] Replica verification PASSED (legacy backfill={$legacy['billing_batch_id']}, redundant_mysql_outbox=0, idempotent_rerun=OK, non_destructive_rollback=OK)\n";
+    echo "[P1-021] Replica verification PASSED (legacy backfill={$legacy['billing_batch_id']}, redundant_mysql_outbox=0, idempotent_rerun=OK, v112_v143_rollback=OK)\n";
 } finally {
     $pdo->exec("DROP DATABASE IF EXISTS `{$replicaDb}`");
 }

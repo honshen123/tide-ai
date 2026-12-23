@@ -6,6 +6,7 @@ namespace app\service;
 use app\common\BizException;
 use app\common\Crypto;
 use app\common\EnvLoader;
+use app\common\SecurityConfig;
 use GuzzleHttp\Client;
 use think\facade\Db;
 use Throwable;
@@ -124,6 +125,10 @@ class ContentSafetyService
         // 2. 第三方图片审核（aliyun_green / tencent_ims / custom_webhook）
         $provider = $cfg['provider'];
         if ($provider === 'local' || $provider === '') {
+            if (SecurityConfig::isProduction()) {
+                error_log('[TIDE-SECURITY-WARN] 生产环境图片审核仍为 local 模式，建议立即接入 aliyun_green / tencent_ims / custom_webhook');
+                return ['passed' => true, 'provider' => 'local:production_warning', 'labels' => [], 'warning' => '未接入第三方图片审核'];
+            }
             return ['passed' => true, 'provider' => 'local', 'labels' => []];
         }
 
@@ -343,6 +348,53 @@ class ContentSafetyService
     }
 
     /**
+     * 校验第三方自定义图片审核地址，严格防范 SSRF（强制 HTTPS、禁用内网/回环/元数据 IP）
+     */
+    public static function assertSafeModerationEndpoint(string $url): void
+    {
+        $parts = parse_url(trim($url));
+        if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+            throw new BizException('第三方图片审核接口地址格式无效', 42292, 422);
+        }
+        $scheme = strtolower((string)$parts['scheme']);
+        if ($scheme !== 'https') {
+            throw new BizException('第三方图片审核接口必须使用 HTTPS 协议', 42292, 422);
+        }
+        $host = strtolower(trim((string)$parts['host'], '[]'));
+        if ($host === '' || $host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+            throw new BizException('第三方图片审核接口禁止指向本地或内网地址', 42293, 422);
+        }
+
+        $ips = [];
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            $ips[] = $host;
+        } else {
+            $v4 = @gethostbynamel($host);
+            if (is_array($v4)) {
+                $ips = array_merge($ips, $v4);
+            }
+            if (function_exists('dns_get_record')) {
+                $aaaa = @dns_get_record($host, DNS_AAAA);
+                if (is_array($aaaa)) {
+                    foreach ($aaaa as $rec) {
+                        if (!empty($rec['ipv6'])) {
+                            $ips[] = (string)$rec['ipv6'];
+                        }
+                    }
+                }
+            }
+        }
+        if (empty($ips)) {
+            throw new BizException('第三方图片审核接口域名无法解析', 42293, 422);
+        }
+        foreach ($ips as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                throw new BizException('第三方图片审核接口解析到私有或保留网段，已拒绝访问', 42293, 422);
+            }
+        }
+    }
+
+    /**
      * 通用第三方图片审核 Webhook 协议（鉴黄 / 涉暴 / 商标版权侵权）
      */
     private function callCustomWebhookImageModeration(string $filePath, string $originalName, string $scene, array $cfg): array
@@ -350,11 +402,12 @@ class ContentSafetyService
         if ($cfg['endpoint'] === '') {
             throw new \RuntimeException('Custom image moderation endpoint missing');
         }
+        self::assertSafeModerationEndpoint($cfg['endpoint']);
         $headers = ['Content-Type' => 'application/json'];
         if ($cfg['secret_key'] !== '') {
             $headers['Authorization'] = 'Bearer ' . $cfg['secret_key'];
         }
-        $client = new Client(['timeout' => 10, 'http_errors' => false]);
+        $client = new Client(['timeout' => 10, 'http_errors' => false, 'allow_redirects' => false]);
         $resp = $client->post($cfg['endpoint'], [
             'headers' => $headers,
             'json'    => [
