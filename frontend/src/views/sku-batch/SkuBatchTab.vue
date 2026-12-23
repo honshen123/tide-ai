@@ -83,6 +83,14 @@
         </div>
       </div>
 
+      <div
+        v-if="estimatedCredits > 0 && estimatedCredits > (authStore.credits.available_credits || 0)"
+        class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between gap-2"
+      >
+        <span>当前可用积分 {{ authStore.credits.available_credits || 0 }}，本次预计需要 {{ estimatedCredits }} 积分</span>
+        <el-button size="small" type="warning" plain @click="router.push('/billing')">去充值</el-button>
+      </div>
+
       <el-button
         type="primary"
         size="large"
@@ -91,7 +99,7 @@
         :disabled="validationErrors.length > 0"
         @click="submitSkuBatch"
       >
-        批量生成 {{ skus.length }} 个 SKU 图片（自动按 SKU 编码命名）
+        批量生成 {{ skus.length }} 个 SKU 图片{{ estimatedCredits > 0 ? `（预计 ${estimatedCredits} 积分）` : '' }}
       </el-button>
     </div>
 
@@ -132,7 +140,7 @@
             <el-image :src="r.preview_url || r.file_url" :preview-src-list="activeTask.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-44" />
             <div class="p-2.5 flex items-center justify-between text-xs">
               <el-tag size="small">{{ r.sku_code || r.slot_label }}</el-tag>
-              <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF]">下载</a>
+              <button class="text-[#3E5BFF] hover:underline" @click="downloadOne(r)">下载</button>
             </div>
           </div>
         </div>
@@ -146,14 +154,17 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { generationApi, taskApi } from '@/api'
-import { openSignedTaskZip } from '@/api/http'
+import { creditApi, generationApi, taskApi } from '@/api'
+import { openSignedAssetDownload, openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 
 const props = defineProps<{ models: any[] }>()
+const router = useRouter()
 const authStore = useAuthStore()
+const estimatedCredits = ref(0)
 
 const pickerVisible = ref(false)
 const refAssets = ref<any[]>([])
@@ -205,6 +216,33 @@ watch(
   },
   { immediate: true }
 )
+
+watch(
+  () => [modelId.value, skus.value.length],
+  async ([mid, qty]) => {
+    if (!mid || !qty) return
+    try {
+      const est = await creditApi.estimate({
+        model_id: Number(mid),
+        task_type: 'sku_batch',
+        resolution: '1K',
+        quantity: Number(qty),
+      })
+      estimatedCredits.value = Number(est?.total_credits || 0)
+    } catch {
+      estimatedCredits.value = 0
+    }
+  },
+  { immediate: true }
+)
+
+async function downloadOne(r: any) {
+  if (r?.asset_file_id) {
+    await openSignedAssetDownload(Number(r.asset_file_id))
+  } else if (activeTask.value?.task_no) {
+    await openSignedTaskZip(activeTask.value.task_no)
+  }
+}
 
 function tableRowClassName({ rowIndex }: { rowIndex: number }) {
   if (highlightedRow.value === rowIndex) return '!bg-amber-100'

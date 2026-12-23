@@ -10,9 +10,9 @@ SET NAMES utf8mb4;
 -- 1. 套餐方案 (4档)
 INSERT INTO `membership_plan` (`id`, `code`, `name`, `description`, `price_monthly`, `price_yearly`, `duration_days`, `monthly_credits`, `image_quota`, `video_quota`, `max_concurrency`, `max_upload_mb`, `storage_quota_gb`, `max_team_members`, `allowed_models_json`, `features_json`, `sort_order`, `status`) VALUES
 (1, 'free', '免费体验版', '适合个人卖家快速体验 AI 电商视觉创作', 0.00, 0.00, 30, 200, 50, 2, 2, 30, 5, 1, '["seedream-5.0-pro","verification-sandbox-image"]', '["基础AI商品图生成","每日签到领积分","5GB素材空间","单次最多4张参考图"]', 1, 1),
-(2, 'basic', '基础版', '适合成长型电商店铺日常上新与主图制作', 99.00, 990.00, 30, 2000, 500, 20, 4, 30, 20, 3, '["seedream-5.0-pro","seedream-4.0","openai-image-1","verification-sandbox-image"]', '["每月2000积分","商品套图与详情长图","20GB素材空间","最多3名团队成员"]', 2, 1),
-(3, 'pro', '专业版', '适合品牌商家与跨境大卖批量生产高转化素材', 299.00, 2990.00, 30, 8000, 2500, 100, 8, 30, 100, 10, '["seedream-5.0-pro","seedream-4.0","openai-image-1","video-seedance-pro","verification-sandbox-image"]', '["每月8000积分","SKU批量图与爆款复刻","AI Agent智能编排","100GB高速存储","10人协作"]', 3, 1),
-(4, 'enterprise', '企业版', '面向头部品牌与MCN机构，支持高并发与专属模型路由', 999.00, 9990.00, 30, 35000, 15000, 500, 20, 30, 500, 50, '["*"]', '["每月35000积分","专属模型路由与最高并发","500GB企业资产库","50人企业团队","SLA保障"]', 4, 1)
+(2, 'basic', '基础版', '适合成长型电商店铺日常上新与主图制作', 99.00, 990.00, 30, 1800, 500, 20, 4, 30, 20, 3, '["seedream-5.0-pro","seedream-4.0","openai-image-1","verification-sandbox-image"]', '["每月1800积分","商品套图与详情长图","20GB素材空间","最多3名团队成员"]', 2, 1),
+(3, 'pro', '专业版', '适合品牌商家与跨境大卖批量生产高转化素材', 299.00, 2990.00, 30, 6000, 2500, 100, 8, 30, 100, 10, '["seedream-5.0-pro","seedream-4.0","openai-image-1","video-seedance-pro","verification-sandbox-image"]', '["每月6000积分","SKU批量图与爆款复刻","AI Agent智能编排","100GB高速存储","10人协作"]', 3, 1),
+(4, 'enterprise', '企业版', '面向头部品牌与MCN机构，支持高并发与专属模型路由', 999.00, 9990.00, 30, 22000, 15000, 500, 20, 30, 500, 50, '["*"]', '["每月22000积分","专属模型路由与最高并发","500GB企业资产库","50人企业团队","SLA保障"]', 4, 1)
 ON DUPLICATE KEY UPDATE `name`=VALUES(`name`);
 
 -- 2. 初始租户
@@ -97,17 +97,17 @@ INSERT INTO `ai_model` (`id`, `provider_id`, `model_code`, `provider_model_name`
 (7, 4, 'verification-sandbox-image', 'sandbox-render-v1', '沙箱联调测试适配器 (明确标记非真实AI)', 'image_gen', '仅供未配置外部API时验证队列、计费、资产存储与下载闭环，输出图片带有明确测试水印，绝不冒充真实AI生成', '{"resolutions":["1K","2K","4K"],"aspect_ratios":["1:1","3:4","4:3","9:16","16:9"],"max_ref_images":10,"is_sandbox":true}', 0, 1, 20, 30, 10, 99, 1)
 ON DUPLICATE KEY UPDATE `display_name`=VALUES(`display_name`);
 
--- 模型定价 (按模型、任务类型、分辨率动态配置)
+-- 模型定价 (按模型、任务类型、分辨率动态配置，与 v143 毛利基线一致：全套餐×全模型 >= 35%)
 INSERT INTO `ai_model_price` (`model_id`, `task_type`, `resolution`, `credits_per_unit`, `provider_unit_cost`, `platform_fee_rate`, `status`) VALUES
-(1, 'default', '1K', 10, 0.2000, 0.3000, 1),
-(1, 'default', '2K', 16, 0.3200, 0.3000, 1),
-(1, 'default', '4K', 28, 0.5500, 0.3000, 1),
+(1, 'default', '1K', 16, 0.3600, 0.3000, 1),
+(1, 'default', '2K', 28, 0.6600, 0.3000, 1),
+(1, 'default', '4K', 36, 0.6600, 0.3000, 1),
 (2, 'default', '1K', 6, 0.1200, 0.2500, 1),
 (2, 'default', '2K', 10, 0.2000, 0.2500, 1),
 (3, 'default', '1K', 12, 0.2500, 0.3000, 1),
 (3, 'default', '2K', 20, 0.4000, 0.3000, 1),
-(6, 'video_gen', '720p', 60, 1.5000, 0.3000, 1),
-(6, 'video_gen', '1080p', 100, 2.5000, 0.3000, 1),
+(6, 'video_gen', '720p', 68, 1.5000, 0.3000, 1),
+(6, 'video_gen', '1080p', 110, 2.5000, 0.3000, 1),
 (7, 'default', '1K', 5, 0.0000, 0.0000, 1),
 (7, 'default', '2K', 8, 0.0000, 0.0000, 1),
 (7, 'default', '4K', 12, 0.0000, 0.0000, 1)

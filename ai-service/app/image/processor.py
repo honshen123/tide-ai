@@ -1,15 +1,81 @@
 from __future__ import annotations
 
-from datetime import datetime
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, PngImagePlugin
 
 from app.core.config import settings
+
+
+def embed_aigc_compliance_metadata(
+    image_bytes: bytes,
+    mime_type: str,
+    task_no: str,
+    subtask_no: str,
+    model_code: str = "",
+    add_visible_badge: bool | None = None,
+) -> Tuple[bytes, Dict[str, Any]]:
+    """
+    为 AI 生成图片写入符合《人工智能生成合成内容标识办法》（GB 45438-2025）的 AIGC 隐式元数据标识，
+    并支持按配置叠加可见合规角标。
+    """
+    if add_visible_badge is None:
+        add_visible_badge = os.getenv("AIGC_VISIBLE_WATERMARK", "false").lower() in ("1", "true", "yes", "on")
+
+    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    content_hash = hashlib.sha256(image_bytes).hexdigest()[:16]
+    aigc_payload = {
+        "Label": "1",
+        "ContentProducer": "TIDE-AI",
+        "ProduceID": f"{task_no}:{subtask_no}",
+        "ReservedCode1": content_hash,
+        "ContentPropagator": "TIDE-AI",
+        "PropagateID": task_no,
+        "ModelCode": model_code or "tide-aigc",
+        "GeneratedAt": generated_at,
+        "ComplianceStandard": "AIGC-LABEL-2025",
+    }
+    aigc_json = json.dumps(aigc_payload, ensure_ascii=False, separators=(",", ":"))
+
+    ext = "jpg" if "jpeg" in mime_type else ("webp" if "webp" in mime_type else "png")
+    with Image.open(BytesIO(image_bytes)) as im:
+        out_im = im.convert("RGBA" if ext == "png" and im.mode in ("RGBA", "LA", "P") else "RGB")
+        if add_visible_badge:
+            draw = ImageDraw.Draw(out_im)
+            badge_text = "AI Generated · TIDE"
+            bw, bh = 148, 22
+            x0 = max(8, out_im.width - bw - 10)
+            y0 = max(8, out_im.height - bh - 10)
+            draw.rectangle([x0, y0, x0 + bw, y0 + bh], fill=(15, 23, 42))
+            draw.text((x0 + 8, y0 + 5), badge_text, fill=(241, 245, 249))
+
+        buf = BytesIO()
+        if ext == "png":
+            pnginfo = PngImagePlugin.PngInfo()
+            pnginfo.add_text("AIGC", aigc_json)
+            pnginfo.add_text("Software", "TIDE-AI Studio")
+            pnginfo.add_text("Description", f"AIGC:{aigc_json}")
+            out_im.save(buf, format="PNG", pnginfo=pnginfo)
+        elif ext == "webp":
+            exif = out_im.getexif()
+            exif[0x010E] = f"AIGC:{aigc_json}"  # ImageDescription
+            exif[0x0131] = "TIDE-AI Studio"    # Software
+            out_im.save(buf, format="WEBP", quality=92, exif=exif.tobytes())
+        else:
+            exif = out_im.getexif()
+            exif[0x010E] = f"AIGC:{aigc_json}"  # ImageDescription
+            exif[0x0131] = "TIDE-AI Studio"    # Software
+            out_im.save(buf, format="JPEG", quality=92, optimize=True, exif=exif.tobytes(), comment=aigc_json.encode("utf-8"))
+
+    return buf.getvalue(), aigc_payload
 
 
 def analyze_image_cv(image_path: str) -> Dict[str, Any]:
@@ -79,8 +145,11 @@ def save_image_variants(
     task_no: str,
     subtask_no: str,
     mime_type: str = "image/png",
+    model_code: str = "",
+    embed_metadata: bool = True,
+    add_visible_badge: bool | None = None,
 ) -> Dict[str, Any]:
-    """将生成的原图、1280px 压缩预览图和 360px 缩略图写入共享存储目录"""
+    """将生成的原图（按配置注入 AIGC 合规元数据与可见角标）、1280px 压缩预览图和 360px 缩略图写入共享存储目录"""
     root = Path(settings.STORAGE_LOCAL_ROOT)
     date_prefix = datetime.now().strftime("%Y/%m/%d")
     ext = "jpg" if "jpeg" in mime_type else ("webp" if "webp" in mime_type else "png")
@@ -93,19 +162,34 @@ def save_image_variants(
     preview_key = f"{rel_dir}/{subtask_no}_preview.jpg"
     thumb_key = f"{rel_dir}/{subtask_no}_thumb.jpg"
 
-    (root / orig_key).write_bytes(image_bytes)
+    if embed_metadata:
+        labeled_bytes, aigc_meta = embed_aigc_compliance_metadata(
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            task_no=task_no,
+            subtask_no=subtask_no,
+            model_code=model_code,
+            add_visible_badge=add_visible_badge,
+        )
+        aigc_comment = json.dumps(aigc_meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    else:
+        labeled_bytes = image_bytes
+        aigc_meta = {}
+        aigc_comment = b""
 
-    with Image.open(BytesIO(image_bytes)) as im:
+    (root / orig_key).write_bytes(labeled_bytes)
+
+    with Image.open(BytesIO(labeled_bytes)) as im:
         w, h = im.size
         rgb = im.convert("RGB")
 
         p_im = rgb.copy()
         p_im.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
-        p_im.save(root / preview_key, format="JPEG", quality=84, optimize=True)
+        p_im.save(root / preview_key, format="JPEG", quality=84, optimize=True, **({"comment": aigc_comment} if aigc_comment else {}))
 
         t_im = rgb.copy()
         t_im.thumbnail((360, 360), Image.Resampling.LANCZOS)
-        t_im.save(root / thumb_key, format="JPEG", quality=80, optimize=True)
+        t_im.save(root / thumb_key, format="JPEG", quality=80, optimize=True, **({"comment": aigc_comment} if aigc_comment else {}))
 
     return {
         "storage_key": orig_key,
@@ -114,6 +198,7 @@ def save_image_variants(
         "width": w,
         "height": h,
         "mime_type": mime_type,
+        "aigc_metadata": aigc_meta,
     }
 
 

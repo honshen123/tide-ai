@@ -29,13 +29,13 @@
         :class="isSelected(item.id) ? 'border-[#405CFF] ring-2 ring-[#405CFF]/20' : 'border-[#E8EAF0] hover:border-[#405CFF]/50'"
         @click="toggle(item)"
       >
-        <img :src="item.thumbnail_url || item.file_url" :alt="item.original_name" class="w-full h-32 object-cover bg-slate-50" />
+        <div class="w-full h-32 bg-slate-50"><PrivateAssetImage :asset-id="item.id" :alt="item.original_name" fit="cover" /></div>
         <div class="p-2 text-xs truncate text-[#20232B] bg-white">{{ item.original_name }}</div>
         <div
           v-if="isSelected(item.id)"
-          class="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#405CFF] text-white text-xs flex items-center justify-center font-bold shadow"
+          class="absolute top-2 right-2 w-6 h-6 rounded-full bg-[#405CFF] text-white flex items-center justify-center shadow"
         >
-          ✓
+          <TideIcon name="check" :size="13" :stroke-width="2.2" />
         </div>
       </div>
     </div>
@@ -58,6 +58,8 @@
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { assetApi } from '@/api'
+import TideIcon from '@/components/TideIcon.vue'
+import PrivateAssetImage from '@/components/PrivateAssetImage.vue'
 
 const props = withDefaults(defineProps<{ modelValue: boolean; maxSelect?: number; defaultCategory?: string }>(), {
   maxSelect: 4,

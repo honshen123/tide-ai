@@ -27,7 +27,12 @@ class SecurityConfig
             'APP_KEY'                 => (string)EnvLoader::get('APP_KEY', ''),
             'JWT_SECRET'              => (string)EnvLoader::get('JWT_SECRET', ''),
             'INTERNAL_SERVICE_SECRET' => ServiceAuth::activeSecret(),
+            'DB_PASSWORD' => (string)EnvLoader::get('DB_PASSWORD', ''),
+            'REDIS_PASSWORD' => (string)EnvLoader::get('REDIS_PASSWORD', ''),
         ];
+        if (EnvLoader::get('DB_USERNAME', 'root') === 'root') {
+            throw new BizException('Production requires a dedicated DB application user', 50097, 500);
+        }
         foreach ($required as $name => $val) {
             if (strlen(trim($val)) < 32) {
                 throw new BizException("生产安全错误：环境变量 {$name} 未配置或长度不足 32 位", 50095, 500);

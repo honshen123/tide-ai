@@ -2,9 +2,16 @@
   <div class="min-h-screen flex bg-[#F4F5F9] text-[#20232B]">
     <!-- 左侧固定导航栏（还原 TIDE 参考截图：柔和灰底 + 实心品牌蓝选中胶囊 + 底部账号积分栏） -->
     <aside class="w-[216px] shrink-0 bg-[#F4F5F9] flex flex-col fixed inset-y-0 left-0 z-30 select-none">
-      <!-- TIDE 品牌 Logo -->
+      <!-- 品牌 Logo -->
       <div class="h-16 px-5 flex items-center cursor-pointer" @click="router.push('/home')">
-        <span class="text-[24px] font-black tracking-tight text-[#3E5BFF]">TIDE</span>
+        <img
+          v-if="siteStore.hasCustomLogo"
+          :src="siteStore.siteLogo"
+          :alt="siteStore.siteName"
+          class="max-h-8 max-w-[160px] object-contain"
+          @error="siteStore.logoFailed = true"
+        />
+        <span v-else class="text-[24px] font-black tracking-tight text-[#3E5BFF]">TIDE</span>
       </div>
 
       <!-- 导航分组 -->
@@ -63,10 +70,10 @@
           </router-link>
         </div>
 
-        <div v-if="authStore.isAdmin">
+        <div v-if="authStore.isAdmin && visibleAdminNav.length > 0">
           <div class="px-3 mb-2 text-[11px] font-medium text-[#A0A6B5]">管理</div>
           <router-link
-            v-for="item in adminNav"
+            v-for="item in visibleAdminNav"
             :key="item.path"
             :to="item.path"
             class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition mb-1"
@@ -82,8 +89,25 @@
         </div>
       </nav>
 
-      <!-- 底部用户与积分信息栏（对齐参考截图左下角） -->
-      <div class="p-3 border-t border-[#E6E8F0]">
+      <!-- 底部用户与套餐信息栏（左下角） -->
+      <div class="p-3 border-t border-[#E6E8F0] space-y-2">
+        <!-- 商家身份显示当前套餐与到期时间 -->
+        <div
+          v-if="!authStore.isAdmin && authStore.profile"
+          class="rounded-xl bg-white border border-[#E6E8F0] hover:border-[#3E5BFF]/50 px-3 py-2.5 cursor-pointer transition"
+          @click="router.push('/billing')"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-[#1A1D24] truncate">{{ planDisplayName }}</span>
+            <span class="text-[11px] font-medium text-[#3E5BFF] shrink-0">
+              {{ authStore.plan?.code === 'free' ? '升级' : '续费' }}
+            </span>
+          </div>
+          <div class="text-[11px] mt-1 truncate" :class="planExpireClass">
+            {{ planExpireText }}
+          </div>
+        </div>
+
         <el-dropdown trigger="click" placement="top-start" class="w-full" @command="onUserCommand">
           <div class="w-full flex items-center justify-between px-2 py-2 rounded-xl hover:bg-white/80 cursor-pointer transition">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -143,34 +167,133 @@
               class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF1FF] text-[#3E5BFF] text-xs font-semibold cursor-pointer hover:bg-[#E2E7FF] transition"
               @click="router.push('/billing')"
             >
-              <span>⚡ {{ authStore.credits.available_credits }} 积分</span>
+              <TideIcon name="bolt" :size="13" />
+              <span>{{ authStore.credits.available_credits }} 积分</span>
               <span v-if="authStore.credits.frozen_credits > 0" class="text-[11px] opacity-75">
                 (冻结 {{ authStore.credits.frozen_credits }})
               </span>
             </div>
 
-            <el-popover placement="bottom-end" :width="340" trigger="click" @show="loadNotices">
+            <el-popover
+              placement="bottom-end"
+              :width="400"
+              trigger="click"
+              :popper-style="{
+                padding: '0',
+                borderRadius: '16px',
+                overflow: 'hidden',
+                border: '1px solid #ECEEF4',
+                boxShadow: '0 16px 40px rgba(15, 23, 42, 0.12)',
+              }"
+              @show="loadNotices"
+            >
               <template #reference>
                 <el-badge :value="authStore.profile?.unread_notices || 0" :hidden="!authStore.profile?.unread_notices">
                   <el-button circle size="small" :icon="Bell" />
                 </el-badge>
               </template>
-              <div class="space-y-2 max-h-80 overflow-y-auto">
-                <div class="font-semibold text-sm pb-2 border-b border-[#E8EAF0]">消息通知</div>
-                <div v-if="notices.length === 0" class="text-xs text-[#9096A5] py-4 text-center">暂无系统消息</div>
-                <div
-                  v-for="n in notices"
-                  :key="n.id"
-                  class="p-2.5 rounded-lg border text-xs cursor-pointer transition"
-                  :class="n.is_read ? 'border-[#E8EAF0] bg-white' : 'border-[#3E5BFF]/30 bg-[#F5F7FF]'"
-                  @click="readNotice(n)"
-                >
-                  <div class="font-medium text-[#20232B] flex justify-between">
-                    <span>{{ n.title }}</span>
-                    <span v-if="!n.is_read" class="text-[#3E5BFF]">未读</span>
+
+              <div class="bg-white">
+                <!-- 顶部标题栏 + 筛选切换 -->
+                <div class="px-4 pt-3.5 pb-2.5 border-b border-[#F0F2F7] space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                      <span class="text-[14px] font-semibold text-[#1A1D24]">消息通知</span>
+                      <span
+                        v-if="unreadNoticeCount > 0"
+                        class="px-2 py-0.5 rounded-full bg-[#EEF1FF] text-[#3E5BFF] text-[11px] font-medium"
+                      >
+                        {{ unreadNoticeCount }} 未读
+                      </span>
+                    </div>
+                    <button
+                      v-if="unreadNoticeCount > 0"
+                      type="button"
+                      class="text-xs font-medium text-[#3E5BFF] hover:text-[#2B47E8] disabled:opacity-50 transition"
+                      :disabled="markingAllRead"
+                      @click="readAllNotices"
+                    >
+                      {{ markingAllRead ? '处理中...' : '全部已读' }}
+                    </button>
                   </div>
-                  <div class="text-[#666E80] mt-1 leading-relaxed">{{ n.content }}</div>
-                  <div class="text-[10px] text-[#9096A5] mt-1">{{ n.created_at }}</div>
+
+                  <div class="flex items-center gap-4 text-xs">
+                    <button
+                      type="button"
+                      class="pb-1 border-b-2 transition"
+                      :class="
+                        noticeFilter === 'all'
+                          ? 'border-[#3E5BFF] text-[#1A1D24] font-semibold'
+                          : 'border-transparent text-[#8C93A4] hover:text-[#4B5262]'
+                      "
+                      @click="noticeFilter = 'all'"
+                    >
+                      全部消息 ({{ notices.length }})
+                    </button>
+                    <button
+                      type="button"
+                      class="pb-1 border-b-2 transition"
+                      :class="
+                        noticeFilter === 'unread'
+                          ? 'border-[#3E5BFF] text-[#1A1D24] font-semibold'
+                          : 'border-transparent text-[#8C93A4] hover:text-[#4B5262]'
+                      "
+                      @click="noticeFilter = 'unread'"
+                    >
+                      未读 ({{ unreadNoticeCount }})
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 消息列表区 -->
+                <div class="max-h-[380px] overflow-y-auto divide-y divide-[#F2F4F8]">
+                  <div v-if="filteredNotices.length === 0" class="py-10 px-6 flex flex-col items-center justify-center text-center">
+                    <div class="w-11 h-11 rounded-full bg-[#F5F7FA] text-[#9096A5] flex items-center justify-center mb-2.5">
+                      <el-icon :size="18"><Bell /></el-icon>
+                    </div>
+                    <div class="text-[13px] font-medium text-[#4B5262]">
+                      {{ noticeFilter === 'unread' ? '没有未读消息' : '暂无消息通知' }}
+                    </div>
+                    <div class="text-[11.5px] text-[#9AA1B2] mt-1">
+                      订单变动、积分入账及创作任务提醒将在此展示
+                    </div>
+                  </div>
+
+                  <div
+                    v-for="n in filteredNotices"
+                    :key="n.id"
+                    class="px-4 py-3.5 flex items-start gap-3 cursor-pointer transition"
+                    :class="n.is_read ? 'bg-white hover:bg-[#FAFBFD]' : 'bg-[#F8FAFF] hover:bg-[#F2F6FF]'"
+                    @click="readNotice(n)"
+                  >
+                    <div
+                      class="w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5"
+                      :class="noticeIconStyle(n.notice_type)"
+                    >
+                      <el-icon :size="15"><component :is="noticeIconComponent(n.notice_type)" /></el-icon>
+                    </div>
+
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center justify-between gap-2">
+                        <span
+                          class="text-[13px] truncate"
+                          :class="n.is_read ? 'font-medium text-[#4B5262]' : 'font-semibold text-[#1A1D24]'"
+                        >
+                          {{ n.title }}
+                        </span>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <span class="text-[11px] text-[#9AA1B2]">{{ formatNoticeTime(n.created_at) }}</span>
+                          <span v-if="!n.is_read" class="w-1.5 h-1.5 rounded-full bg-[#3E5BFF]" />
+                        </div>
+                      </div>
+                      <p class="text-[12px] text-[#666E80] mt-1 leading-[1.6] line-clamp-3">
+                        {{ n.content }}
+                      </p>
+                      <div class="mt-1.5 text-[11px] text-[#9AA1B2]">
+                        {{ noticeTypeLabel(n.notice_type) }}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </el-popover>
@@ -186,7 +309,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -194,37 +317,49 @@ import {
   Bell,
   Calendar,
   Coin,
+  Collection,
   Cpu,
   CreditCard,
   DataAnalysis,
+  Document,
   FolderOpened,
-  HomeFilled,
+  House,
+  Key,
   List,
   Monitor,
-  PictureFilled,
+  Picture,
+  Present,
   Setting,
   Shop,
   Tickets,
   TrendCharts,
   User,
-  UserFilled,
-  VideoCameraFilled,
+  VideoCamera,
   Wallet,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
+import { useSiteStore } from '@/stores/site'
 import { authApi } from '@/api'
+import TideIcon from '@/components/TideIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const siteStore = useSiteStore()
 const checkingIn = ref(false)
 const notices = ref<any[]>([])
+const noticeFilter = ref<'all' | 'unread'>('all')
+const markingAllRead = ref(false)
+const unreadNoticeCount = computed(() => notices.value.filter((n) => !n.is_read).length)
+const filteredNotices = computed(() =>
+  noticeFilter.value === 'unread' ? notices.value.filter((n) => !n.is_read) : notices.value
+)
 
 const workspaceNav = [
-  { path: '/home', label: '首页', icon: HomeFilled },
+  { path: '/home', label: '首页', icon: House },
   { path: '/tasks', label: '发布任务', icon: Calendar },
-  { path: '/ai-video', label: 'AI 视频', icon: VideoCameraFilled },
-  { path: '/ai-image', label: 'AI 图片', icon: PictureFilled },
+  { path: '/ai-video', label: 'AI 视频', icon: VideoCamera },
+  { path: '/ai-image', label: 'AI 图片', icon: Picture },
 ]
 
 const opsNav = [
@@ -239,21 +374,58 @@ const spaceNav = [
 ]
 
 const adminNav = [
-  { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis },
-  { path: '/admin/tenants', label: '商家管理', icon: Shop },
-  { path: '/admin/users', label: '用户管理', icon: UserFilled },
-  { path: '/admin/models', label: '模型管理', icon: Cpu },
-  { path: '/admin/tasks', label: '任务监控', icon: List },
-  { path: '/admin/credits', label: '积分管理', icon: Coin },
-  { path: '/admin/orders', label: '订单管理', icon: Tickets },
-  { path: '/admin/payments', label: '支付配置', icon: Wallet },
-  { path: '/admin/settings', label: '系统设置', icon: Setting },
+  { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis, permission: 'admin:dashboard:view' },
+  { path: '/admin/tenants', label: '商家管理', icon: Shop, permission: 'admin:tenant:view' },
+  { path: '/admin/users', label: '用户管理', icon: User, permission: 'admin:user:view' },
+  { path: '/admin/roles', label: '角色管理', icon: Key, permission: 'admin:user:view' },
+  { path: '/admin/models', label: '模型管理', icon: Cpu, permission: 'admin:model:view' },
+  { path: '/admin/templates', label: '模版管理', icon: Collection, permission: 'admin:template:view' },
+  { path: '/admin/tasks', label: '任务监控', icon: List, permission: 'admin:task:view' },
+  { path: '/admin/credits', label: '积分管理', icon: Coin, permission: 'admin:credit:view' },
+  { path: '/admin/orders', label: '订单管理', icon: Tickets, permission: 'admin:order:view' },
+  { path: '/admin/plans', label: '套餐管理', icon: Present, permission: 'admin:order:view' },
+  { path: '/admin/payments', label: '支付管理', icon: Wallet, permission: 'admin:order:view' },
+  { path: '/admin/logs', label: '日志管理', icon: Document, permission: 'admin:system:view' },
+  { path: '/admin/settings', label: '系统设置', icon: Setting, permission: 'admin:system:view' },
 ]
+
+const visibleAdminNav = computed(() =>
+  adminNav.filter((item) => !item.permission || authStore.hasPermission(item.permission))
+)
 
 const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创作')
 const shortPlanName = computed(() => {
   const n = authStore.plan?.name || '轻享'
   return n.replace('体验版', '').replace('版', '') || '轻享'
+})
+
+const planDisplayName = computed(() => authStore.plan?.name || '免费体验版')
+
+const planExpireMeta = computed(() => {
+  const raw = String(authStore.tenant?.plan_expire_at || '').trim()
+  if (!raw) {
+    return { text: '长期有效', status: 'normal' as const }
+  }
+  const dateOnly = raw.slice(0, 10)
+  const expireTs = new Date(raw.replace(' ', 'T')).getTime()
+  if (Number.isNaN(expireTs)) {
+    return { text: `到期：${dateOnly}`, status: 'normal' as const }
+  }
+  const diffDays = Math.ceil((expireTs - Date.now()) / 86400000)
+  if (diffDays < 0) {
+    return { text: `已到期：${dateOnly}`, status: 'expired' as const }
+  }
+  if (diffDays <= 7) {
+    return { text: `即将到期：${dateOnly}`, status: 'warning' as const }
+  }
+  return { text: `到期：${dateOnly}`, status: 'normal' as const }
+})
+
+const planExpireText = computed(() => planExpireMeta.value.text)
+const planExpireClass = computed(() => {
+  if (planExpireMeta.value.status === 'expired') return 'text-red-500 font-medium'
+  if (planExpireMeta.value.status === 'warning') return 'text-amber-600 font-medium'
+  return 'text-[#8C93A4]'
 })
 
 function isActive(path: string) {
@@ -271,8 +443,53 @@ async function handleCheckin() {
   }
 }
 
+function noticeTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    task: '任务进度',
+    billing: '账单与积分',
+    security: '安全提醒',
+    system: '系统消息',
+  }
+  return map[t] || '系统消息'
+}
+
+function noticeIconComponent(t: string) {
+  if (t === 'billing') return Coin
+  if (t === 'task') return Picture
+  if (t === 'security') return Key
+  return Bell
+}
+
+function noticeIconStyle(t: string): string {
+  if (t === 'billing') return 'bg-[#ECFDF5] text-[#059669]'
+  if (t === 'task') return 'bg-[#EEF1FF] text-[#3E5BFF]'
+  if (t === 'security') return 'bg-[#FEF3C7] text-[#D97706]'
+  return 'bg-[#F2F4F8] text-[#5B6275]'
+}
+
+function formatNoticeTime(raw?: string): string {
+  if (!raw) return ''
+  const dt = new Date(String(raw).replace(' ', 'T'))
+  if (Number.isNaN(dt.getTime())) return String(raw)
+  const diffSec = Math.floor((Date.now() - dt.getTime()) / 1000)
+  if (diffSec < 60 && diffSec >= 0) return '刚刚'
+  if (diffSec < 3600 && diffSec >= 0) return `${Math.floor(diffSec / 60)} 分钟前`
+  const now = new Date()
+  const hh = String(dt.getHours()).padStart(2, '0')
+  const mm = String(dt.getMinutes()).padStart(2, '0')
+  if (dt.getFullYear() === now.getFullYear() && dt.getMonth() === now.getMonth() && dt.getDate() === now.getDate()) {
+    return `今天 ${hh}:${mm}`
+  }
+  const mo = String(dt.getMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getDate()).padStart(2, '0')
+  return `${mo}-${dd} ${hh}:${mm}`
+}
+
 async function loadNotices() {
   notices.value = await authApi.notices()
+  if (authStore.profile) {
+    authStore.profile.unread_notices = notices.value.filter((n) => !n.is_read).length
+  }
 }
 
 async function readNotice(n: any) {
@@ -283,17 +500,41 @@ async function readNotice(n: any) {
   }
 }
 
+async function readAllNotices() {
+  markingAllRead.value = true
+  try {
+    await authApi.markAllNoticesRead()
+    for (const n of notices.value) n.is_read = 1
+    if (authStore.profile) {
+      authStore.profile.unread_notices = 0
+    }
+    await authStore.fetchProfile()
+    ElMessage.success('已全部标记为已读')
+  } finally {
+    markingAllRead.value = false
+  }
+}
+
+watch(
+  () => authStore.user?.id,
+  () => {
+    notices.value = []
+  }
+)
+
 async function onUserCommand(cmd: string) {
   if (cmd === 'checkin') await handleCheckin()
   else if (cmd === 'billing') router.push('/billing')
   else if (cmd === 'admin') router.push('/admin')
   else if (cmd === 'logout') {
+    notices.value = []
     await authStore.logout()
     router.push('/login')
   }
 }
 
 onMounted(() => {
+  siteStore.load()
   if (!authStore.profile) authStore.fetchProfile()
 })
 </script>

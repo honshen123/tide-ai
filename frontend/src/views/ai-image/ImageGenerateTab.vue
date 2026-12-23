@@ -1,13 +1,13 @@
 <template>
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-    <!-- 左侧主创作卡片（高保真还原参考截图1：商品素材上传区 + 提示词描述 + 模型与1K·1:1·1双胶囊 + 生成图片⚡积分按钮） -->
+    <!-- 左侧主创作卡片（高保真还原参考截图1：商品素材上传区 + 提示词描述 + 模型与1K·1:1·1双胶囊 + 生成图片积分按钮） -->
     <div class="lg:col-span-6 space-y-5">
       <div class="bg-white rounded-2xl border border-[#ECEEF4] p-6 space-y-5 shadow-[0_2px_10px_rgba(32,35,43,0.02)]">
         <!-- 1. 商品素材 -->
         <div>
           <div class="flex items-center justify-between mb-3">
             <div class="flex items-center gap-2 text-[14.5px] font-semibold text-[#1A1D24]">
-              <el-icon :size="16"><Picture /></el-icon>
+              <TideIcon name="image" :size="16" />
               <span>商品素材</span>
             </div>
             <span v-if="refAssets.length > 0" class="text-xs text-[#9096A5]">{{ refAssets.length }} / 4</span>
@@ -21,7 +21,9 @@
             @drop.prevent="onDrop"
           >
             <input ref="fileInput" type="file" accept=".png,.jpg,.jpeg,.webp" multiple class="hidden" @change="onFileChange" />
-            <el-icon :size="30" class="text-[#20232B] mb-2"><UploadFilled /></el-icon>
+            <div class="flex justify-center mb-2 text-[#20232B]">
+              <TideIcon name="upload-cloud" :size="30" :stroke-width="1.6" />
+            </div>
             <div class="text-xs text-[#8C93A4] mb-4">图片最多 4 张，单张不超过 30M</div>
             <div class="flex items-center justify-center gap-3">
               <button
@@ -34,7 +36,7 @@
                 class="px-4 py-2 rounded-xl bg-white border border-[#E5E8F0] hover:border-[#3E5BFF] text-xs font-medium text-[#20232B] shadow-2xs transition flex items-center gap-1.5"
                 @click="pickerVisible = true"
               >
-                <el-icon><FolderOpened /></el-icon>
+                <TideIcon name="folder-open" :size="14" />
                 <span>从资产库选择</span>
               </button>
             </div>
@@ -55,7 +57,8 @@
         <div>
           <div class="flex items-center justify-between mb-2.5">
             <div class="flex items-center gap-2 text-[14.5px] font-semibold text-[#1A1D24]">
-              <span>≡ 提示词描述</span>
+              <TideIcon name="align-left" :size="16" />
+              <span>提示词描述</span>
               <span class="text-red-500">*</span>
             </div>
             <button
@@ -63,7 +66,8 @@
               :disabled="optimizing"
               @click="optimizePrompt"
             >
-              <span>✦ {{ optimizing ? '优化中...' : 'AI 提示词优化' }}</span>
+              <TideIcon name="sparkles" :size="13" />
+              <span>{{ optimizing ? '优化中...' : 'AI 提示词优化' }}</span>
             </button>
           </div>
           <textarea
@@ -72,6 +76,28 @@
             placeholder="描述生成图片的内容，可使用 @ 指定素材图"
             class="w-full rounded-2xl border border-[#E5E8F0] focus:border-[#3E5BFF] outline-none p-3.5 text-[13.5px] leading-relaxed text-[#20232B] placeholder:text-[#A3AAB9] resize-none transition"
           />
+
+          <!-- 模版变量快捷替换条（仅当提示词包含 {{变量}} 时出现） -->
+          <div
+            v-if="promptVariables.length > 0"
+            class="mt-2.5 p-3 rounded-xl bg-[#F5F7FF] border border-[#DCE3FF] space-y-2"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-[#3E5BFF]">模版变量快捷替换</span>
+              <el-button size="small" type="primary" @click="applyPromptVariables">一键替换</el-button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <el-input
+                v-for="v in promptVariables"
+                :key="v"
+                v-model="variableValues[v]"
+                size="small"
+                :placeholder="`输入 ${v}`"
+              >
+                <template #prepend>{{ v }}</template>
+              </el-input>
+            </div>
+          </div>
         </div>
 
         <!-- 3. 双胶囊参数选择行：模型 + 1K·1:1·1 -->
@@ -80,9 +106,9 @@
             <el-option v-for="m in models" :key="m.id" :label="m.display_name" :value="m.id">
               <div class="flex items-center justify-between w-full gap-2">
                 <span class="truncate">{{ m.display_name }}</span>
-                <el-tag v-if="m.is_sandbox" size="small" type="warning">测试沙箱</el-tag>
+                <el-tag v-if="m.is_sandbox" size="small" type="warning">测试模式</el-tag>
                 <el-tag v-else-if="m.is_configured" size="small" type="success">已就绪</el-tag>
-                <el-tag v-else size="small" type="info">待配置Key</el-tag>
+                <el-tag v-else size="small" type="info">暂未开放</el-tag>
               </div>
             </el-option>
           </el-select>
@@ -91,7 +117,7 @@
             <template #reference>
               <button class="w-full h-10 px-4 rounded-xl border border-[#E5E8F0] hover:border-[#3E5BFF] bg-white flex items-center justify-between text-[13.5px] text-[#20232B] transition">
                 <span class="font-medium">{{ form.resolution }} · {{ form.aspect_ratio }} · {{ form.count }}</span>
-                <span class="text-[#9096A5] text-xs">⌄</span>
+                <TideIcon name="chevron-down" :size="14" class="text-[#9096A5]" />
               </button>
             </template>
             <div class="space-y-3.5 text-xs">
@@ -124,7 +150,7 @@
         </div>
 
         <div v-if="selectedModel && !selectedModel.is_configured && !selectedModel.is_sandbox" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-          提示：{{ selectedModel.display_name }} 尚未配置 API Key，提交后会返回明确配置错误并全额退还冻结积分；联调测试可切换为「沙箱联调测试适配器」。
+          当前模型暂未开放，请选择其他可用模型；如生成失败，积分将自动退回。
         </div>
 
         <div class="text-[11.5px] text-[#8C93A4]">
@@ -144,7 +170,10 @@
           @click="submitGeneration"
         >
           <span>{{ submitting ? '正在提交任务...' : '生成图片' }}</span>
-          <span class="text-xs opacity-90">⚡ {{ estimateInfo?.total_credits ?? 10 }}积分</span>
+          <span class="inline-flex items-center gap-1 text-xs opacity-90">
+            <TideIcon name="bolt" :size="13" />
+            <span>{{ estimateInfo?.total_credits ?? 10 }}积分</span>
+          </span>
         </button>
       </div>
     </div>
@@ -193,11 +222,12 @@
                 fit="cover"
                 class="w-full h-56 bg-slate-50"
               />
-              <el-tag v-if="res.is_sandbox_output" size="small" type="warning" class="absolute top-2 left-2">沙箱输出</el-tag>
+              <el-tag v-if="res.is_sandbox_output" size="small" type="warning" class="absolute top-2 left-2">测试样例</el-tag>
             </div>
             <div class="p-2.5 flex items-center justify-between text-xs gap-2">
               <span class="text-[#5B6275] truncate">{{ res.width }}×{{ res.height }}</span>
               <div class="flex items-center gap-2 shrink-0">
+                <button class="text-emerald-600 hover:underline" @click="openTextEditor(res)">文字排版</button>
                 <button class="text-[#3E5BFF] hover:underline" @click="openInpaint(res)">局部重绘</button>
                 <button class="text-amber-600 hover:underline" @click="regenSingleImage(res)">单张重绘</button>
                 <a :href="res.file_url" target="_blank" download class="text-[#3E5BFF] font-medium">下载</a>
@@ -226,33 +256,20 @@
               历史 ({{ historyList.length }})
             </button>
           </div>
-          <div v-if="bottomTab === 'templates'" class="flex items-center gap-4 text-xs">
-            <span class="font-semibold text-[#1A1D24] border-b-2 border-[#1A1D24] pb-1">精选模版</span>
-            <span class="text-[#9096A5]">商品卖点</span>
-          </div>
         </div>
 
-        <div v-if="bottomTab === 'templates'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div
-            v-for="tpl in templates"
-            :key="tpl.id"
-            class="p-4 rounded-2xl border border-[#ECEEF4] hover:border-[#3E5BFF] cursor-pointer transition bg-[#FAFBFD] flex flex-col justify-between"
-            @click="applyTemplate(tpl)"
-          >
-            <div>
-              <div class="flex items-center justify-between gap-2 mb-1.5">
-                <span class="font-semibold text-sm text-[#1A1D24]">{{ tpl.title }}</span>
-                <span class="text-[11px] px-2 py-0.5 rounded-full bg-white border border-[#E5E8F0] text-[#5B6275]">{{ tpl.style_tag }}</span>
-              </div>
-              <p class="text-xs text-[#6D7485] line-clamp-3 leading-relaxed">{{ tpl.prompt_content }}</p>
-            </div>
-            <div class="text-[11px] text-[#3E5BFF] font-medium mt-3">使用此模版 →</div>
-          </div>
+        <div v-if="bottomTab === 'templates'">
+          <StudioTemplateGallery
+            category="image_gen"
+            :current-prompt="form.prompt"
+            :current-params="{ aspect_ratio: form.aspect_ratio, resolution: form.resolution }"
+            @apply="applyTemplate"
+          />
         </div>
 
-        <div v-else>
+        <div v-else class="space-y-3">
           <div class="grid grid-cols-2 gap-3">
-            <div v-for="item in historyList" :key="item.task_no" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white flex flex-col">
+            <div v-for="item in historyPager.paged.value" :key="item.task_no" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white flex flex-col">
               <div class="h-36 bg-[#F5F6F9] flex items-center justify-center relative overflow-hidden">
                 <img
                   v-if="item.results?.[0]"
@@ -276,6 +293,16 @@
             </div>
           </div>
           <el-empty v-if="historyList.length === 0" description="暂无生成历史" />
+          <div v-if="historyPager.total.value > 6" class="flex justify-end pt-1">
+            <el-pagination
+              v-model:current-page="historyPager.page.value"
+              v-model:page-size="historyPager.pageSize.value"
+              :page-sizes="[6, 12, 24]"
+              :total="historyPager.total.value"
+              layout="total, prev, pager, next"
+              small
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -296,36 +323,21 @@
       </div>
     </el-dialog>
 
-    <!-- 交互式 Canvas 局部重绘弹窗 -->
-    <el-dialog v-model="inpaintVisible" title="局部重绘（涂抹需要重绘的区域）" width="660px" destroy-on-close>
-      <div class="space-y-3">
-        <div class="flex items-center justify-between text-xs">
-          <div class="flex items-center gap-2">
-            <span>画笔大小：</span>
-            <el-slider v-model="brushSize" :min="8" :max="50" style="width: 140px" />
-          </div>
-          <el-button size="small" plain @click="clearMask">清空蒙版</el-button>
-        </div>
-        <div class="relative border rounded-xl overflow-hidden bg-[#F5F6F9] flex justify-center">
-          <img v-if="inpaintTarget" :src="inpaintTarget.preview_url || inpaintTarget.file_url" class="max-h-[360px] block select-none pointer-events-none" />
-          <canvas
-            ref="maskCanvasRef"
-            width="480"
-            height="360"
-            class="absolute inset-0 m-auto cursor-crosshair"
-            @mousedown="startDraw"
-            @mousemove="onDraw"
-            @mouseup="drawingMask = false"
-            @mouseleave="drawingMask = false"
-          />
-        </div>
-        <el-input v-model="inpaintPrompt" placeholder="描述涂抹区域要替换为的新内容（例如：将背景替换为柔和阳光大理石展台）" />
-      </div>
-      <template #footer>
-        <el-button @click="inpaintVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submittingInpaint" @click="submitInpaint">提交局部重绘任务</el-button>
-      </template>
-    </el-dialog>
+    <!-- 交互式 Canvas 局部重绘组件（支持画笔/橡皮擦/撤销/反选/自然分辨率黑白蒙版导出） -->
+    <CanvasInpaintMaskEditor
+      v-model="inpaintVisible"
+      :asset-id="inpaintTarget?.asset_file_id"
+      :image-url="inpaintTarget?.preview_url || inpaintTarget?.file_url"
+      :submitting="submittingInpaint"
+      @submit="submitInpaint"
+    />
+
+    <!-- 在线文字图层排版编辑器 -->
+    <DetailTextLayerEditor
+      v-model="textEditorVisible"
+      :asset-id="textEditorTarget?.asset_file_id"
+      :image-url="textEditorTarget?.preview_url || textEditorTarget?.file_url"
+    />
 
     <!-- 历史版本抽屉（支持版本回溯恢复与跨版本对比） -->
     <el-drawer v-model="versionDrawer" title="创作历史版本记录" size="420px">
@@ -365,12 +377,17 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { FolderOpened, Picture, UploadFilled } from '@element-plus/icons-vue'
 import { assetApi, creditApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
+import CanvasInpaintMaskEditor from '@/components/CanvasInpaintMaskEditor.vue'
+import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
+import StudioTemplateGallery from '@/components/StudioTemplateGallery.vue'
+import TideIcon from '@/components/TideIcon.vue'
+import { useClientPager } from '@/composables/usePager'
 
 const props = defineProps<{ models: any[] }>()
 const authStore = useAuthStore()
@@ -387,16 +404,41 @@ const refAssets = ref<any[]>([])
 const estimateInfo = ref<any>(null)
 const activeTask = ref<any>(null)
 const historyList = ref<any[]>([])
-const templates = ref<any[]>([])
+const historyPager = useClientPager(historyList, 6)
+const variableValues = reactive<Record<string, string>>({})
+const promptVariables = computed<string[]>(() => {
+  const matches = form.prompt.matchAll(/\{\{\s*([^{}\s][^{}]{0,24})\s*\}\}/g)
+  const set = new Set<string>()
+  for (const m of matches) {
+    if (m[1]) set.add(m[1].trim())
+  }
+  return Array.from(set)
+})
+
+function applyPromptVariables() {
+  let next = form.prompt
+  let replaced = 0
+  for (const key of promptVariables.value) {
+    const val = (variableValues[key] || '').trim()
+    if (!val) continue
+    const re = new RegExp(`\\{\\{\\s*${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\}\\}`, 'g')
+    next = next.replace(re, val)
+    replaced++
+  }
+  if (replaced === 0) {
+    ElMessage.warning('请先填写至少一个变量内容')
+    return
+  }
+  form.prompt = next
+  ElMessage.success('已替换模版变量')
+}
 const compareVisible = ref(false)
 const versionDrawer = ref(false)
 const inpaintVisible = ref(false)
 const inpaintTarget = ref<any>(null)
-const inpaintPrompt = ref('')
-const brushSize = ref(24)
-const drawingMask = ref(false)
 const submittingInpaint = ref(false)
-const maskCanvasRef = ref<HTMLCanvasElement>()
+const textEditorVisible = ref(false)
+const textEditorTarget = ref<any>(null)
 let pollTimer: any = null
 
 const form = reactive({
@@ -499,10 +541,12 @@ async function submitGeneration() {
       quality: form.quality,
     })
     activeTask.value = res.task
-    ElMessage.success('任务已提交异步队列')
+    ElMessage.success('生成任务已提交，正在处理中')
     await authStore.fetchProfile()
     startPolling(res.task.task_no)
     loadHistory()
+  } catch {
+    // 业务拦截（如内容安全审核 422）已由请求拦截器统一提示，此处消化异常避免控制台未捕获报错
   } finally {
     submitting.value = false
   }
@@ -542,8 +586,12 @@ async function retryHistory(taskNo: string) {
 }
 
 function applyTemplate(tpl: any) {
-  form.prompt = tpl.prompt_content
+  form.prompt = tpl.prompt_content || ''
   if (tpl.default_params?.aspect_ratio) form.aspect_ratio = tpl.default_params.aspect_ratio
+  if (tpl.default_params?.resolution && supportedResolutions.value.includes(tpl.default_params.resolution)) {
+    form.resolution = tpl.default_params.resolution
+    refreshEstimate()
+  }
   ElMessage.success(`已应用模版：${tpl.title}`)
 }
 
@@ -561,56 +609,24 @@ async function regenSingleImage(resItem: any) {
 
 function openInpaint(resItem: any) {
   inpaintTarget.value = resItem
-  inpaintPrompt.value = ''
   inpaintVisible.value = true
 }
 
-function startDraw(e: MouseEvent) {
-  drawingMask.value = true
-  onDraw(e)
+function openTextEditor(resItem: any) {
+  textEditorTarget.value = resItem
+  textEditorVisible.value = true
 }
 
-function onDraw(e: MouseEvent) {
-  if (!drawingMask.value || !maskCanvasRef.value) return
-  const ctx = maskCanvasRef.value.getContext('2d')
-  if (!ctx) return
-  const rect = maskCanvasRef.value.getBoundingClientRect()
-  const x = e.clientX - rect.left
-  const y = e.clientY - rect.top
-  ctx.fillStyle = 'rgba(255, 64, 92, 0.45)'
-  ctx.beginPath()
-  ctx.arc(x, y, brushSize.value / 2, 0, Math.PI * 2)
-  ctx.fill()
-}
-
-function clearMask() {
-  const ctx = maskCanvasRef.value?.getContext('2d')
-  if (ctx && maskCanvasRef.value) ctx.clearRect(0, 0, maskCanvasRef.value.width, maskCanvasRef.value.height)
-}
-
-async function submitInpaint() {
-  if (!inpaintPrompt.value.trim()) {
-    ElMessage.warning('请描述涂抹区域的局部重绘内容')
-    return
-  }
+async function submitInpaint(payload: { maskFile: File; prompt: string }) {
   submittingInpaint.value = true
   try {
-    // 将 Canvas 涂抹蒙版真实导出为 PNG 并上传至租户资产库
-    let maskAssetId: number | undefined
-    if (maskCanvasRef.value) {
-      const blob = await new Promise<Blob | null>((resolve) => maskCanvasRef.value!.toBlob(resolve, 'image/png'))
-      if (blob) {
-        const maskFile = new File([blob], `inpaint_mask_${Date.now()}.png`, { type: 'image/png' })
-        const uploadedMask = await assetApi.upload(maskFile, 'upload')
-        maskAssetId = uploadedMask.id
-      }
-    }
+    const uploadedMask = await assetApi.upload(payload.maskFile, 'upload')
     const res = await generationApi.image({
       model_id: form.model_id,
-      title: `[局部重绘] ${inpaintPrompt.value.slice(0, 24)}`,
-      prompt: `基于原图进行局部重绘，仅修改指定蒙版区域：${inpaintPrompt.value}，保持未涂抹区域商品主体完全一致`,
+      title: `[局部重绘] ${payload.prompt.slice(0, 24)}`,
+      prompt: `基于原图进行局部重绘，仅修改指定蒙版区域：${payload.prompt}，保持未涂抹区域商品主体完全一致`,
       input_asset_ids: inpaintTarget.value?.asset_file_id ? [inpaintTarget.value.asset_file_id] : [],
-      mask_asset_id: maskAssetId,
+      mask_asset_id: uploadedMask.id,
       resolution: form.resolution,
       aspect_ratio: form.aspect_ratio,
       count: 1,
@@ -619,7 +635,7 @@ async function submitInpaint() {
     inpaintVisible.value = false
     activeTask.value = res.task
     startPolling(res.task.task_no)
-    ElMessage.success('局部重绘任务（含蒙版文件）已提交队列')
+    ElMessage.success('局部重绘任务（含高清蒙版文件）已提交队列')
     await authStore.fetchProfile()
   } finally {
     submittingInpaint.value = false
@@ -658,9 +674,13 @@ function statusTagType(s: string) {
   return 'primary'
 }
 
+const route = useRoute()
+
 onMounted(async () => {
+  if (typeof route.query.prompt === 'string' && route.query.prompt.trim()) {
+    form.prompt = route.query.prompt.trim()
+  }
   loadHistory()
-  templates.value = await generationApi.templates('image_gen')
 })
 
 onBeforeUnmount(() => {

@@ -22,7 +22,13 @@
           </el-select>
           <el-button @click="loadTasks">刷新</el-button>
           <el-tag size="small" :type="sseConnected ? 'success' : 'info'" effect="plain">
-            {{ sseConnected ? '● SSE 实时推送已连接' : '○ 自动同步' }}
+            <span class="inline-flex items-center gap-1.5">
+              <span
+                class="inline-block w-1.5 h-1.5 rounded-full"
+                :class="sseConnected ? 'bg-emerald-500' : 'border border-slate-400'"
+              />
+              <span>{{ sseConnected ? '实时同步中' : '自动同步' }}</span>
+            </span>
           </el-tag>
         </div>
 
@@ -44,7 +50,7 @@
         <el-table-column label="类型 / 模型" width="180">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ typeLabel(row.task_type) }}</el-tag>
-            <div class="text-[11px] text-[#9096A5] mt-1 truncate">{{ row.model_code }}</div>
+            <div class="text-[11px] text-[#9096A5] mt-1 truncate">{{ modelLabel(row.model_code) }}</div>
           </template>
         </el-table-column>
         <el-table-column label="状态与进度" width="175">
@@ -82,13 +88,13 @@
       </div>
     </div>
 
-    <!-- 任务详情抽屉（含子任务拆分、结果预览、执行日志与积分流水） -->
-    <el-drawer v-model="detailVisible" title="任务执行详情与积分审计" size="640px">
+    <!-- 任务详情抽屉（含子任务拆分、结果预览、执行日志与积分明细） -->
+    <el-drawer v-model="detailVisible" title="任务详情与积分明细" size="640px">
       <div v-if="detail" class="space-y-5">
         <div class="p-4 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0] grid grid-cols-2 gap-3 text-xs">
           <div><span class="text-[#9096A5]">任务编号：</span><span class="font-mono">{{ detail.task_no }}</span></div>
           <div><span class="text-[#9096A5]">当前状态：</span><el-tag size="small" :type="statusTag(detail.status)">{{ statusLabel(detail.status) }}</el-tag></div>
-          <div><span class="text-[#9096A5]">使用模型：</span>{{ detail.model_code }}</div>
+          <div><span class="text-[#9096A5]">使用模型：</span>{{ modelLabel(detail.model_code) }}</div>
           <div><span class="text-[#9096A5]">积分明细：</span>冻结 {{ detail.estimated_credits }} / 实扣 {{ detail.actual_credits }} / 退款 {{ detail.refunded_credits }}</div>
           <div class="col-span-2"><span class="text-[#9096A5]">提示词：</span>{{ detail.prompt }}</div>
           <div v-if="detail.error_message" class="col-span-2 text-red-600">错误信息：{{ detail.error_message }}</div>
@@ -102,7 +108,10 @@
           <div class="grid grid-cols-3 gap-2.5">
             <div v-for="r in detail.results" :key="r.id" class="rounded-lg border overflow-hidden">
               <el-image :src="r.thumbnail_url || r.file_url" :preview-src-list="detail.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-32" />
-              <div class="p-1.5 text-[11px] truncate text-center">{{ r.slot_label }}</div>
+              <div class="p-1.5 text-[11px] flex items-center justify-between gap-1">
+                <span class="truncate">{{ r.slot_label }}</span>
+                <button class="text-[#3E5BFF] hover:underline shrink-0" @click="openTextEditor(r)">排版</button>
+              </div>
             </div>
           </div>
         </div>
@@ -111,16 +120,24 @@
           <h4 class="text-sm font-semibold mb-2">子任务拆分状态 ({{ detail.subtasks?.length || 0 }})</h4>
           <el-table :data="detail.subtasks || []" size="small" border>
             <el-table-column prop="slot_label" label="槽位/SKU" width="130" />
-            <el-table-column prop="status" label="状态" width="95" />
+            <el-table-column label="状态" width="95">
+              <template #default="{ row }">
+                <el-tag size="small" :type="statusTag(row.status)">{{ statusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="unit_credits" label="积分" width="60" />
             <el-table-column prop="error_message" label="备注/错误" show-overflow-tooltip />
           </el-table>
         </div>
 
         <div>
-          <h4 class="text-sm font-semibold mb-2">关联积分流水</h4>
+          <h4 class="text-sm font-semibold mb-2">关联积分明细</h4>
           <el-table :data="detail.credit_transactions || []" size="small" border>
-            <el-table-column prop="tx_type" label="类型" width="95" />
+            <el-table-column label="类型" width="105">
+              <template #default="{ row }">
+                <el-tag size="small" effect="plain">{{ txTypeLabel(row.tx_type) }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="amount" label="变动" width="75" />
             <el-table-column prop="balance_after" label="可用余额" width="85" />
             <el-table-column prop="remark" label="说明" show-overflow-tooltip />
@@ -128,6 +145,12 @@
         </div>
       </div>
     </el-drawer>
+
+    <DetailTextLayerEditor
+      v-model="textEditorVisible"
+      :asset-id="textEditorTarget?.asset_file_id"
+      :image-url="textEditorTarget?.preview_url || textEditorTarget?.file_url"
+    />
   </div>
 </template>
 
@@ -138,9 +161,41 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+
+function modelLabel(code: string): string {
+  const map: Record<string, string> = {
+    'seedream-5.0-pro': 'Seedream 5.0 Pro',
+    'seedream-4.0': 'Seedream 4.0',
+    'openai-image-1': 'GPT Image 1',
+    'video-sora-2': 'OpenAI Sora 2',
+    'video-seedance-pro': 'Seedance 电商视频',
+    'verification-sandbox-image': '联调测试通道',
+  }
+  return map[code] || code || '-'
+}
+
+function txTypeLabel(t: string): string {
+  const map: Record<string, string> = {
+    freeze: '任务冻结',
+    task_freeze: '任务冻结',
+    consume: '任务消费',
+    task_settle: '任务消费',
+    task_consume: '任务消费',
+    refund: '失败退款',
+    release: '退还解冻',
+    task_refund: '失败退款',
+    recharge: '积分充值',
+    plan_grant: '套餐赠送',
+    register_gift: '注册赠送',
+    checkin: '每日签到',
+    admin_adjust: '平台调整',
+  }
+  return map[t] || t
+}
 
 const loading = ref(false)
 const items = ref<any[]>([])
@@ -149,7 +204,14 @@ const page = ref(1)
 const selectedNos = ref<string[]>([])
 const detailVisible = ref(false)
 const detail = ref<any>(null)
+const textEditorVisible = ref(false)
+const textEditorTarget = ref<any>(null)
 const sseConnected = ref(false)
+
+function openTextEditor(r: any) {
+  textEditorTarget.value = r
+  textEditorVisible.value = true
+}
 let es: EventSource | null = null
 
 const filter = reactive({ keyword: '', task_type: '', status: '' })
@@ -208,8 +270,18 @@ async function connectSSE() {
 }
 
 async function openDetail(taskNo: string) {
-  detail.value = await taskApi.detail(taskNo)
-  detailVisible.value = true
+  try {
+    detail.value = await taskApi.detail(taskNo)
+    detailVisible.value = true
+  } catch {
+    const fallback = items.value.find((it) => it.task_no === taskNo)
+    if (fallback) {
+      detail.value = fallback
+      detailVisible.value = true
+    } else {
+      ElMessage.error('暂时无法加载任务详情，请稍后重试')
+    }
+  }
 }
 
 async function retryOne(taskNo: string) {

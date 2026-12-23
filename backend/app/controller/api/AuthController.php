@@ -23,6 +23,65 @@ class AuthController
         return ApiResponse::success($data, '注册成功', 201);
     }
 
+    public function sendCode(Request $request): Response
+    {
+        $service = new AuthService();
+        $data = $service->sendVerificationCode(
+            (string)$request->post('email', ''),
+            (string)$request->post('purpose', 'register'),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($data, '验证码已发送');
+    }
+
+    public function resetPassword(Request $request): Response
+    {
+        $service = new AuthService();
+        $data = $service->resetPassword(
+            (string)$request->post('email', ''),
+            (string)$request->post('verify_code', ''),
+            (string)$request->post('new_password', ''),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($data, '密码已重置，请使用新密码登录');
+    }
+
+    public function legalDocuments(): Response
+    {
+        return ApiResponse::success((new AuthService())->legalDocuments());
+    }
+
+    /**
+     * 公开站点基础品牌配置（仅白名单字段：平台名称、标语、品牌 Logo、注册开关）
+     */
+    public function siteConfig(): Response
+    {
+        $rows = Db::name('system_config')
+            ->whereIn('config_key', ['site_name', 'site_slogan', 'site_logo', 'allow_register'])
+            ->select()
+            ->toArray();
+        $map = [];
+        foreach ($rows as $r) {
+            $map[(string)$r['config_key']] = (string)($r['config_value'] ?? '');
+        }
+        $allowRaw = strtolower(trim($map['allow_register'] ?? 'true'));
+        return ApiResponse::success([
+            'site_name'      => trim($map['site_name'] ?? '') ?: 'TIDE 潮汐 AI 电商内容工作台',
+            'site_slogan'    => trim($map['site_slogan'] ?? '') ?: '开启你的 AI 带货模式',
+            'site_logo'      => trim($map['site_logo'] ?? '') ?: '/logo-tide.svg',
+            'allow_register' => in_array($allowRaw, ['1', 'true', 'yes'], true),
+        ]);
+    }
+
+    public function submitEnterpriseLead(Request $request): Response
+    {
+        $lead = (new \app\service\EnterpriseLeadService())->submitLead(
+            $request->post(),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($lead, '预约信息已提交，专属解决方案顾问将在 1 个工作日内联系您', 201);
+    }
+
     public function login(Request $request): Response
     {
         $service = new AuthService();
@@ -68,8 +127,8 @@ class AuthController
             if (!$user || !password_verify($oldPwd, (string)$user['password_hash'])) {
                 throw new BizException('原密码验证失败', 42215, 422);
             }
-            if (strlen($newPwd) < 8) {
-                throw new BizException('新密码长度不能少于 8 位', 42216, 422);
+            if (strlen($newPwd) < (\app\common\SecurityConfig::isProduction() ? 12 : 8) || $newPwd === $oldPwd) {
+                throw new BizException('新密码长度不符合要求或与原密码相同', 42216, 422);
             }
             $update['password_hash'] = password_hash($newPwd, PASSWORD_BCRYPT);
             $update['must_change_password'] = 0;
@@ -88,32 +147,20 @@ class AuthController
     {
         $tenantId = (int)$request->tenantId;
         $userId = (int)$request->userId;
-        $items = Db::name('system_notice')
-            ->where(function ($q) use ($tenantId, $userId) {
-                $q->where('user_id', $userId)
-                  ->whereOr(function ($q2) use ($tenantId) {
-                      $q2->where('tenant_id', $tenantId)->whereNull('user_id');
-                  })
-                  ->whereOr(function ($q3) {
-                      $q3->whereNull('tenant_id')->whereNull('user_id');
-                  });
-            })
-            ->order('id', 'desc')
-            ->limit(30)
-            ->select()
-            ->toArray();
+        $items = (new \app\service\NoticeService())->listForUser($tenantId, $userId, 30);
         return ApiResponse::success($items);
     }
 
     public function markNoticeRead(Request $request, int $id): Response
     {
-        Db::name('system_notice')
-            ->where('id', $id)
-            ->where(function ($q) use ($request) {
-                $q->where('user_id', (int)$request->userId)->whereOr('tenant_id', (int)$request->tenantId);
-            })
-            ->update(['is_read' => 1]);
-        return ApiResponse::success(['read' => true]);
+        $ok = (new \app\service\NoticeService())->markRead((int)$request->tenantId, (int)$request->userId, $id);
+        return ApiResponse::success(['read' => $ok]);
+    }
+
+    public function markAllNoticesRead(Request $request): Response
+    {
+        $count = (new \app\service\NoticeService())->markAllRead((int)$request->tenantId, (int)$request->userId);
+        return ApiResponse::success(['marked' => $count], '已全部标记为已读');
     }
 
     public function loginDevices(Request $request): Response

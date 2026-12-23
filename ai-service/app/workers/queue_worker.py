@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.security import sign_service_request
 from app.core.storage_guard import StorageAccessError, safe_resolve_storage_path
 from app.image.processor import save_image_variants
+from app.image.visual_quality import assess_dimensions
 from app.providers.base import ProviderError
 from app.providers.registry import build_provider
 from app.workers.callback_outbox import CallbackOutboxStore
@@ -511,13 +512,32 @@ class TideQueueWorker:
             if self._is_cancelled(task_no):
                 return True
             try:
+                if params.get("visual_pro"):
+                    required = int(params.get("required_ref_count") or 0)
+                    if not 1 <= required <= 4 or len(ref_paths) != required:
+                        raise ProviderError("专业版参考素材缺失，拒绝无参考图生成", error_code="VISUAL_REF_MISSING", http_status=422)
+                    if runtime.get("adapter_class") not in ("seedream", "verification_sandbox"):
+                        raise ProviderError("专业版模型不支持参考图", error_code="VISUAL_REF_UNSUPPORTED", http_status=422)
                 if task_type == "video_gen":
                     video_res = provider.generate_video(
                         prompt=prompt,
                         ref_image_paths=ref_paths,
-                        duration=int(params.get("duration") or 5),
+                        duration=int(params.get("duration") or 4),
                         aspect_ratio=str(params.get("aspect_ratio") or "9:16"),
                         resolution=str(params.get("resolution") or "720p"),
+                    )
+                    final_meta, video_url, remote_id = self._poll_video_until_ready(
+                        provider=provider,
+                        initial_res=video_res,
+                        task_no=task_no,
+                        timeout_sec=int(runtime.get("timeout_seconds") or 240),
+                    )
+                    saved_video = self._save_video_file(
+                        provider=provider,
+                        video_url=video_url,
+                        remote_task_id=remote_id,
+                        tenant_id=tenant_id,
+                        subtask_no=subtask_no,
                     )
                     return self.send_callback_reliable(callback_url, {
                         "event": "subtask_succeeded",
@@ -527,8 +547,13 @@ class TideQueueWorker:
                         "worker_id": self.worker_id,
                         "provider_code": runtime.get("provider_code"),
                         "latency_ms": int((time.time() - start_ts) * 1000),
-                        "estimated_cost": 1.5,
-                        "result": {"file_url": video_res.get("video_url"), "mime_type": "video/mp4", "metadata": video_res},
+                        "estimated_cost": float(final_meta.get("estimated_cost") or 1.5),
+                        "result": {
+                            **saved_video,
+                            "original_name": f"{subtask.get('slot_label') or subtask_no}.mp4",
+                            "mime_type": "video/mp4",
+                            "metadata": final_meta,
+                        },
                     })
 
                 output = provider.generate_image(
@@ -544,7 +569,18 @@ class TideQueueWorker:
                     task_no=task_no,
                     subtask_no=subtask_no,
                     mime_type=output.mime_type,
+                    model_code=str(model_cfg.get("model_code", "")),
+                    embed_metadata=bool(params.get("aigc_metadata_enabled", True)),
+                    add_visible_badge=bool(params["aigc_visible_watermark"]) if "aigc_visible_watermark" in params else None,
                 )
+                metadata = dict(output.metadata or {})
+                if saved.get("aigc_metadata"):
+                    metadata["aigc_compliance"] = saved["aigc_metadata"]
+                if params.get("visual_pro"):
+                    metadata["visual_quality"] = assess_dimensions(
+                        saved["width"], saved["height"], str(params.get("resolution")),
+                        str(params.get("aspect_ratio")), bool(output.is_sandbox),
+                    )
                 return self.send_callback_reliable(callback_url, {
                     "event": "subtask_succeeded",
                     "event_id": f"sub_ok:{subtask_no}",
@@ -558,7 +594,7 @@ class TideQueueWorker:
                         **saved,
                         "original_name": f"{subtask.get('slot_label') or subtask_no}.png",
                         "is_sandbox": output.is_sandbox,
-                        "metadata": output.metadata,
+                        "metadata": metadata,
                     },
                 })
             except ProviderError as pe:
@@ -592,6 +628,94 @@ class TideQueueWorker:
             "error_code": err_code,
             "error_message": err_msg,
         })
+
+    def _extract_video_url(self, payload: Dict[str, Any]) -> Optional[str]:
+        if not isinstance(payload, dict):
+            return None
+        for key in ("video_url", "url", "download_url"):
+            val = payload.get(key)
+            if isinstance(val, str) and val.startswith(("http://", "https://")):
+                return val
+        for nested_key in ("output", "content", "result", "data"):
+            nested = payload.get(nested_key)
+            if isinstance(nested, dict):
+                found = self._extract_video_url(nested)
+                if found:
+                    return found
+        return None
+
+    def _poll_video_until_ready(
+        self,
+        provider: Any,
+        initial_res: Dict[str, Any],
+        task_no: str,
+        timeout_sec: int = 240,
+        poll_interval: float = 5.0,
+    ) -> Tuple[Dict[str, Any], Optional[str], Optional[str]]:
+        """异步视频生成状态机：pending/queued/in_progress -> 轮询 -> succeeded/failed/cancelled"""
+        status = str(initial_res.get("status") or "").strip().lower()
+        remote_id = str(initial_res.get("id") or initial_res.get("task_id") or "").strip() or None
+        direct_url = self._extract_video_url(initial_res)
+
+        if status in ("succeeded", "completed", "done") and (direct_url or remote_id):
+            return initial_res, direct_url, remote_id
+        if status in ("failed", "error", "cancelled", "canceled"):
+            err = str(initial_res.get("error") or initial_res.get("message") or "上游视频生成失败")
+            raise ProviderError(err, error_code="VIDEO_GENERATION_FAILED", http_status=502, retryable=False)
+        if not remote_id:
+            if direct_url:
+                return initial_res, direct_url, None
+            raise ProviderError("视频服务未返回有效的远程任务 ID 或成片地址", error_code="VIDEO_INVALID_RESPONSE", http_status=502, retryable=False)
+
+        deadline = time.time() + max(30, min(600, timeout_sec))
+        last_res = initial_res
+        while time.time() < deadline:
+            if self.is_cancelled(task_no):
+                try:
+                    provider.cancel_task(remote_id)
+                except Exception:
+                    pass
+                raise ProviderError("视频任务已被用户取消", error_code="TASK_CANCELLED", http_status=499, retryable=False)
+
+            time.sleep(poll_interval)
+            last_res = provider.get_task_status(remote_id)
+            cur_status = str(last_res.get("status") or "").strip().lower()
+            cur_url = self._extract_video_url(last_res)
+            if cur_status in ("succeeded", "completed", "done"):
+                return last_res, cur_url, remote_id
+            if cur_status in ("failed", "error", "cancelled", "canceled"):
+                err = str(last_res.get("error") or last_res.get("message") or f"视频任务终止 ({cur_status})")
+                raise ProviderError(err, error_code="VIDEO_GENERATION_FAILED", http_status=502, retryable=False)
+
+        raise ProviderError(
+            f"视频生成轮询超时（>{timeout_sec}s，remote_id={remote_id}）",
+            error_code="VIDEO_POLL_TIMEOUT",
+            http_status=504,
+            retryable=True,
+        )
+
+    def _save_video_file(
+        self,
+        provider: Any,
+        video_url: Optional[str],
+        remote_task_id: Optional[str],
+        tenant_id: int,
+        subtask_no: str,
+    ) -> Dict[str, Any]:
+        from datetime import datetime
+        from pathlib import Path
+        from app.core.config import settings
+
+        video_bytes = provider.download_video_bytes(video_url=video_url, remote_task_id=remote_task_id)
+        date_prefix = datetime.utcnow().strftime("%Y/%m/%d")
+        storage_key = f"tenant_{tenant_id}/{date_prefix}/{subtask_no}.mp4"
+        dest = Path(settings.storage_local_root) / storage_key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(video_bytes)
+        return {
+            "storage_key": storage_key,
+            "file_size": len(video_bytes),
+        }
 
     def poll_once(self) -> bool:
         now = time.time()
