@@ -242,6 +242,7 @@ class ContentSafetyService
             throw new \RuntimeException('Aliyun Green credentials missing');
         }
         $endpoint = $cfg['endpoint'] !== '' ? $cfg['endpoint'] : 'https://green-cip.cn-shanghai.aliyuncs.com';
+        self::assertSafeModerationEndpoint($endpoint);
         $imgB64 = base64_encode((string)file_get_contents($filePath));
         $serviceParams = json_encode([
             'imageBase64' => $imgB64,
@@ -265,7 +266,7 @@ class ContentSafetyService
         $stringToSign = 'POST&%2F&' . rawurlencode($canonicalQuery);
         $params['Signature'] = base64_encode(hash_hmac('sha1', $stringToSign, $cfg['secret_key'] . '&', true));
 
-        $client = new Client(['timeout' => 12, 'http_errors' => false]);
+        $client = new Client(['timeout' => 12, 'http_errors' => false, 'allow_redirects' => false]);
         $resp = $client->post($endpoint . '/', ['form_params' => $params]);
         if ($resp->getStatusCode() >= 500) {
             throw new \RuntimeException('Aliyun Green HTTP ' . $resp->getStatusCode());
@@ -297,6 +298,7 @@ class ContentSafetyService
             throw new \RuntimeException('Tencent IMS credentials missing');
         }
         $endpoint = $cfg['endpoint'] !== '' ? $cfg['endpoint'] : 'https://ims.tencentcloudapi.com';
+        self::assertSafeModerationEndpoint($endpoint);
         $host = (string)(parse_url($endpoint, PHP_URL_HOST) ?: 'ims.tencentcloudapi.com');
         $payload = json_encode([
             'FileContent' => base64_encode((string)file_get_contents($filePath)),
@@ -317,7 +319,7 @@ class ContentSafetyService
         $signature = hash_hmac('sha256', $stringToSign, $kSigning);
         $auth = "TC3-HMAC-SHA256 Credential={$cfg['access_key']}/{$credentialScope}, SignedHeaders={$signedHeaders}, Signature={$signature}";
 
-        $client = new Client(['timeout' => 12, 'http_errors' => false]);
+        $client = new Client(['timeout' => 12, 'http_errors' => false, 'allow_redirects' => false]);
         $resp = $client->post($endpoint . '/', [
             'headers' => [
                 'Authorization'  => $auth,

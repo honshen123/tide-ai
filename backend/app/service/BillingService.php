@@ -339,8 +339,8 @@ class BillingService
         $rawPayload = (array)($verified['raw_payload'] ?? []);
         $expectedAppId = trim((string)($channel['app_id'] ?? ''));
         $callbackAppId = trim((string)($rawPayload['app_id'] ?? ''));
-        if ($expectedAppId !== '' && $callbackAppId !== '' && !hash_equals($expectedAppId, $callbackAppId)) {
-            throw new BizException('支付宝回调 app_id 与当前商户配置不一致，拒绝入账', 42297, 422);
+        if ($expectedAppId !== '' && ($callbackAppId === '' || !hash_equals($expectedAppId, $callbackAppId))) {
+            throw new BizException('支付宝回调缺少或 app_id 与当前商户配置不一致，拒绝入账', 42297, 422);
         }
         if (isset($rawPayload['total_amount']) && StripeCheckoutService::cents((string)$rawPayload['total_amount']) !== StripeCheckoutService::cents((string)$payment['amount'])) {
             throw new BizException('支付宝回调金额与订单金额不一致，拒绝入账', 42296, 422);
@@ -852,20 +852,43 @@ class BillingService
                 default => throw new BizException("支付渠道驱动 {$driver} 暂不支持原路退款，已拒绝假成功回写", 42248, 422),
             };
         } catch (Throwable $e) {
-            Db::transaction(function () use ($tx, $refundNo, $originalStatus) {
-                $failNow = date('Y-m-d H:i:s');
-                Db::name('payment_refund')->where('refund_no', $refundNo)->update([
-                    'status'       => 'failed',
-                    'processed_at' => $failNow,
-                ]);
-                Db::name('payment_transaction')
-                    ->where('id', (int)$tx['id'])
-                    ->where('status', 'refunding')
-                    ->update([
-                        'status'     => $originalStatus,
-                        'updated_at' => $failNow,
+            // 区分确定性拒绝（4xx 业务异常）与网络超时/5xx 未知结果：未知结果保留 refunding 防止重复发起退款
+            $isDeterministicReject = $e instanceof BizException && $e->getHttpStatus() < 500;
+            if ($isDeterministicReject) {
+                Db::transaction(function () use ($tx, $refundNo, $originalStatus) {
+                    $failNow = date('Y-m-d H:i:s');
+                    Db::name('payment_refund')->where('refund_no', $refundNo)->update([
+                        'status'       => 'failed',
+                        'processed_at' => $failNow,
                     ]);
-            });
+                    Db::name('payment_transaction')
+                        ->where('id', (int)$tx['id'])
+                        ->where('status', 'refunding')
+                        ->update([
+                            'status'     => $originalStatus,
+                            'updated_at' => $failNow,
+                        ]);
+                });
+            } else {
+                Db::name('sys_operation_log')->insert([
+                    'tenant_id'       => (int)$tx['tenant_id'],
+                    'user_id'         => $adminUserId,
+                    'module'          => 'admin_order',
+                    'action'          => 'refund_order_unknown',
+                    'http_method'     => 'POST',
+                    'path'            => "/api/v1/admin/orders/{$orderNo}/refund",
+                    'ip'              => '127.0.0.1',
+                    'request_summary' => json_encode([
+                        'order_no'  => $orderNo,
+                        'refund_no' => $refundNo,
+                        'amount'    => $amount,
+                        'error'     => mb_substr($e->getMessage(), 0, 200),
+                    ], JSON_UNESCAPED_UNICODE),
+                    'response_code'   => 502,
+                    'duration_ms'     => 0,
+                    'created_at'      => date('Y-m-d H:i:s'),
+                ]);
+            }
             throw $e;
         }
 
