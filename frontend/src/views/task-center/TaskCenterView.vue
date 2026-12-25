@@ -88,16 +88,29 @@
       </div>
     </div>
 
-    <!-- 任务详情抽屉（含子任务拆分、结果预览、执行日志与积分明细） -->
+    <!-- 任务详情抽屉（含进度时间轴、子任务拆分、结果预览与积分明细） -->
     <el-drawer v-model="detailVisible" title="任务详情与积分明细" size="640px">
       <div v-if="detail" class="space-y-5">
+        <!-- 进度时间轴 -->
+        <div class="p-4 rounded-xl bg-white border border-[#E8EAF0]">
+          <el-steps :active="detailStepActive(detail.status)" :process-status="detailStepStatus(detail.status)" finish-status="success" simple>
+            <el-step title="已创建" />
+            <el-step title="排队中" />
+            <el-step title="生成中" />
+            <el-step :title="detail.status === 'failed' ? '已失败' : detail.status === 'cancelled' ? '已取消' : detail.status === 'partial_success' ? '部分完成' : '已完成'" />
+          </el-steps>
+        </div>
+
         <div class="p-4 rounded-xl bg-[#F8F9FC] border border-[#E8EAF0] grid grid-cols-2 gap-3 text-xs">
           <div><span class="text-[#9096A5]">任务编号：</span><span class="font-mono">{{ detail.task_no }}</span></div>
           <div><span class="text-[#9096A5]">当前状态：</span><el-tag size="small" :type="statusTag(detail.status)">{{ statusLabel(detail.status) }}</el-tag></div>
           <div><span class="text-[#9096A5]">使用模型：</span>{{ modelLabel(detail.model_code) }}</div>
-          <div><span class="text-[#9096A5]">积分明细：</span>冻结 {{ detail.estimated_credits }} / 实扣 {{ detail.actual_credits }} / 退款 {{ detail.refunded_credits }}</div>
+          <div class="tide-num"><span class="text-[#9096A5]">积分明细：</span>冻结 {{ detail.estimated_credits }} / 实扣 {{ detail.actual_credits }} / 退款 {{ detail.refunded_credits }}</div>
           <div class="col-span-2"><span class="text-[#9096A5]">提示词：</span>{{ detail.prompt }}</div>
-          <div v-if="detail.error_message" class="col-span-2 text-red-600">错误信息：{{ detail.error_message }}</div>
+          <div v-if="detail.error_message" class="col-span-2 p-2.5 rounded-lg bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-2 text-red-700">
+            <span>{{ detail.error_message }}<template v-if="detail.refunded_credits > 0">（已自动退回 {{ detail.refunded_credits }} 积分）</template></span>
+            <el-button v-if="['failed', 'partial_success', 'cancelled'].includes(detail.status)" size="small" type="warning" plain @click="retryOne(detail.task_no); detailVisible = false">重试失败项</el-button>
+          </div>
         </div>
 
         <div v-if="detail.results?.length">
@@ -165,6 +178,19 @@ import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+
+function detailStepActive(status: string): number {
+  if (status === 'pending') return 0
+  if (status === 'queued') return 1
+  if (status === 'processing' || status === 'cancel_requested') return 2
+  return 4
+}
+
+function detailStepStatus(status: string): 'error' | 'process' | 'finish' | 'wait' | 'success' {
+  if (status === 'failed' || status === 'cancelled') return 'error'
+  if (status === 'partial_success') return 'finish'
+  return 'process'
+}
 
 function modelLabel(code: string): string {
   const map: Record<string, string> = {

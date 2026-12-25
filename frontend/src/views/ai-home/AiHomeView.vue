@@ -168,6 +168,22 @@
         </button>
       </div>
 
+      <!-- 电商高频快捷场景卡（降低新商家首屏冷启动门槛） -->
+      <div v-if="messages.length === 0" class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-1">
+        <button
+          v-for="sc in quickScenarios"
+          :key="sc.title"
+          class="text-left p-3.5 rounded-2xl bg-white/90 border border-[#E7EAF2] tide-card-hover cursor-pointer group"
+          @click="promptInput = sc.prompt"
+        >
+          <div class="w-8 h-8 rounded-xl bg-[#F0F3FF] text-[#3E5BFF] flex items-center justify-center mb-2.5 group-hover:bg-[#3E5BFF] group-hover:text-white transition">
+            <TideIcon :name="sc.icon" :size="16" />
+          </div>
+          <div class="text-[13px] font-semibold text-[#1A1D24]">{{ sc.title }}</div>
+          <div class="text-[11px] text-[#848B9D] mt-0.5 line-clamp-1">{{ sc.desc }}</div>
+        </button>
+      </div>
+
       <!-- 对话与 Agent 结构化编排输出区 -->
       <div v-if="messages.length > 0" class="space-y-4 pt-2">
         <div v-for="(msg, i) in messages" :key="i" class="bg-white rounded-2xl border border-[#E8EAF0] p-5 shadow-xs">
@@ -307,6 +323,33 @@ const autoCreateTask = ref(false)
 const attachedAssets = ref<any[]>([])
 const pickerVisible = ref(false)
 const noticeDialog = ref(false)
+
+const quickScenarios = [
+  {
+    icon: 'image',
+    title: '淘宝爆款主图',
+    desc: '棚拍光影 + 高点击构图',
+    prompt: '为这款商品制作淘宝/天猫高点击白底与场景主图，自然棚拍柔光，主体居中占比 65%，顶部留白方便排版卖点',
+  },
+  {
+    icon: 'sparkles',
+    title: 'TikTok 模特套图',
+    desc: '东南亚多平台风格套图',
+    prompt: '为这款商品制作一套 TikTok Shop 印尼市场的宣传套图，包含主图、卖点图、生活场景图和模特展示图，清新高级简约风格',
+  },
+  {
+    icon: 'book-open',
+    title: '详情长图策划',
+    desc: '分屏卖点与材质拆解',
+    prompt: '规划一套 5 屏商品详情长图，依次覆盖首屏痛点、核心卖点、材质微距特写、使用场景对比和品质售后保障',
+  },
+  {
+    icon: 'grid-agent',
+    title: 'SKU 批量换色',
+    desc: '锁定版型统一规格',
+    prompt: '严格锁定原商品轮廓与细节材质，按统一光影背景批量生成多颜色 SKU 展示图，适配电商规格选择页',
+  },
+] as const
 const fileInput = ref<HTMLInputElement>()
 const sending = ref(false)
 const launchingPlan = ref(false)

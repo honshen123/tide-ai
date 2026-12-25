@@ -181,8 +181,12 @@ Route::group('api/v1', function () {
                 ->middleware(RbacMiddleware::class, 'admin:tenant:edit');
             Route::get('finance/reconcile', 'admin.AdminController/financeReconcile')
                 ->middleware(RbacMiddleware::class, 'admin:credit:view');
+            Route::get('finance/margin-audit', 'admin.AdminController/marginAudit')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
             Route::get('finance/reconcile/export', 'admin.AdminController/exportFinanceReconcile')
                 ->middleware(RbacMiddleware::class, 'admin:credit:view');
+            Route::post('storage/gc', 'admin.AdminController/storageGc')
+                ->middleware(RbacMiddleware::class, 'admin:system:view');
 
             Route::get('users', 'admin.AdminController/users')
                 ->middleware(RbacMiddleware::class, 'admin:user:view');
@@ -240,6 +244,8 @@ Route::group('api/v1', function () {
             Route::post('recharge-packages', 'admin.AdminController/saveRechargePackage')
                 ->middleware(RbacMiddleware::class, 'admin:order:refund');
             Route::get('orders', 'admin.AdminController/orders')
+                ->middleware(RbacMiddleware::class, 'admin:order:view');
+            Route::post('orders/reconcile-pending', 'admin.AdminController/reconcilePendingOrders')
                 ->middleware(RbacMiddleware::class, 'admin:order:view');
             Route::post('orders/:orderNo/sync', 'admin.AdminController/syncOrder')
                 ->middleware(RbacMiddleware::class, 'admin:order:view');

@@ -153,6 +153,13 @@
                   含音效
                 </span>
               </div>
+
+              <!-- 悬浮一键同款提示 -->
+              <div class="pointer-events-none absolute inset-0 bg-[#0F172A]/0 group-hover:bg-[#0F172A]/18 transition flex items-center justify-center">
+                <span class="opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition px-3 py-1 rounded-full bg-white/95 text-[#3E5BFF] text-[11px] font-semibold shadow-sm">
+                  一键同款
+                </span>
+              </div>
             </div>
 
             <!-- 卡片正文 -->

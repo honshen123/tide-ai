@@ -160,19 +160,22 @@
 
         <!-- 生成图片主按钮（还原截图1） -->
         <button
-          class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2 transition"
+          class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2.5 tide-btn-press"
           :class="
             form.prompt.trim() && !submitting
-              ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_4px_14px_rgba(62,91,255,0.28)] cursor-pointer'
+              ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_6px_18px_rgba(62,91,255,0.28)] cursor-pointer'
               : 'bg-[#ECEEF4] text-[#9AA1B2] cursor-not-allowed'
           "
           :disabled="!form.prompt.trim() || submitting"
           @click="submitGeneration"
         >
           <span>{{ submitting ? '正在提交任务...' : '生成图片' }}</span>
-          <span class="inline-flex items-center gap-1 text-xs opacity-90">
-            <TideIcon name="bolt" :size="13" />
-            <span>{{ estimateInfo?.total_credits ?? 10 }}积分</span>
+          <span
+            class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full tide-num"
+            :class="form.prompt.trim() && !submitting ? 'bg-white/18 text-white' : 'bg-[#DFE3EC] text-[#7D8496]'"
+          >
+            <TideIcon name="bolt" :size="12" />
+            <span>{{ estimateInfo?.total_credits ?? 16 }} 积分</span>
           </span>
         </button>
       </div>
@@ -196,12 +199,20 @@
           </div>
         </div>
 
-        <div v-if="['queued', 'processing'].includes(activeTask.status)" class="p-3.5 rounded-xl bg-[#F4F6FF] border border-[#DCE3FF]">
-          <div class="flex justify-between text-xs mb-1.5 text-[#3E5BFF]">
-            <span>任务 {{ activeTask.task_no }} 处理中...</span>
-            <span>{{ activeTask.completed_count }}/{{ activeTask.total_count }}</span>
+        <div v-if="['queued', 'processing'].includes(activeTask.status)" class="space-y-3">
+          <div class="p-3.5 rounded-xl bg-[#F4F6FF] border border-[#DCE3FF]">
+            <div class="flex justify-between text-xs mb-1.5 text-[#3E5BFF] font-medium">
+              <span>正在渲染电商视觉（任务 {{ activeTask.task_no }}）</span>
+              <span class="tide-num">{{ activeTask.completed_count }}/{{ activeTask.total_count }}</span>
+            </div>
+            <el-progress :percentage="activeTask.progress || 15" :indeterminate="activeTask.progress === 0" />
           </div>
-          <el-progress :percentage="activeTask.progress || 15" :indeterminate="activeTask.progress === 0" />
+          <div class="grid grid-cols-2 gap-3">
+            <div v-for="n in Math.min(4, Math.max(1, activeTask.total_count || 1))" :key="n" class="h-44 rounded-xl tide-skeleton border border-[#E4E9F7] flex flex-col items-center justify-center gap-2 text-xs text-[#6B7694]">
+              <span class="w-5 h-5 rounded-full border-2 border-[#3E5BFF]/40 border-t-[#3E5BFF] animate-spin" />
+              <span>生成中 {{ n }}/{{ activeTask.total_count || 1 }}</span>
+            </div>
+          </div>
         </div>
 
         <el-alert

@@ -258,19 +258,22 @@
 
           <!-- 生成视频主按钮（与 AI 图片主按钮完全一致） -->
           <button
-            class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2 transition"
+            class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2.5 tide-btn-press"
             :class="
               form.prompt.trim() && !submitting
-                ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_4px_14px_rgba(62,91,255,0.28)] cursor-pointer'
+                ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_6px_18px_rgba(62,91,255,0.28)] cursor-pointer'
                 : 'bg-[#ECEEF4] text-[#9AA1B2] cursor-not-allowed'
             "
             :disabled="!form.prompt.trim() || submitting"
             @click="submitVideo"
           >
             <span>{{ submitting ? '正在提交任务...' : '生成视频' }}</span>
-            <span class="inline-flex items-center gap-1 text-xs opacity-90">
-              <TideIcon name="bolt" :size="13" />
-              <span>{{ estimatedCredits }}积分</span>
+            <span
+              class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full tide-num"
+              :class="form.prompt.trim() && !submitting ? 'bg-white/18 text-white' : 'bg-[#DFE3EC] text-[#7D8496]'"
+            >
+              <TideIcon name="bolt" :size="12" />
+              <span>{{ estimatedCredits }} 积分</span>
             </span>
           </button>
         </div>
@@ -300,15 +303,18 @@
             </div>
           </div>
 
-          <div
-            v-if="['queued', 'processing'].includes(activeTask.status)"
-            class="p-3.5 rounded-xl bg-[#F4F6FF] border border-[#DCE3FF]"
-          >
-            <div class="flex justify-between text-xs mb-1.5 text-[#3E5BFF]">
-              <span>任务 {{ activeTask.task_no }} 视频渲染中...</span>
-              <span>{{ activeTask.progress || 15 }}%</span>
+          <div v-if="['queued', 'processing'].includes(activeTask.status)" class="space-y-3">
+            <div class="p-3.5 rounded-xl bg-[#F4F6FF] border border-[#DCE3FF]">
+              <div class="flex justify-between text-xs mb-1.5 text-[#3E5BFF] font-medium">
+                <span>视频渲染中（任务 {{ activeTask.task_no }}）</span>
+                <span class="tide-num">{{ activeTask.progress || 15 }}%</span>
+              </div>
+              <el-progress :percentage="activeTask.progress || 15" :indeterminate="activeTask.progress === 0" />
             </div>
-            <el-progress :percentage="activeTask.progress || 15" :indeterminate="activeTask.progress === 0" />
+            <div class="h-52 rounded-xl tide-skeleton border border-[#E4E9F7] flex flex-col items-center justify-center gap-2 text-xs text-[#6B7694]">
+              <span class="w-5 h-5 rounded-full border-2 border-[#3E5BFF]/40 border-t-[#3E5BFF] animate-spin" />
+              <span>正在合成镜头画面与转场，预计 30–90 秒</span>
+            </div>
           </div>
 
           <el-alert

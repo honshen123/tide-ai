@@ -70,41 +70,47 @@
           </router-link>
         </div>
 
-        <div v-if="authStore.isAdmin && visibleAdminNav.length > 0">
-          <div class="px-3 mb-2 text-[11px] font-medium text-[#A0A6B5]">管理</div>
-          <router-link
-            v-for="item in visibleAdminNav"
-            :key="item.path"
-            :to="item.path"
-            class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[14px] font-medium transition mb-1"
-            :class="
-              isActive(item.path)
-                ? 'bg-[#3E5BFF] text-white shadow-[0_4px_12px_rgba(62,91,255,0.28)]'
-                : 'text-[#2C313D] hover:bg-white/70'
-            "
-          >
-            <el-icon :size="17"><component :is="item.icon" /></el-icon>
-            <span>{{ item.label }}</span>
-          </router-link>
-        </div>
+        <template v-if="authStore.isAdmin && visibleAdminNavGroups.length > 0">
+          <div v-for="group in visibleAdminNavGroups" :key="group.title">
+            <div class="px-3 mb-2 text-[11px] font-medium text-[#A0A6B5]">{{ group.title }}</div>
+            <router-link
+              v-for="item in group.items"
+              :key="item.path"
+              :to="item.path"
+              class="flex items-center gap-3 px-3.5 py-2 rounded-xl text-[13.5px] font-medium transition mb-1"
+              :class="
+                isActive(item.path)
+                  ? 'bg-[#3E5BFF] text-white shadow-[0_4px_12px_rgba(62,91,255,0.28)]'
+                  : 'text-[#2C313D] hover:bg-white/70'
+              "
+            >
+              <el-icon :size="16"><component :is="item.icon" /></el-icon>
+              <span>{{ item.label }}</span>
+            </router-link>
+          </div>
+        </template>
       </nav>
 
       <!-- 底部用户与套餐信息栏（左下角） -->
       <div class="p-3 border-t border-[#E6E8F0] space-y-2">
-        <!-- 商家身份显示当前套餐与到期时间 -->
+        <!-- 商家身份显示当前套餐、到期时间与预计可出图数 -->
         <div
           v-if="!authStore.isAdmin && authStore.profile"
-          class="rounded-xl bg-white border border-[#E6E8F0] hover:border-[#3E5BFF]/50 px-3 py-2.5 cursor-pointer transition"
+          class="rounded-xl bg-gradient-to-br from-white to-[#F4F6FF] border border-[#DCE3FF] hover:border-[#3E5BFF]/60 px-3 py-2.5 cursor-pointer transition shadow-[0_2px_8px_rgba(62,91,255,0.06)]"
           @click="router.push('/billing')"
         >
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-semibold text-[#1A1D24] truncate">{{ planDisplayName }}</span>
-            <span class="text-[11px] font-medium text-[#3E5BFF] shrink-0">
+            <span class="text-[11px] font-semibold text-[#3E5BFF] bg-[#ECEFFF] px-1.5 py-0.5 rounded-md shrink-0">
               {{ authStore.plan?.code === 'free' ? '升级' : '续费' }}
             </span>
           </div>
-          <div class="text-[11px] mt-1 truncate" :class="planExpireClass">
-            {{ planExpireText }}
+          <div class="flex items-center justify-between gap-1.5 mt-1.5 text-[11px]">
+            <span class="truncate" :class="planExpireClass">{{ planExpireText }}</span>
+          </div>
+          <div class="mt-1.5 pt-1.5 border-t border-[#E6EBFA] flex items-center justify-between text-[11px] text-[#666E80]">
+            <span>约可出 1K 主图</span>
+            <span class="font-semibold text-[#20232B] tide-num">{{ Math.floor((authStore.credits.available_credits || 0) / 16) }} 张</span>
           </div>
         </div>
 
@@ -373,24 +379,49 @@ const spaceNav = [
   { path: '/billing', label: '套餐与积分', icon: CreditCard },
 ]
 
-const adminNav = [
-  { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis, permission: 'admin:dashboard:view' },
-  { path: '/admin/tenants', label: '商家管理', icon: Shop, permission: 'admin:tenant:view' },
-  { path: '/admin/users', label: '用户管理', icon: User, permission: 'admin:user:view' },
-  { path: '/admin/roles', label: '角色管理', icon: Key, permission: 'admin:user:view' },
-  { path: '/admin/models', label: '模型管理', icon: Cpu, permission: 'admin:model:view' },
-  { path: '/admin/templates', label: '模版管理', icon: Collection, permission: 'admin:template:view' },
-  { path: '/admin/tasks', label: '任务监控', icon: List, permission: 'admin:task:view' },
-  { path: '/admin/credits', label: '积分管理', icon: Coin, permission: 'admin:credit:view' },
-  { path: '/admin/orders', label: '订单管理', icon: Tickets, permission: 'admin:order:view' },
-  { path: '/admin/plans', label: '套餐管理', icon: Present, permission: 'admin:order:view' },
-  { path: '/admin/payments', label: '支付管理', icon: Wallet, permission: 'admin:order:view' },
-  { path: '/admin/logs', label: '日志管理', icon: Document, permission: 'admin:system:view' },
-  { path: '/admin/settings', label: '系统设置', icon: Setting, permission: 'admin:system:view' },
+const adminNavGroups = [
+  {
+    title: '经营总览',
+    items: [
+      { path: '/admin/dashboard', label: '控制台', icon: DataAnalysis, permission: 'admin:dashboard:view' },
+    ],
+  },
+  {
+    title: '客户与订单',
+    items: [
+      { path: '/admin/tenants', label: '商家管理', icon: Shop, permission: 'admin:tenant:view' },
+      { path: '/admin/orders', label: '订单管理', icon: Tickets, permission: 'admin:order:view' },
+      { path: '/admin/plans', label: '套餐管理', icon: Present, permission: 'admin:order:view' },
+      { path: '/admin/credits', label: '积分管理', icon: Coin, permission: 'admin:credit:view' },
+    ],
+  },
+  {
+    title: '内容与资源',
+    items: [
+      { path: '/admin/templates', label: '模版管理', icon: Collection, permission: 'admin:template:view' },
+      { path: '/admin/models', label: '模型管理', icon: Cpu, permission: 'admin:model:view' },
+      { path: '/admin/tasks', label: '任务监控', icon: List, permission: 'admin:task:view' },
+    ],
+  },
+  {
+    title: '安全与系统',
+    items: [
+      { path: '/admin/users', label: '用户管理', icon: User, permission: 'admin:user:view' },
+      { path: '/admin/roles', label: '角色管理', icon: Key, permission: 'admin:user:view' },
+      { path: '/admin/payments', label: '支付管理', icon: Wallet, permission: 'admin:order:view' },
+      { path: '/admin/logs', label: '日志管理', icon: Document, permission: 'admin:system:view' },
+      { path: '/admin/settings', label: '系统设置', icon: Setting, permission: 'admin:system:view' },
+    ],
+  },
 ]
 
-const visibleAdminNav = computed(() =>
-  adminNav.filter((item) => !item.permission || authStore.hasPermission(item.permission))
+const visibleAdminNavGroups = computed(() =>
+  adminNavGroups
+    .map((g) => ({
+      title: g.title,
+      items: g.items.filter((item) => !item.permission || authStore.hasPermission(item.permission)),
+    }))
+    .filter((g) => g.items.length > 0)
 )
 
 const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创作')

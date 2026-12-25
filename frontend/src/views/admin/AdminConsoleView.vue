@@ -11,8 +11,36 @@
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div v-for="kpi in kpis" :key="kpi.label" class="tide-card p-4">
           <div class="text-xs text-[#9096A5]">{{ kpi.label }}</div>
-          <div class="text-2xl font-bold mt-1" :class="kpi.accent || 'text-[#20232B]'">{{ kpi.value }}</div>
+          <div class="text-2xl font-bold mt-1 tide-num" :class="kpi.accent || 'text-[#20232B]'">{{ kpi.value }}</div>
           <div class="text-[11px] text-[#9096A5] mt-1">{{ kpi.sub }}</div>
+        </div>
+      </div>
+
+      <!-- 毛利健康度与资金巡检条 -->
+      <div class="tide-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-3 text-xs">
+          <span class="font-semibold text-[#20232B]">经营风控巡检</span>
+          <el-tag
+            v-if="marginAudit"
+            size="small"
+            :type="marginAudit.healthy ? 'success' : 'danger'"
+          >
+            {{ marginAudit.healthy ? `最低毛利率 ${(Number(marginAudit.min_observed_margin || 0) * 100).toFixed(2)}%（达标）` : `毛利预警：${marginAudit.violation_count} 组低于 35%` }}
+          </el-tag>
+          <span v-if="marginAudit" class="text-[#7D8496] tide-num">
+            已校验 {{ marginAudit.checked_combinations }} 组套餐×模型定价
+          </span>
+          <el-tag
+            v-if="lastReconcileResult?.ledger_audit"
+            size="small"
+            :type="lastReconcileResult.ledger_audit.healthy ? 'success' : 'danger'"
+          >
+            {{ lastReconcileResult.ledger_audit.healthy ? '积分账本一致' : `账本异常 (${lastReconcileResult.ledger_audit.mismatch_count})` }}
+          </el-tag>
+        </div>
+        <div class="flex items-center gap-2">
+          <el-button size="small" :loading="loadingMarginAudit" @click="runMarginAudit">刷新毛利测算</el-button>
+          <el-button size="small" type="primary" plain :loading="reconcilingOrders" @click="runReconcilePending">巡检待处理订单</el-button>
         </div>
       </div>
 
@@ -53,11 +81,32 @@
             <el-button v-if="authStore.hasPermission('admin:tenant:create')" size="small" type="primary" @click="openTenantCreate">新增商家</el-button>
           </div>
         </div>
-        <el-table :data="tenants" size="small" stripe>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#F2F4F8] text-xs">
+            <button
+              v-for="seg in tenantSegments"
+              :key="seg.value"
+              class="px-3 py-1 rounded-lg transition tide-num"
+              :class="tenantSegment === seg.value ? 'bg-white text-[#20232B] font-semibold shadow-2xs' : 'text-[#6D7485] hover:text-[#20232B]'"
+              @click="tenantSegment = seg.value"
+            >
+              {{ seg.label }} ({{ seg.count }})
+            </button>
+          </div>
+          <span class="text-[11px] text-[#9096A5]">基于当前页商家数据实时分层</span>
+        </div>
+        <el-table :data="segmentedTenants" size="small" stripe>
         <el-table-column prop="id" label="ID" width="60" />
         <el-table-column prop="tenant_code" label="租户编码" width="140" />
         <el-table-column prop="name" label="商家名称" min-width="180" />
         <el-table-column prop="plan_name" label="套餐" width="110" />
+        <el-table-column label="到期时间" width="115">
+          <template #default="{ row }">
+            <span class="text-xs tide-num" :class="isTenantExpiringSoon(row) ? 'text-amber-600 font-medium' : 'text-[#5B6275]'">
+              {{ row.plan_expire_at ? String(row.plan_expire_at).slice(0, 10) : '长期有效' }}
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column prop="available_credits" label="可用积分" width="100" />
         <el-table-column prop="max_concurrency" label="并发数" width="80" />
         <el-table-column label="审核状态" width="100">
@@ -575,10 +624,14 @@
             <h3 class="text-base font-semibold">财务对账与模型成本核算（近 30 天）</h3>
             <p class="text-xs text-[#9096A5] mt-0.5">{{ financeReport.revenue_summary?.cost_disclaimer }}</p>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <el-tag v-if="marginAudit" size="small" :type="marginAudit.healthy ? 'success' : 'danger'">
+              {{ marginAudit.healthy ? `最低毛利 ${(Number(marginAudit.min_observed_margin || 0) * 100).toFixed(1)}%` : `毛利预警 (${marginAudit.violation_count})` }}
+            </el-tag>
             <el-tag size="small" :type="financeReport.ledger_audit?.healthy ? 'success' : 'danger'">
               {{ financeReport.ledger_audit?.healthy ? '积分账本核对一致' : `账本异常 (${financeReport.ledger_audit?.mismatch_count})` }}
             </el-tag>
+            <el-button size="small" :loading="reconcilingOrders" @click="runReconcilePending">巡检补单与待核对退款</el-button>
             <el-button size="small" type="primary" plain @click="exportFinanceCsv">导出对账 CSV</el-button>
           </div>
         </div>
@@ -1109,6 +1162,18 @@
               </div>
             </div>
           </section>
+        </div>
+
+        <!-- 对象存储过期文件清理面板 -->
+        <div v-if="activeSettingGroup === 'storage'" class="mx-6 mb-5 p-4 rounded-xl bg-[#FAFBFD] border border-[#E8EAF0] flex flex-wrap items-center justify-between gap-3">
+          <div class="text-xs">
+            <div class="font-semibold text-[#20232B]">过期已删除文件清理</div>
+            <div class="text-[#7D8496] mt-0.5">清理软删除超过 30 天的本地与云对象存储（OSS / COS / S3）文件并释放配额</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <el-button size="small" :loading="runningStorageGc" @click="runStorageGc(true)">演练预览</el-button>
+            <el-button size="small" type="danger" plain :loading="runningStorageGc" @click="runStorageGc(false)">立即清理 30 天前文件</el-button>
+          </div>
         </div>
 
         <!-- 表单最底部居中保存按钮 -->
@@ -2122,6 +2187,76 @@ const platformTasks = ref<any[]>([])
 const queueMonitor = ref<any>({ pending_in_redis: 0, dead_letter_size: 0, workers: [] })
 const creditsData = ref<any>({ accounts: [], transactions: [] })
 const ordersData = ref<any>({ payments: [] })
+const tenantSegment = ref<'all' | 'expiring' | 'low_credits' | 'expired'>('all')
+
+function tenantExpireDays(row: any): number | null {
+  const raw = String(row?.plan_expire_at || '').trim()
+  if (!raw) return null
+  const ts = new Date(raw.replace(' ', 'T')).getTime()
+  if (Number.isNaN(ts)) return null
+  return Math.ceil((ts - Date.now()) / 86400000)
+}
+
+function isTenantExpiringSoon(row: any): boolean {
+  const d = tenantExpireDays(row)
+  return d !== null && d >= 0 && d <= 7
+}
+
+const tenantSegments = computed(() => {
+  const list = tenants.value || []
+  const expiring = list.filter((r: any) => isTenantExpiringSoon(r)).length
+  const lowCredits = list.filter((r: any) => Number(r?.available_credits ?? 0) < 100).length
+  const expired = list.filter((r: any) => {
+    const d = tenantExpireDays(r)
+    return d !== null && d < 0
+  }).length
+  return [
+    { label: '全部', value: 'all' as const, count: list.length },
+    { label: '7天内到期', value: 'expiring' as const, count: expiring },
+    { label: '积分不足', value: 'low_credits' as const, count: lowCredits },
+    { label: '已过期', value: 'expired' as const, count: expired },
+  ]
+})
+
+const segmentedTenants = computed(() => {
+  const list = tenants.value || []
+  if (tenantSegment.value === 'expiring') return list.filter((r: any) => isTenantExpiringSoon(r))
+  if (tenantSegment.value === 'low_credits') return list.filter((r: any) => Number(r?.available_credits ?? 0) < 100)
+  if (tenantSegment.value === 'expired') {
+    return list.filter((r: any) => {
+      const d = tenantExpireDays(r)
+      return d !== null && d < 0
+    })
+  }
+  return list
+})
+const marginAudit = ref<any>(null)
+const loadingMarginAudit = ref(false)
+const reconcilingOrders = ref(false)
+const lastReconcileResult = ref<any>(null)
+const runningStorageGc = ref(false)
+
+async function runStorageGc(dryRun: boolean) {
+  if (!dryRun) {
+    await ElMessageBox.confirm('确认永久清理软删除超过 30 天的本地与云对象存储文件？该操作不可撤销。', '确认清理', {
+      type: 'warning',
+      confirmButtonText: '确认清理',
+      cancelButtonText: '取消',
+    })
+  }
+  runningStorageGc.value = true
+  try {
+    const res = await adminApi.storageGc(dryRun, 30)
+    const kb = (Number(res?.reclaimed_bytes || 0) / 1024).toFixed(1)
+    if (dryRun) {
+      ElMessage.success(`演练完成：发现 ${res?.scanned_assets || 0} 个待清理文件，预计释放 ${kb} KB`)
+    } else {
+      ElMessage.success(`清理完成：已清理 ${res?.purged_assets || 0} 个文件，释放 ${kb} KB，失败 ${res?.failed_count || 0} 个`)
+    }
+  } finally {
+    runningStorageGc.value = false
+  }
+}
 const adminPlans = ref<any[]>([])
 const adminTemplates = ref<any[]>([])
 const adminTemplateCategory = ref('')
@@ -2337,6 +2472,12 @@ function selectSettingTab(key: string) {
 }
 
 const settingSelectOptions: Record<string, Array<{ label: string; value: string }>> = {
+  image_moderation_provider: [
+    { label: '本地规则与元数据预检', value: 'local' },
+    { label: '阿里云内容安全 2.0', value: 'aliyun_green' },
+    { label: '腾讯云图片内容安全 IMS', value: 'tencent_ims' },
+    { label: '自定义 HTTPS 审核接口', value: 'custom_webhook' },
+  ],
   storage_driver: [
     { label: '本地存储', value: 'local' },
     { label: 'MinIO / S3 兼容存储', value: 's3' },
@@ -2878,7 +3019,12 @@ async function renderChart() {
 async function loadTab(name: string | number) {
   const t = String(name)
   if (t === 'dashboard') {
-    stats.value = await adminApi.statistics()
+    const [st, mAudit] = await Promise.all([
+      adminApi.statistics(),
+      adminApi.marginAudit(0.35).catch(() => null),
+    ])
+    stats.value = st
+    marginAudit.value = mAudit
     renderChart()
   } else if (t === 'tenants') {
     const [res, leads, summary] = await Promise.all([
@@ -2930,14 +3076,16 @@ async function loadTab(name: string | number) {
     creditsData.value = cr
     adminRechargePackages.value = rpkgs || []
   } else if (t === 'orders') {
-    const [ord, invs, fin] = await Promise.all([
+    const [ord, invs, fin, mAudit] = await Promise.all([
       adminApi.orders(),
       adminApi.invoices(),
       adminApi.financeReconcile().catch(() => null),
+      adminApi.marginAudit(0.35).catch(() => null),
     ])
     ordersData.value = ord
     adminInvoices.value = invs || []
     financeReport.value = fin
+    marginAudit.value = mAudit
   } else if (t === 'plans') {
     adminPlans.value = await adminApi.plans().catch(() => [])
   } else if (t === 'payments') {
@@ -3308,6 +3456,37 @@ async function submitPlanEdit() {
     loadTab('plans')
   } finally {
     savingPlan.value = false
+  }
+}
+
+async function runMarginAudit() {
+  loadingMarginAudit.value = true
+  try {
+    marginAudit.value = await adminApi.marginAudit(0.35)
+    if (marginAudit.value?.healthy) {
+      ElMessage.success(`毛利测算完成：最低毛利率 ${(Number(marginAudit.value.min_observed_margin || 0) * 100).toFixed(2)}%`)
+    } else {
+      ElMessage.warning(`发现 ${marginAudit.value?.violation_count || 0} 组定价低于 35% 毛利红线，请及时调整`)
+    }
+  } finally {
+    loadingMarginAudit.value = false
+  }
+}
+
+async function runReconcilePending() {
+  reconcilingOrders.value = true
+  try {
+    const res = await adminApi.reconcilePendingOrders()
+    lastReconcileResult.value = res
+    const settled = Number(res?.pending_orders?.settled || 0)
+    const staleRefunds = Number(res?.stale_refunds?.stale_count || 0)
+    const healthy = Boolean(res?.ledger_audit?.healthy)
+    ElMessage.success(`巡检完成：补单 ${settled} 笔，待核对退款 ${staleRefunds} 笔，账本${healthy ? '一致' : '存在异常'}`)
+    if (tab.value === 'orders') {
+      await loadTab('orders')
+    }
+  } finally {
+    reconcilingOrders.value = false
   }
 }
 

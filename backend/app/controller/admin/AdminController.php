@@ -1633,6 +1633,36 @@ class AdminController
         return ApiResponse::success((new \app\service\FinanceReconcileService())->generateReport($start, $end));
     }
 
+    public function marginAudit(Request $request): Response
+    {
+        $minRate = max(0.0, min(0.95, (float)$request->get('min_margin', 0.35)));
+        return ApiResponse::success(\app\service\CommercialPricing::auditPlanModelMargins($minRate));
+    }
+
+    public function reconcilePendingOrders(): Response
+    {
+        $billing = new \app\service\BillingService();
+        $pending = $billing->reconcilePendingOrders(60, 48, 100);
+        $staleRefunds = $billing->reconcileRefundingOrders(5, 100);
+        $ledger = (new \app\service\FinanceReconcileService())->generateReport()['ledger_audit'] ?? [];
+        return ApiResponse::success([
+            'pending_orders' => $pending,
+            'stale_refunds'  => $staleRefunds,
+            'ledger_audit'   => $ledger,
+        ], '已完成订单补单、待核对退款与积分账本巡检');
+    }
+
+    public function storageGc(Request $request): Response
+    {
+        $retentionDays = max(1, min(365, (int)$request->post('retention_days', 30)));
+        $dryRun = (bool)$request->post('dry_run', true);
+        $res = (new \app\service\StorageService())->purgeExpiredDeletedAssets($retentionDays, 500, $dryRun);
+        $msg = $dryRun
+            ? "演练完成：扫描到 {$res['scanned_assets']} 个过期文件，预计释放 " . round(((int)$res['reclaimed_bytes']) / 1024, 1) . ' KB'
+            : "清理完成：已清理 {$res['purged_assets']} 个过期文件，失败 {$res['failed_count']} 个";
+        return ApiResponse::success($res, $msg);
+    }
+
     public function exportFinanceReconcile(Request $request): Response
     {
         $start = $request->get('start_date') ? (string)$request->get('start_date') : null;

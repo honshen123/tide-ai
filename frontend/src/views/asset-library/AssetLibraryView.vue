@@ -101,6 +101,17 @@
         </div>
 
         <div class="flex items-center gap-2">
+          <div class="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-[#F0F2F7] text-[11px]" title="切换素材预览底色">
+            <button
+              v-for="bg in previewBackdrops"
+              :key="bg.value"
+              class="px-2 py-1 rounded-md transition"
+              :class="previewBg === bg.value ? 'bg-white text-[#20232B] font-medium shadow-2xs' : 'text-[#7D8496] hover:text-[#20232B]'"
+              @click="previewBg = bg.value"
+            >
+              {{ bg.label }}
+            </button>
+          </div>
           <template v-if="selectedIds.length > 0">
             <span class="text-xs text-[#5B6275]">已选 {{ selectedIds.length }} 项</span>
             <el-button size="small" type="primary" plain @click="batchDownload">批量下载 ZIP</el-button>
@@ -116,10 +127,10 @@
         <div
           v-for="item in items"
           :key="item.id"
-          class="rounded-xl border overflow-hidden bg-white transition group relative"
+          class="rounded-xl border overflow-hidden bg-white tide-card-hover group relative"
           :class="selectedIds.includes(item.id) ? 'border-[#405CFF] ring-2 ring-[#405CFF]/20' : 'border-[#E8EAF0]'"
         >
-          <div class="relative h-40 bg-[#F5F6F9]">
+          <div class="relative h-40" :style="previewBgStyle">
             <el-image
               :src="item.thumbnail_url || item.file_url"
               :preview-src-list="items.map((x) => x.file_url)"
@@ -174,6 +185,23 @@
           @current-change="loadAssets"
         />
       </div>
+
+      <!-- 多选悬浮批量操作条（Teleport 到 body 避免受祖先 transform 影响，保证固定于视口底部且高对比度） -->
+      <teleport to="body">
+        <transition name="el-fade-in">
+          <div
+            v-if="selectedIds.length > 0 && !filter.trashed"
+            style="background: rgba(26, 29, 36, 0.95); backdrop-filter: blur(10px);"
+            class="fixed bottom-6 left-1/2 -translate-x-1/2 z-[1200] flex items-center gap-3 px-5 py-3 rounded-2xl text-white shadow-2xl border border-white/10"
+          >
+            <span class="text-xs font-medium tide-num whitespace-nowrap">已选中 <strong class="text-[#8CA0FF]">{{ selectedIds.length }}</strong> 项素材</span>
+            <div class="h-4 w-px bg-white/20" />
+            <el-button size="small" type="primary" round @click="batchDownload">打包下载 ZIP</el-button>
+            <el-button size="small" type="danger" plain round @click="batchDelete">批量删除</el-button>
+            <button class="text-xs text-white/80 hover:text-white ml-1 whitespace-nowrap" @click="selectedIds = []">取消选择</button>
+          </div>
+        </transition>
+      </teleport>
     </div>
 
     <!-- 归档到文件夹 / 打标签弹窗 -->
@@ -239,6 +267,26 @@ const filter = reactive<{ category: string; folder_id: number | null; tag_id: nu
   trashed: false,
 })
 const organizeDialog = ref(false)
+const previewBg = ref<'gray' | 'white' | 'checker' | 'dark'>('gray')
+const previewBackdrops = [
+  { label: '浅灰', value: 'gray' },
+  { label: '白底', value: 'white' },
+  { label: '棋盘', value: 'checker' },
+  { label: '深灰', value: 'dark' },
+] as const
+const previewBgStyle = computed(() => {
+  if (previewBg.value === 'white') return { backgroundColor: '#FFFFFF' }
+  if (previewBg.value === 'dark') return { backgroundColor: '#23262E' }
+  if (previewBg.value === 'checker') {
+    return {
+      backgroundColor: '#FFFFFF',
+      backgroundImage: 'linear-gradient(45deg, #E6E9F0 25%, transparent 25%), linear-gradient(-45deg, #E6E9F0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #E6E9F0 75%), linear-gradient(-45deg, transparent 75%, #E6E9F0 75%)',
+      backgroundSize: '16px 16px',
+      backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
+    }
+  }
+  return { backgroundColor: '#F5F6F9' }
+})
 const savingOrganize = ref(false)
 const organizeForm = reactive<{ id: number; original_name: string; folder_id: number | null; tag_ids: number[] }>({
   id: 0,

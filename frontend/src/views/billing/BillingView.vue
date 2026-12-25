@@ -2,10 +2,15 @@
   <div class="space-y-6">
     <!-- 积分账户总览 -->
     <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-      <div class="tide-card p-5">
-        <div class="text-xs text-[#9096A5]">可用积分余额</div>
-        <div class="text-3xl font-bold text-[#405CFF] mt-1">{{ account.available_credits }}</div>
-        <div class="text-xs text-[#9096A5] mt-1">当前冻结：{{ account.frozen_credits }} 积分</div>
+      <div class="tide-card p-5 border-[#DCE3FF] bg-gradient-to-br from-white to-[#F5F7FF]">
+        <div class="text-xs text-[#666E80] font-medium">可用积分余额</div>
+        <div class="text-3xl font-bold text-[#405CFF] mt-1 tide-num">{{ account.available_credits }}</div>
+        <div class="text-[11.5px] text-[#5B6275] mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 tide-num">
+          <span>约 <strong class="text-[#20232B]">{{ Math.floor((account.available_credits || 0) / 16) }}</strong> 张 1K 主图</span>
+          <span class="text-[#CFD5E3]">|</span>
+          <span>约 <strong class="text-[#20232B]">{{ Math.floor((account.available_credits || 0) / 68) }}</strong> 条 720p 视频</span>
+        </div>
+        <div class="text-[11px] text-[#9096A5] mt-1 tide-num">当前冻结：{{ account.frozen_credits }} 积分</div>
       </div>
       <div class="tide-card p-5">
         <div class="text-xs text-[#9096A5]">累计充值积分</div>
@@ -53,9 +58,15 @@
               <span class="font-bold text-base">{{ plan.name }}</span>
               <el-tag v-if="plan.code === 'pro'" size="small" type="primary">推荐</el-tag>
             </div>
-            <div class="text-2xl font-bold text-[#20232B]">
+            <div class="text-2xl font-bold text-[#20232B] tide-num">
               ¥{{ cycle === 'yearly' ? plan.price_yearly : plan.price_monthly }}
               <span class="text-xs font-normal text-[#9096A5]">/{{ cycle === 'yearly' ? '年' : '月' }}</span>
+              <span
+                v-if="cycle === 'yearly' && Number(plan.price_monthly) > 0 && Number(plan.price_monthly) * 12 > Number(plan.price_yearly)"
+                class="ml-1.5 inline-block rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 align-middle"
+              >
+                立省 ¥{{ Math.round(Number(plan.price_monthly) * 12 - Number(plan.price_yearly)) }}
+              </span>
             </div>
             <p class="text-xs text-[#666E80]">{{ plan.description }}</p>
             <ul class="text-xs text-[#4B5263] space-y-1.5 pt-2 border-t border-[#E8EAF0]">
