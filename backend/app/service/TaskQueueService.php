@@ -1033,9 +1033,17 @@ class TaskQueueService
         }
         $subParams = json_decode((string)($sub['params_json'] ?? '{}'), true) ?: [];
         $inputAssets = json_decode((string)($task['input_assets_json'] ?? '[]'), true) ?: [];
-        $assetIds = array_values(array_filter(array_map(fn($a) => (int)($a['id'] ?? 0), $inputAssets)));
+        // P1-08: 套图最多含 10 张参考图，单张重绘（image_gen）上限为 4 张；优先保留商品主体图再截取前 4 张
+        usort($inputAssets, static function (array $a, array $b): int {
+            $pa = (($a['category'] ?? '') === 'product') ? 0 : 1;
+            $pb = (($b['category'] ?? '') === 'product') ? 0 : 1;
+            return $pa <=> $pb;
+        });
+        $allAssetIds = array_values(array_unique(array_filter(array_map(fn($a) => (int)($a['id'] ?? 0), $inputAssets))));
+        $trimmedCount = max(0, count($allAssetIds) - 4);
+        $assetIds = array_slice($allAssetIds, 0, 4);
 
-        return $this->createGenerationTask($tenantId, $userId, 'image_gen', [
+        $created = $this->createGenerationTask($tenantId, $userId, 'image_gen', [
             'model_id'        => (int)$task['model_id'],
             'title'           => "[单张重绘] {$sub['slot_label']}",
             'prompt'          => trim((string)($overridePrompt ?: $sub['prompt'])),
@@ -1046,6 +1054,10 @@ class TaskQueueService
             'source_task_no'  => $taskNo,
             'source_subtask'  => $sub['subtask_no'],
         ], 'regen_' . $sub['subtask_no'] . '_' . bin2hex(random_bytes(4)));
+        if ($trimmedCount > 0) {
+            $created['trimmed_ref_count'] = $trimmedCount;
+        }
+        return $created;
     }
 
     public function getTaskDetail(int $tenantId, string $taskNo, bool $isAdmin = false): array

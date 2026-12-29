@@ -540,6 +540,11 @@ async function optimizePrompt() {
 
 async function submitGeneration() {
   if (!form.prompt.trim()) return
+  // P1-10: 提交收费任务前拦截未替换的模版占位符，避免浪费积分
+  if (promptVariables.value.length > 0) {
+    ElMessage.warning(`请先填写并替换提示词变量：${promptVariables.value.join('、')}`)
+    return
+  }
   submitting.value = true
   try {
     const res = await generationApi.image({
@@ -655,10 +660,29 @@ async function submitInpaint(payload: { maskFile: File; prompt: string }) {
 
 function restoreVersion(item: any) {
   form.prompt = item.prompt
+  const missing: string[] = []
+  if (item.model_id) {
+    const exists = props.models.some((m) => Number(m.id) === Number(item.model_id))
+    if (exists) {
+      form.model_id = Number(item.model_id)
+    } else {
+      missing.push('原模型已不可用')
+    }
+  }
   if (item.params?.resolution) form.resolution = item.params.resolution
   if (item.params?.aspect_ratio) form.aspect_ratio = item.params.aspect_ratio
+  if (item.params?.count) form.count = Math.max(1, Math.min(4, Number(item.params.count)))
+  if (item.params?.quality) form.quality = item.params.quality
+  if (Array.isArray(item.input_assets) && item.input_assets.length > 0) {
+    missing.push('请重新确认参考图')
+  }
+  refreshEstimate()
   versionDrawer.value = false
-  ElMessage.success('已恢复该历史版本的提示词与生成参数')
+  if (missing.length > 0) {
+    ElMessage.warning(`已恢复历史参数；注意：${missing.join('，')}`)
+  } else {
+    ElMessage.success('已完整恢复该历史版本的提示词与生成参数')
+  }
 }
 
 function viewVersion(item: any) {

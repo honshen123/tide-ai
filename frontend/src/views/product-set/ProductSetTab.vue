@@ -65,7 +65,7 @@
         <div>
           <div class="text-[13.5px] font-semibold text-[#1A1D24] mb-2">目标市场</div>
           <el-select v-model="form.market" size="large" class="w-full">
-            <el-option v-for="m in markets" :key="m.name" :label="`${m.code} · ${m.name}`" :value="m.name" />
+            <el-option v-for="m in markets" :key="m.name" :label="`${m.name}`" :value="m.name" />
           </el-select>
         </div>
         <div>
@@ -337,17 +337,47 @@ const dragIndex = ref<number | null>(null)
 const compareVisible = ref(false)
 let timer: any = null
 
+const prefKey = `tide_ps_pref_${authStore.tenant?.id || 'default'}`
+const savedPref = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(prefKey) || '{}') || {}
+  } catch {
+    return {}
+  }
+})()
+
 const form = reactive({
   model_id: undefined as number | undefined,
-  platform: 'TikTok Shop',
-  market: '印尼',
-  language: '中文',
+  platform: String(savedPref.platform || '淘宝'),
+  market: String(savedPref.market || '中国'),
+  language: String(savedPref.language || '中文'),
   selling_points: '',
   generate_title: false,
-  style: '高级轻奢',
-  resolution: '1K',
-  aspect_ratio: '3:4',
+  style: String(savedPref.style || '高级轻奢'),
+  resolution: String(savedPref.resolution || '1K'),
+  aspect_ratio: String(savedPref.aspect_ratio || '3:4'),
 })
+
+watch(
+  () => [form.platform, form.market, form.language, form.style, form.resolution, form.aspect_ratio],
+  () => {
+    try {
+      localStorage.setItem(
+        prefKey,
+        JSON.stringify({
+          platform: form.platform,
+          market: form.market,
+          language: form.language,
+          style: form.style,
+          resolution: form.resolution,
+          aspect_ratio: form.aspect_ratio,
+        })
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+)
 
 const customSlots = ref([
   { slot_type: 'main', slot_label: '主图', prompt: '' },
@@ -411,7 +441,11 @@ function onDropSlot(targetIdx: number) {
 async function regenSingle(resItem: any) {
   if (!activeTask.value || !resItem.subtask_id) return
   const res = await taskApi.regenerateSubtask(activeTask.value.task_no, resItem.subtask_id)
-  ElMessage.success(`已提交单张重新生成任务 ${res.task.task_no}`)
+  if (Number(res?.trimmed_ref_count || 0) > 0) {
+    ElMessage.warning(`已提交单张重绘任务 ${res.task.task_no}（单图最多支持 4 张参考图，已优先保留商品主体图）`)
+  } else {
+    ElMessage.success(`已提交单张重新生成任务 ${res.task.task_no}`)
+  }
   await authStore.fetchProfile()
 }
 

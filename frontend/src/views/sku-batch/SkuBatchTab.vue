@@ -192,6 +192,7 @@ const validationErrors = computed(() => {
     const msgs: string[] = []
     const code = (row.sku_code || '').trim()
     if (!code) msgs.push('SKU 编号不能为空')
+    else if (code.length > 64) msgs.push('SKU 编号长度不能超过 64 字符')
     else if (seen.has(code)) msgs.push(`与第 ${seen.get(code)! + 1} 行编号重复`)
     else seen.set(code, idx)
     if (!(row.color || '').trim()) msgs.push('颜色不能为空')

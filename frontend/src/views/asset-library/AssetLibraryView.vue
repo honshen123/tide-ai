@@ -455,8 +455,44 @@ async function batchDelete() {
 }
 
 async function batchDownload() {
-  for (const id of selectedIds.value) {
-    await openSignedAssetDownload(id)
+  if (!selectedIds.value.length) return
+  const token = localStorage.getItem('tide_access_token') || ''
+  try {
+    const resp = await fetch('/api/v1/assets/batch-download', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ ids: selectedIds.value }),
+    })
+    if (!resp.ok) {
+      let msg = '打包下载失败，请稍后重试'
+      try {
+        const err = await resp.json()
+        if (err?.message) msg = err.message
+      } catch {
+        // ignore parse error
+      }
+      ElMessage.error(msg)
+      return
+    }
+    const missingCount = Number(resp.headers.get('X-Tide-Missing-Count') || 0)
+    const packedCount = Number(resp.headers.get('X-Tide-Packed-Count') || selectedIds.value.length)
+    const blob = await resp.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `tide_assets_${Date.now()}.zip`
+    a.click()
+    URL.revokeObjectURL(url)
+    if (missingCount > 0) {
+      ElMessage.warning(`已打包 ${packedCount} 份素材，另有 ${missingCount} 份缺失（详见包内 manifest.json）`)
+    } else {
+      ElMessage.success(`已打包下载 ${packedCount} 份素材`)
+    }
+  } catch {
+    ElMessage.error('打包下载请求异常，请稍后重试')
   }
 }
 

@@ -133,7 +133,7 @@
           </div>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="checkin" :disabled="authStore.profile?.checked_in_today">
+              <el-dropdown-item v-if="authStore.profile?.checkin_enabled !== false" command="checkin" :disabled="authStore.profile?.checked_in_today">
                 {{ authStore.profile?.checked_in_today ? '今日已签到' : '每日签到领取 +20 积分' }}
               </el-dropdown-item>
               <el-dropdown-item command="billing">套餐升级与积分充值</el-dropdown-item>
@@ -158,6 +158,7 @@
 
           <div class="flex items-center gap-2.5">
             <el-button
+              v-if="authStore.profile?.checkin_enabled !== false"
               size="small"
               round
               plain

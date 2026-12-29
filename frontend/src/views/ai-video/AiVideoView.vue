@@ -260,20 +260,20 @@
           <button
             class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2.5 tide-btn-press"
             :class="
-              form.prompt.trim() && !submitting
+              form.prompt.trim() && !submitting && !estimating && estimatedCredits !== null
                 ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_6px_18px_rgba(62,91,255,0.28)] cursor-pointer'
                 : 'bg-[#ECEEF4] text-[#9AA1B2] cursor-not-allowed'
             "
-            :disabled="!form.prompt.trim() || submitting"
+            :disabled="!form.prompt.trim() || submitting || estimating || estimatedCredits === null"
             @click="submitVideo"
           >
-            <span>{{ submitting ? '正在提交任务...' : '生成视频' }}</span>
+            <span>{{ submitting ? '正在提交任务...' : estimating ? '正在计算积分...' : '生成视频' }}</span>
             <span
               class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full tide-num"
-              :class="form.prompt.trim() && !submitting ? 'bg-white/18 text-white' : 'bg-[#DFE3EC] text-[#7D8496]'"
+              :class="form.prompt.trim() && !submitting && !estimating && estimatedCredits !== null ? 'bg-white/18 text-white' : 'bg-[#DFE3EC] text-[#7D8496]'"
             >
               <TideIcon name="bolt" :size="12" />
-              <span>{{ estimatedCredits }} 积分</span>
+              <span>{{ estimating ? '估价中' : estimatedCredits !== null ? `${estimatedCredits} 积分` : '待估价' }}</span>
             </span>
           </button>
         </div>
@@ -678,8 +678,20 @@ async function onDrop(e: DragEvent) {
   }
 }
 
+let estimateSeq = 0
+const estimating = ref(false)
+const estimateError = ref('')
+
 async function refreshEstimate() {
-  if (!form.model_id) return
+  if (!form.model_id) {
+    estimatedCredits.value = null as any
+    return
+  }
+  const seq = ++estimateSeq
+  estimating.value = true
+  estimateError.value = ''
+  // 参数变化立即使旧报价失效，避免异步乱序响应误导用户
+  estimatedCredits.value = null as any
   try {
     const res = await creditApi.estimate({
       model_id: form.model_id,
@@ -688,9 +700,16 @@ async function refreshEstimate() {
       quantity: 1,
       duration: form.duration,
     })
-    estimatedCredits.value = Number(res?.total_credits ?? 80)
+    if (seq !== estimateSeq) return
+    estimatedCredits.value = Number(res?.total_credits ?? 0)
   } catch {
-    // keep current value
+    if (seq !== estimateSeq) return
+    estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+    estimatedCredits.value = null as any
+  } finally {
+    if (seq === estimateSeq) {
+      estimating.value = false
+    }
   }
 }
 

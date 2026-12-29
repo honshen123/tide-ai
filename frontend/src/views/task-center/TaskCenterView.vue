@@ -73,7 +73,7 @@
           <template #default="{ row }">
             <el-button text type="primary" size="small" @click="openDetail(row.task_no)">详情</el-button>
             <el-button v-if="row.results?.length" text type="primary" size="small" @click="downloadZip(row.task_no)">下载</el-button>
-            <el-button v-if="['failed', 'partial_success', 'cancelled'].includes(row.status)" text type="warning" size="small" @click="retryOne(row.task_no)">
+            <el-button v-if="['failed', 'partial_success'].includes(row.status)" text type="warning" size="small" @click="retryOne(row.task_no)">
               重试
             </el-button>
             <el-button v-if="['queued', 'processing'].includes(row.status)" text type="danger" size="small" @click="cancelOne(row.task_no)">
@@ -109,7 +109,7 @@
           <div class="col-span-2"><span class="text-[#9096A5]">提示词：</span>{{ detail.prompt }}</div>
           <div v-if="detail.error_message" class="col-span-2 p-2.5 rounded-lg bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-2 text-red-700">
             <span>{{ detail.error_message }}<template v-if="detail.refunded_credits > 0">（已自动退回 {{ detail.refunded_credits }} 积分）</template></span>
-            <el-button v-if="['failed', 'partial_success', 'cancelled'].includes(detail.status)" size="small" type="warning" plain @click="retryOne(detail.task_no); detailVisible = false">重试失败项</el-button>
+            <el-button v-if="['failed', 'partial_success'].includes(detail.status)" size="small" type="warning" plain @click="retryOne(detail.task_no); detailVisible = false">重试失败项</el-button>
           </div>
         </div>
 

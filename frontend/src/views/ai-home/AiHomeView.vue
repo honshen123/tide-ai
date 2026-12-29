@@ -26,6 +26,37 @@
         </div>
       </div>
 
+      <!-- 商家状态引导（仅在待审核/已拒绝/余额为 0 时提示） -->
+      <el-alert
+        v-if="!authStore.isAdmin && authStore.tenant?.audit_status === 'pending'"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="商家资料审核中"
+        description="您可以先熟悉工作台与创作模版，审核通过后即可正式提交生成任务。"
+      />
+      <el-alert
+        v-else-if="!authStore.isAdmin && authStore.tenant?.audit_status === 'rejected'"
+        type="error"
+        show-icon
+        :closable="false"
+        title="商家资料未通过审核"
+        description="请联系平台客服补充主体信息后重新提交审核。"
+      />
+      <el-alert
+        v-else-if="!authStore.isAdmin && (authStore.credits.available_credits || 0) <= 0"
+        type="info"
+        show-icon
+        :closable="false"
+        title="当前可用积分为 0"
+      >
+        <template #default>
+          <span class="text-xs">前往</span>
+          <button class="text-xs text-[#3E5BFF] font-medium hover:underline mx-1" @click="router.push('/billing')">套餐与积分</button>
+          <span class="text-xs">开通套餐或充值积分后即可开始出图。</span>
+        </template>
+      </el-alert>
+
       <!-- 中央白色圆角 Agent 创作对话卡片 -->
       <div class="bg-white rounded-[22px] border border-[#E7EAF2] shadow-[0_8px_32px_rgba(62,91,255,0.06)] p-5 space-y-3">
         <!-- 已引用素材胶囊 -->

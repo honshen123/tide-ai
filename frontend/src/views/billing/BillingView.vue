@@ -6,9 +6,11 @@
         <div class="text-xs text-[#666E80] font-medium">可用积分余额</div>
         <div class="text-3xl font-bold text-[#405CFF] mt-1 tide-num">{{ account.available_credits }}</div>
         <div class="text-[11.5px] text-[#5B6275] mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 tide-num">
-          <span>约 <strong class="text-[#20232B]">{{ Math.floor((account.available_credits || 0) / 16) }}</strong> 张 1K 主图</span>
+          <span v-if="imgUnitCredits">约 <strong class="text-[#20232B]">{{ Math.floor((account.available_credits || 0) / imgUnitCredits) }}</strong> 张 1K 图</span>
+          <span v-else class="text-[#9096A5]">生图单价加载中</span>
           <span class="text-[#CFD5E3]">|</span>
-          <span>约 <strong class="text-[#20232B]">{{ Math.floor((account.available_credits || 0) / 68) }}</strong> 条 720p 视频</span>
+          <span v-if="vidUnitCredits">约 <strong class="text-[#20232B]">{{ Math.floor((account.available_credits || 0) / vidUnitCredits) }}</strong> 条 720p 视频</span>
+          <span v-else class="text-[#9096A5]">{{ videoEstimateHint }}</span>
         </div>
         <div class="text-[11px] text-[#9096A5] mt-1 tide-num">当前冻结：{{ account.frozen_credits }} 积分</div>
       </div>
@@ -314,7 +316,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { billingApi, creditApi } from '@/api'
+import { billingApi, creditApi, modelApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useClientPager } from '@/composables/usePager'
 
@@ -335,6 +337,9 @@ const activeTab = ref('tx')
 const channels = ref<any[]>([])
 const selectedChannel = ref<string>('')
 const account = ref<any>({ available_credits: 0, frozen_credits: 0, total_recharged: 0, total_consumed: 0 })
+const imgUnitCredits = ref<number | null>(null)
+const vidUnitCredits = ref<number | null>(null)
+const videoEstimateHint = ref('视频单价加载中')
 const plans = ref<any[]>([])
 const rechargePackages = ref<any[]>([])
 const transactions = ref<any[]>([])
@@ -429,6 +434,30 @@ async function loadAll() {
   txTotal.value = Number(txRes.total ?? transactions.value.length)
   ordersData.value = ordRes || { membership_orders: [], recharge_orders: [] }
   invoices.value = invRes || []
+
+  // 动态读取已启用模型单价（替代固定除数 16/68）
+  try {
+    const modelList = await modelApi.available()
+    const items: any[] = Array.isArray(modelList) ? modelList : []
+    const imgModel = items.find((m: any) => m.model_type === 'image_gen' && !m.is_sandbox) || items.find((m: any) => m.model_type === 'image_gen')
+    const vidModel = items.find((m: any) => m.model_type === 'video_gen' && !m.is_sandbox)
+    if (imgModel) {
+      const ie = await creditApi.estimate({ model_id: imgModel.id, task_type: 'image_gen', resolution: '1K', quantity: 1 }).catch(() => null)
+      imgUnitCredits.value = ie?.total_credits > 0 ? Number(ie.total_credits) : null
+    }
+    if (vidModel) {
+      const ve = await creditApi.estimate({ model_id: vidModel.id, task_type: 'video_gen', resolution: '720p', quantity: 1, duration: 5 }).catch(() => null)
+      if (ve?.total_credits > 0) {
+        vidUnitCredits.value = Number(ve.total_credits)
+      } else {
+        videoEstimateHint.value = '暂未开放视频'
+      }
+    } else {
+      videoEstimateHint.value = '暂未开放视频'
+    }
+  } catch {
+    videoEstimateHint.value = '暂不可估算'
+  }
 }
 
 async function buyPlan(plan: any) {

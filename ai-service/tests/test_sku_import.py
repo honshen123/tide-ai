@@ -1,0 +1,41 @@
+import base64
+from app.main import _is_sku_header_row, sku_parse_excel, SkuExcelParseRequest
+
+
+def test_is_sku_header_row_exact_aliases_only():
+    # Valid header names / aliases
+    for h in ["sku_code", "SKU", "sku编号", "款号", "商品编号", "编码", "货号", "SKU-Code"]:
+        assert _is_sku_header_row(h) is True, f"Expected header match for {h}"
+
+    # Actual data rows MUST NOT be misclassified as headers!
+    for data in ["SKU-01", "SKU-DRESS-01", "SKU_2026_001", "sku12345", "A-1001"]:
+        assert _is_sku_header_row(data) is False, f"Data row misclassified as header: {data}"
+
+
+def test_headerless_csv_preserves_first_sku_row():
+    csv_text = "SKU-01,黑色,M,纯棉\nSKU-02,白色,L,纯棉\n"
+    b64 = base64.b64encode(csv_text.encode("utf-8")).decode("ascii")
+    res = sku_parse_excel(
+        SkuExcelParseRequest(filename="headerless.csv", content_b64=b64),
+        _service_id="test-service",
+    )
+    assert res["total_rows"] == 2
+    assert res["valid_rows"] == 2
+    assert res["rows"][0]["sku_code"] == "SKU-01"
+    assert res["rows"][1]["sku_code"] == "SKU-02"
+
+
+def test_csv_with_real_header_and_65_char_sku_code():
+    long_code = "S" * 65
+    csv_text = f"sku_code,color,size,spec\nSKU-01,红色,S,丝绸\n{long_code},蓝色,M,纯棉\n"
+    b64 = base64.b64encode(csv_text.encode("utf-8")).decode("ascii")
+    res = sku_parse_excel(
+        SkuExcelParseRequest(filename="with_header.csv", content_b64=b64),
+        _service_id="test-service",
+    )
+    assert res["total_rows"] == 2
+    assert res["valid_rows"] == 1
+    assert res["error_rows"] == 1
+    assert res["rows"][0]["valid"] is True
+    assert res["rows"][1]["valid"] is False
+    assert any("64" in e for e in res["rows"][1]["errors"])

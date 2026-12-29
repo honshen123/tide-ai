@@ -224,15 +224,64 @@ class AssetController
         }
         $zipPath = $zipDir . '/assets_' . date('YmdHis') . '_' . bin2hex(random_bytes(4)) . '.zip';
         $zip = new ZipArchive();
-        $zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            throw new BizException('创建素材压缩包失败', 50026, 500);
+        }
+
+        $packed = [];
+        $missing = [];
+        $usedNames = [];
         foreach ($assets as $idx => $a) {
-            $abs = $storage->getAbsolutePath($a['storage_key']);
+            $abs = $storage->getAbsolutePath((string)$a['storage_key']);
+            $origName = (string)($a['original_name'] ?: ('asset_' . ($idx + 1) . '.' . ($a['extension'] ?: 'png')));
+            $safeBase = preg_replace('/[^\p{L}\p{N}\._\-]/u', '_', basename($origName)) ?: ('asset_' . ($idx + 1));
+            $entryName = sprintf('%02d_%s', $idx + 1, $safeBase);
+            if (isset($usedNames[$entryName])) {
+                $ext = pathinfo($entryName, PATHINFO_EXTENSION);
+                $stem = pathinfo($entryName, PATHINFO_FILENAME);
+                $entryName = $stem . '_' . ($idx + 1) . ($ext !== '' ? '.' . $ext : '');
+            }
+            $usedNames[$entryName] = true;
+
             if (is_file($abs)) {
-                $zip->addFile($abs, sprintf('%02d_%s', $idx + 1, $a['original_name']));
+                $zip->addFile($abs, $entryName);
+                $packed[] = [
+                    'id'            => (int)$a['id'],
+                    'file_no'       => (string)($a['file_no'] ?? ''),
+                    'entry_name'    => $entryName,
+                    'original_name' => $origName,
+                    'mime_type'     => (string)($a['mime_type'] ?? ''),
+                    'file_size'     => (int)($a['file_size'] ?? 0),
+                ];
+            } else {
+                $missing[] = [
+                    'id'            => (int)$a['id'],
+                    'original_name' => $origName,
+                    'reason'        => 'storage_file_missing',
+                ];
             }
         }
+
+        if (empty($packed)) {
+            $zip->close();
+            @unlink($zipPath);
+            throw new BizException('所选素材的源存储文件均不可用，无法打包下载', 40423, 404);
+        }
+
+        $zip->addFromString('manifest.json', (string)json_encode([
+            'exported_at'   => date('c'),
+            'requested_ids' => $ids,
+            'packed_count'  => count($packed),
+            'missing_count' => count($missing),
+            'files'         => $packed,
+            'missing'       => $missing,
+        ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
         $zip->close();
-        return download($zipPath, 'tide_assets.zip');
+
+        return download($zipPath, 'tide_assets.zip')->header([
+            'X-Tide-Packed-Count'  => (string)count($packed),
+            'X-Tide-Missing-Count' => (string)count($missing),
+        ]);
     }
 
     public function toggleFavorite(Request $request, int $id): Response

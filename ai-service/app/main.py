@@ -78,7 +78,14 @@ SKU_MAX_UNZIPPED_BYTES = 20 * 1024 * 1024
 SKU_MAX_ROWS = 50
 SKU_MAX_COLS = 20
 SKU_MAX_CELL_LEN = 200
+SKU_HEADER_ALIASES = {"sku_code", "sku", "sku编号", "款号", "商品编号", "编码", "货号"}
 FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
+
+
+def _is_sku_header_row(first_cell: str) -> bool:
+    """精确匹配已知表头别名，避免无表头 CSV 中首条 SKU-01 被误判为表头而静默丢失"""
+    normalized = first_cell.strip().lower().replace(" ", "").replace("-", "_")
+    return normalized in SKU_HEADER_ALIASES
 
 
 def _has_formula_injection(val: str) -> bool:
@@ -220,7 +227,7 @@ def sku_parse_excel(
             vals = [str(c).strip() if c is not None else "" for c in raw_cols[:4]]
             while len(vals) < 4:
                 vals.append("")
-            if row_idx == 1 and "sku" in vals[0].lower():
+            if row_idx == 1 and _is_sku_header_row(vals[0]):
                 continue
             if not any(vals):
                 continue
@@ -238,7 +245,7 @@ def sku_parse_excel(
             vals = [c.strip() for c in cols[:4]]
             while len(vals) < 4:
                 vals.append("")
-            if row_idx == 1 and "sku" in vals[0].lower():
+            if row_idx == 1 and _is_sku_header_row(vals[0]):
                 continue
             if not any(vals):
                 continue
