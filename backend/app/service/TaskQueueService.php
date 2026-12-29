@@ -1106,29 +1106,84 @@ class TaskQueueService
             throw new BizException('创建 ZIP 压缩包失败', 50031, 500);
         }
         $added = 0;
+        $packed = [];
+        $missing = [];
+        $usedNames = [];
         foreach ($task['results'] as $idx => $res) {
-            $asset = $res['asset_file_id']
-                ? Db::name('asset_file')->where('id', $res['asset_file_id'])->where('tenant_id', (int)$task['tenant_id'])->find()
+            $assetId = (int)($res['asset_file_id'] ?? 0);
+            $asset = $assetId > 0
+                ? Db::name('asset_file')->where('id', $assetId)->where('tenant_id', (int)$task['tenant_id'])->whereNull('deleted_at')->find()
                 : null;
             if (!$asset) {
+                $missing[] = [
+                    'result_id'  => (int)($res['id'] ?? 0),
+                    'slot_label' => (string)($res['slot_label'] ?? ''),
+                    'reason'     => 'not_found_or_unavailable',
+                ];
                 continue;
             }
             $abs = $storage->getAbsolutePath($asset['storage_key']);
             if (!is_file($abs)) {
+                $missing[] = [
+                    'result_id'  => (int)($res['id'] ?? 0),
+                    'asset_id'   => $assetId,
+                    'slot_label' => (string)($res['slot_label'] ?? ''),
+                    'reason'     => 'storage_file_missing',
+                ];
                 continue;
             }
             $ext = $asset['extension'] ?: 'png';
             $skuPrefix = preg_replace('/[^\p{L}\p{N}_\-]/u', '_', (string)($res['sku_code'] ?? ''));
             $prefix = $skuPrefix !== '' ? ($skuPrefix . '_') : sprintf('%02d_', $idx + 1);
             $label = preg_replace('/[^\p{L}\p{N}_\-]/u', '_', (string)($res['slot_label'] ?: 'result'));
-            $filename = "{$prefix}{$label}.{$ext}";
-            if (!$zip->addFile($abs, $filename)) continue;
+            $baseName = "{$prefix}{$label}";
+            $filename = "{$baseName}.{$ext}";
+            $dupIdx = 2;
+            while (isset($usedNames[$filename])) {
+                $filename = "{$baseName}_{$dupIdx}.{$ext}";
+                $dupIdx++;
+            }
+            if (!$zip->addFile($abs, $filename)) {
+                $missing[] = [
+                    'result_id'  => (int)($res['id'] ?? 0),
+                    'asset_id'   => $assetId,
+                    'slot_label' => (string)($res['slot_label'] ?? ''),
+                    'reason'     => 'zip_add_failed',
+                ];
+                continue;
+            }
+            $usedNames[$filename] = true;
+            $packed[] = [
+                'filename'   => $filename,
+                'asset_id'   => $assetId,
+                'slot_label' => (string)($res['slot_label'] ?? ''),
+                'sku_code'   => (string)($res['sku_code'] ?? ''),
+            ];
             $added++;
         }
-        $closed = $zip->close();
-        if (!$closed || $added === 0) {
+        if ($added === 0) {
+            $zip->close();
             @unlink($zipPath);
             throw new BizException('结果文件均已丢失，无法打包下载', 40412, 404);
+        }
+        $manifestOk = $zip->addFromString('manifest.json', (string)json_encode([
+            'exported_at'   => date('c'),
+            'task_no'       => $taskNo,
+            'total_results' => count($task['results']),
+            'packed_count'  => count($packed),
+            'missing_count' => count($missing),
+            'files'         => $packed,
+            'missing'       => $missing,
+        ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        if (!$manifestOk) {
+            $zip->close();
+            @unlink($zipPath);
+            throw new BizException('压缩包清单写入失败，请稍后重试', 50032, 500);
+        }
+        $closed = $zip->close();
+        if (!$closed) {
+            @unlink($zipPath);
+            throw new BizException('压缩包生成失败，请稍后重试', 50033, 500);
         }
         return $zipPath;
     }
@@ -1271,11 +1326,54 @@ class TaskQueueService
             if (count($skus) > 50) {
                 throw new BizException('单次最多批量生成 50 个 SKU 图片', 42233, 422);
             }
+            $seenSkuCodes = [];
+            $hasFormula = static function (string $val): bool {
+                if ($val === '') {
+                    return false;
+                }
+                if (in_array($val[0], ['=', '+', '@', "\t", "\r"], true)) {
+                    return true;
+                }
+                $trimmed = ltrim($val);
+                if ($trimmed !== '' && in_array($trimmed[0], ['=', '+', '@'], true)) {
+                    return true;
+                }
+                if (str_starts_with($trimmed, '-') && strlen($trimmed) > 1 && !ctype_digit($trimmed[1])) {
+                    return true;
+                }
+                return false;
+            };
             foreach ($skus as $idx => $sku) {
-                $skuCode = trim((string)($sku['sku_code'] ?? ('SKU-' . ($idx + 1))));
-                $color = trim((string)($sku['color'] ?? '标准色'));
-                $size = trim((string)($sku['size'] ?? '均码'));
-                $specText = trim((string)($sku['spec'] ?? ''));
+                $rowNo = $idx + 1;
+                $rawCode = (string)($sku['sku_code'] ?? '');
+                $rawColor = (string)($sku['color'] ?? '');
+                $rawSize = (string)($sku['size'] ?? '');
+                $rawSpec = (string)($sku['spec'] ?? '');
+                foreach (['SKU 编号' => $rawCode, '颜色' => $rawColor, '尺码' => $rawSize, '规格' => $rawSpec] as $label => $rawVal) {
+                    if (mb_strlen($rawVal) > 200) {
+                        throw new BizException("第 {$rowNo} 行{$label}长度不能超过 200 字符", 42234, 422);
+                    }
+                    if ($hasFormula($rawVal)) {
+                        throw new BizException("第 {$rowNo} 行{$label}不能以特殊公式符号开头", 42235, 422);
+                    }
+                }
+                $skuCode = trim($rawCode);
+                $color = trim($rawColor);
+                $size = trim($rawSize);
+                $specText = trim($rawSpec);
+                if ($skuCode === '') {
+                    throw new BizException("第 {$rowNo} 行 SKU 编号不能为空", 42236, 422);
+                }
+                if (mb_strlen($skuCode) > 64) {
+                    throw new BizException("第 {$rowNo} 行 SKU 编号长度不能超过 64 字符", 42237, 422);
+                }
+                if (isset($seenSkuCodes[$skuCode])) {
+                    throw new BizException("第 {$rowNo} 行 SKU 编号与第 {$seenSkuCodes[$skuCode]} 行重复", 42238, 422);
+                }
+                if ($color === '' || $size === '') {
+                    throw new BizException("第 {$rowNo} 行颜色和尺码不能为空", 42239, 422);
+                }
+                $seenSkuCodes[$skuCode] = $rowNo;
                 $specs[] = [
                     'slot_type'  => 'sku',
                     'slot_label' => "{$skuCode}_{$color}_{$size}",

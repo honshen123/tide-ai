@@ -3,13 +3,16 @@ from app.main import _is_sku_header_row, sku_parse_excel, SkuExcelParseRequest
 
 
 def test_is_sku_header_row_exact_aliases_only():
-    # Valid header names / aliases
-    for h in ["sku_code", "SKU", "sku编号", "款号", "商品编号", "编码", "货号", "SKU-Code"]:
-        assert _is_sku_header_row(h) is True, f"Expected header match for {h}"
+    # Valid header rows (multi-column or strong alias)
+    assert _is_sku_header_row(["sku_code", "color", "size", "spec"]) is True
+    assert _is_sku_header_row(["SKU", "颜色", "尺码", "规格"]) is True
+    for h in ["sku_code", "sku编号", "款号", "商品编号", "货号", "SKU-Code"]:
+        assert _is_sku_header_row([h, "", "", ""]) is True, f"Expected header match for {h}"
 
     # Actual data rows MUST NOT be misclassified as headers!
+    assert _is_sku_header_row(["SKU", "黑色", "M", "纯棉"]) is False
     for data in ["SKU-01", "SKU-DRESS-01", "SKU_2026_001", "sku12345", "A-1001"]:
-        assert _is_sku_header_row(data) is False, f"Data row misclassified as header: {data}"
+        assert _is_sku_header_row([data, "黑色", "M", "纯棉"]) is False, f"Data row misclassified as header: {data}"
 
 
 def test_headerless_csv_preserves_first_sku_row():
@@ -66,3 +69,15 @@ def test_headerless_csv_50_rows_allowed():
     )
     assert res["total_rows"] == 50
     assert res["valid_rows"] == 50
+
+
+def test_headerless_csv_with_sku_as_first_code_preserves_row():
+    csv_text = "SKU,黑色,M,纯棉\nSKU-02,白色,L,纯棉\n"
+    b64 = base64.b64encode(csv_text.encode("utf-8")).decode("ascii")
+    res = sku_parse_excel(
+        SkuExcelParseRequest(filename="sku_literal.csv", content_b64=b64),
+        _service_id="test-service",
+    )
+    assert res["total_rows"] == 2
+    assert res["rows"][0]["sku_code"] == "SKU"
+    assert res["rows"][1]["sku_code"] == "SKU-02"

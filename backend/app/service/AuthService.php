@@ -408,9 +408,15 @@ class AuthService
         unset($user['password_hash']);
 
         $tenant = Db::name('sys_tenant')->where('id', (int)$user['tenant_id'])->find();
-        $plan = $tenant && $tenant['plan_id']
-            ? Db::name('membership_plan')->where('id', (int)$tenant['plan_id'])->find()
-            : null;
+        $activePlanId = $tenant && !empty($tenant['plan_id']) && strtotime((string)($tenant['plan_expire_at'] ?? '')) > time()
+            ? (int)$tenant['plan_id']
+            : 0;
+        $plan = $activePlanId > 0
+            ? Db::name('membership_plan')->where('id', $activePlanId)->where('status', 1)->find()
+            : Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();
+        if (!$plan) {
+            $plan = Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();
+        }
         $credits = (new CreditService())->getAccount((int)$user['tenant_id']);
 
         $roles = Db::name('sys_role')

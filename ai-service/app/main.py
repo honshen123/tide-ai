@@ -79,13 +79,25 @@ SKU_MAX_ROWS = 50
 SKU_MAX_COLS = 20
 SKU_MAX_CELL_LEN = 200
 SKU_HEADER_ALIASES = {"sku_code", "sku", "sku编号", "款号", "商品编号", "编码", "货号"}
+SKU_STRONG_HEADER_ALIASES = {"sku_code", "sku编号", "商品编号", "款号", "货号"}
+SKU_OTHER_HEADER_ALIASES = {"color", "颜色", "色号", "色", "size", "尺码", "尺寸", "码数", "spec", "规格", "规格备注", "备注", "description"}
 FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
 
 
-def _is_sku_header_row(first_cell: str) -> bool:
-    """精确匹配已知表头别名，避免无表头 CSV 中首条 SKU-01 被误判为表头而静默丢失"""
-    normalized = first_cell.strip().lower().replace(" ", "").replace("-", "_")
-    return normalized in SKU_HEADER_ALIASES
+def _is_sku_header_row(row_cells: List[str]) -> bool:
+    """结合多列识别表头，避免无表头 CSV 中首条编号为 SKU 的数据行被误判丢失"""
+    if not row_cells:
+        return False
+    first = row_cells[0].strip().lower().replace(" ", "").replace("-", "_")
+    if first not in SKU_HEADER_ALIASES:
+        return False
+    if first in SKU_STRONG_HEADER_ALIASES:
+        return True
+    for cell in row_cells[1:4]:
+        norm = cell.strip().lower().replace(" ", "").replace("-", "_")
+        if norm in SKU_OTHER_HEADER_ALIASES:
+            return True
+    return False
 
 
 def _has_formula_injection(val: str) -> bool:
@@ -93,7 +105,10 @@ def _has_formula_injection(val: str) -> bool:
         return False
     if val[0] in FORMULA_PREFIXES:
         return True
-    if val.startswith("-") and len(val) > 1 and not val[1].isdigit():
+    trimmed = val.strip()
+    if trimmed and trimmed[0] in ("=", "+", "@"):
+        return True
+    if trimmed.startswith("-") and len(trimmed) > 1 and not trimmed[1].isdigit():
         return True
     return False
 
@@ -225,7 +240,7 @@ def sku_parse_excel(
             vals = [str(c).strip() if c is not None else "" for c in raw_cols[:4]]
             while len(vals) < 4:
                 vals.append("")
-            if row_idx == 1 and _is_sku_header_row(vals[0]):
+            if row_idx == 1 and _is_sku_header_row(vals):
                 continue
             if not any(vals):
                 continue
@@ -243,7 +258,7 @@ def sku_parse_excel(
             vals = [c.strip() for c in cols[:4]]
             while len(vals) < 4:
                 vals.append("")
-            if row_idx == 1 and _is_sku_header_row(vals[0]):
+            if row_idx == 1 and _is_sku_header_row(vals):
                 continue
             if not any(vals):
                 continue

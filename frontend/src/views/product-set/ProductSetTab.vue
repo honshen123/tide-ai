@@ -210,20 +210,24 @@
         </el-select>
       </div>
 
+      <div v-if="estimateError" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+        {{ estimateError }}
+      </div>
+
       <button
         class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2 transition"
         :class="
-          form.selling_points.trim() && !submitting
+          form.selling_points.trim() && !submitting && !estimating && (estimateCredits ?? 0) > 0
             ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_4px_14px_rgba(62,91,255,0.28)] cursor-pointer'
             : 'bg-[#ECEEF4] text-[#9AA1B2] cursor-not-allowed'
         "
-        :disabled="!form.selling_points.trim() || submitting"
+        :disabled="!form.selling_points.trim() || submitting || estimating || !((estimateCredits ?? 0) > 0)"
         @click="submitProductSet"
       >
-        <span>{{ submitting ? '正在生成套图...' : `生成商品套图（${currentSlotCount} 张）` }}</span>
+        <span>{{ submitting ? '正在生成套图...' : estimating ? '正在计算积分...' : `生成商品套图（${currentSlotCount} 张）` }}</span>
         <span class="inline-flex items-center gap-1 text-xs opacity-90">
           <TideIcon name="bolt" :size="13" />
-          <span>{{ estimateCredits }}积分</span>
+          <span>{{ estimating ? '估价中' : (estimateCredits ?? 0) > 0 ? `${estimateCredits} 积分` : '待估价' }}</span>
         </span>
       </button>
     </div>
@@ -291,7 +295,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { creditApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
@@ -331,7 +335,10 @@ const aiAutoColor = ref(true)
 const writingCopy = ref(false)
 const submitting = ref(false)
 const generatedTitle = ref('')
-const estimateCredits = ref(50)
+const estimateCredits = ref<number | null>(null)
+const estimating = ref(false)
+const estimateError = ref('')
+let estimateSeq = 0
 const activeTask = ref<any>(null)
 const dragIndex = ref<number | null>(null)
 const compareVisible = ref(false)
@@ -400,14 +407,37 @@ watch(
 )
 
 async function refreshEstimate() {
-  if (!form.model_id) return
-  const est = await creditApi.estimate({
-    model_id: form.model_id,
-    task_type: 'product_set',
-    resolution: form.resolution,
-    quantity: currentSlotCount.value,
-  })
-  estimateCredits.value = est.total_credits
+  const seq = ++estimateSeq
+  if (!form.model_id) {
+    estimating.value = false
+    estimateCredits.value = null
+    estimateError.value = ''
+    return
+  }
+  estimating.value = true
+  estimateError.value = ''
+  estimateCredits.value = null
+  try {
+    const est = await creditApi.estimate({
+      model_id: form.model_id,
+      task_type: 'product_set',
+      resolution: form.resolution,
+      quantity: currentSlotCount.value,
+    })
+    if (seq !== estimateSeq) return
+    if (est && Number(est.total_credits) > 0) {
+      estimateCredits.value = Number(est.total_credits)
+    } else {
+      estimateCredits.value = null
+      estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+    }
+  } catch {
+    if (seq !== estimateSeq) return
+    estimateCredits.value = null
+    estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+  } finally {
+    if (seq === estimateSeq) estimating.value = false
+  }
 }
 
 function openPicker(key: string) {
@@ -440,9 +470,21 @@ function onDropSlot(targetIdx: number) {
 
 async function regenSingle(resItem: any) {
   if (!activeTask.value || !resItem.subtask_id) return
+  const refCount = Array.isArray(activeTask.value.input_assets) ? activeTask.value.input_assets.length : 0
+  if (refCount > 4) {
+    try {
+      await ElMessageBox.confirm(
+        `原套图包含 ${refCount} 张参考图，单张重绘最多支持 4 张。继续提交将优先保留商品主体图并自动裁剪其余参考图，是否确认提交？`,
+        '确认参考图数量变更',
+        { confirmButtonText: '确认提交', cancelButtonText: '取消', type: 'warning' }
+      )
+    } catch {
+      return
+    }
+  }
   const res = await taskApi.regenerateSubtask(activeTask.value.task_no, resItem.subtask_id)
   if (Number(res?.trimmed_ref_count || 0) > 0) {
-    ElMessage.warning(`已提交单张重绘任务 ${res.task.task_no}（单图最多支持 4 张参考图，已优先保留商品主体图）`)
+    ElMessage.warning(`已提交单张重绘任务 ${res.task.task_no}（已优先保留商品主体图）`)
   } else {
     ElMessage.success(`已提交单张重新生成任务 ${res.task.task_no}`)
   }

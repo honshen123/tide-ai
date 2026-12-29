@@ -456,9 +456,10 @@ async function loadAll() {
         allowedCodes = []
       }
     }
-    const items = allowedCodes.includes('*')
+    const items = (allowedCodes.includes('*')
       ? rawItems
       : rawItems.filter((m: any) => allowedCodes.includes(String(m.model_code)))
+    ).filter((m: any) => m.is_configured !== false || Boolean(m.is_sandbox))
 
     const imgModel = items.find((m: any) => m.model_type === 'image_gen' && !m.is_sandbox) || items.find((m: any) => m.model_type === 'image_gen')
     const vidModel = items.find((m: any) => m.model_type === 'video_gen' && !m.is_sandbox)
@@ -591,7 +592,8 @@ function openCheckout() {
 async function refreshOrderPayment() {
   refreshingPay.value = true
   try {
-    await Promise.all([loadAll(), authStore.fetchProfile()])
+    await authStore.fetchProfile()
+    await loadAll()
     const hit = allOrders.value.find((o: any) => o.order_no === pendingOrder.value?.order_no)
     if (hit && hit.status === 'paid') {
       ElMessage.success('支付已确认，积分与套餐已实时到账')
@@ -611,7 +613,8 @@ async function confirmSandboxPay() {
     await billingApi.confirmSandbox(pendingOrder.value.order_no)
     ElMessage.success('支付成功，积分与套餐已实时到账')
     payDialogVisible.value = false
-    await Promise.all([loadAll(), authStore.fetchProfile()])
+    await authStore.fetchProfile()
+    await loadAll()
   } finally {
     confirmingPay.value = false
   }

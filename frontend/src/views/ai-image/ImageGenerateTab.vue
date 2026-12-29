@@ -393,7 +393,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { assetApi, creditApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
@@ -416,6 +416,7 @@ const submitting = ref(false)
 const bottomTab = ref<'templates' | 'history'>('templates')
 
 const refAssets = ref<any[]>([])
+const restoreWarning = ref('')
 const estimateInfo = ref<any>(null)
 const estimating = ref(false)
 const estimateError = ref('')
@@ -483,12 +484,13 @@ watch(
 )
 
 async function refreshEstimate() {
+  const seq = ++estimateSeq
   if (!form.model_id) {
+    estimating.value = false
     estimateInfo.value = null
     estimateError.value = ''
     return
   }
-  const seq = ++estimateSeq
   estimating.value = true
   estimateError.value = ''
   // 参数变化立即使旧报价失效，避免异步乱序响应误导用户
@@ -577,6 +579,18 @@ async function submitGeneration() {
   if (promptVariables.value.length > 0) {
     ElMessage.warning(`请先填写并替换提示词变量：${promptVariables.value.join('、')}`)
     return
+  }
+  if (restoreWarning.value) {
+    try {
+      await ElMessageBox.confirm(
+        `当前参数恢复自历史版本，存在变更：${restoreWarning.value}。本次预计消耗 ${estimateInfo.value.total_credits} 积分，是否确认继续生成？`,
+        '确认参数与参考图变更',
+        { confirmButtonText: '确认生成', cancelButtonText: '返回检查', type: 'warning' }
+      )
+      restoreWarning.value = ''
+    } catch {
+      return
+    }
   }
   submitting.value = true
   try {
@@ -719,8 +733,10 @@ function restoreVersion(item: any) {
   refreshEstimate()
   versionDrawer.value = false
   if (missing.length > 0) {
+    restoreWarning.value = missing.join('；')
     ElMessage.warning(`已恢复历史参数；注意：${missing.join('，')}`)
   } else {
+    restoreWarning.value = ''
     ElMessage.success('已完整恢复该历史版本的提示词与生成参数')
   }
 }

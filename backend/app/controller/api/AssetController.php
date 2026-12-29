@@ -279,7 +279,7 @@ class AssetController
             throw new BizException('所选素材的源存储文件均不可用，无法打包下载', 40423, 404);
         }
 
-        $zip->addFromString('manifest.json', (string)json_encode([
+        $manifestOk = $zip->addFromString('manifest.json', (string)json_encode([
             'exported_at'   => date('c'),
             'requested_ids' => $ids,
             'packed_count'  => count($packed),
@@ -287,6 +287,11 @@ class AssetController
             'files'         => $packed,
             'missing'       => $missing,
         ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        if (!$manifestOk) {
+            $zip->close();
+            @unlink($zipPath);
+            throw new BizException('压缩包清单写入失败，请稍后重试', 50026, 500);
+        }
         if (!$zip->close()) {
             @unlink($zipPath);
             throw new BizException('压缩包生成失败，请稍后重试', 50027, 500);

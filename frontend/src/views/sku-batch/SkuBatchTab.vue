@@ -91,15 +91,19 @@
         <el-button size="small" type="warning" plain @click="router.push('/billing')">去充值</el-button>
       </div>
 
+      <div v-if="estimateError" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+        {{ estimateError }}
+      </div>
+
       <el-button
         type="primary"
         size="large"
         class="w-full !rounded-xl font-semibold"
         :loading="submitting"
-        :disabled="validationErrors.length > 0"
+        :disabled="validationErrors.length > 0 || skus.length > 50 || estimating || !(estimatedCredits > 0)"
         @click="submitSkuBatch"
       >
-        批量生成 {{ skus.length }} 个 SKU 图片{{ estimatedCredits > 0 ? `（预计 ${estimatedCredits} 积分）` : '' }}
+        {{ estimating ? '正在计算积分...' : `批量生成 ${skus.length} 个 SKU 图片${estimatedCredits > 0 ? `（预计 ${estimatedCredits} 积分）` : ''}` }}
       </el-button>
     </div>
 
@@ -188,9 +192,15 @@ const FORMULA_PREFIXES = ['=', '+', '@', '\t', '\r']
 function hasFormulaPrefix(val: string): boolean {
   if (!val) return false
   if (FORMULA_PREFIXES.includes(val[0])) return true
-  if (val.startsWith('-') && val.length > 1 && !/\d/.test(val[1])) return true
+  const trimmed = val.trimStart()
+  if (trimmed && ['=', '+', '@'].includes(trimmed[0])) return true
+  if (trimmed.startsWith('-') && trimmed.length > 1 && !/\d/.test(trimmed[1])) return true
   return false
 }
+
+const estimating = ref(false)
+const estimateError = ref('')
+let estimateSeq = 0
 
 // 实时逐行 SKU 数据校验与错误行定位（与后端安全校验规则保持一致）
 const validationErrors = computed(() => {
@@ -244,7 +254,16 @@ watch(
 watch(
   () => [modelId.value, skus.value.length],
   async ([mid, qty]) => {
-    if (!mid || !qty) return
+    const seq = ++estimateSeq
+    if (!mid || !qty || Number(qty) > 50) {
+      estimating.value = false
+      estimatedCredits.value = 0
+      estimateError.value = Number(qty) > 50 ? '单次最多支持 50 个 SKU，请删减超出部分' : ''
+      return
+    }
+    estimating.value = true
+    estimateError.value = ''
+    estimatedCredits.value = 0
     try {
       const est = await creditApi.estimate({
         model_id: Number(mid),
@@ -252,9 +271,19 @@ watch(
         resolution: '1K',
         quantity: Number(qty),
       })
-      estimatedCredits.value = Number(est?.total_credits || 0)
+      if (seq !== estimateSeq) return
+      if (est && Number(est.total_credits) > 0) {
+        estimatedCredits.value = Number(est.total_credits)
+      } else {
+        estimatedCredits.value = 0
+        estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+      }
     } catch {
+      if (seq !== estimateSeq) return
       estimatedCredits.value = 0
+      estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+    } finally {
+      if (seq === estimateSeq) estimating.value = false
     }
   },
   { immediate: true }
@@ -288,6 +317,10 @@ function clearRowServerErrors(row: any) {
 }
 
 function addSku() {
+  if (skus.value.length >= 50) {
+    ElMessage.warning('单次最多批量生成 50 个 SKU 图片')
+    return
+  }
   skus.value.push({ sku_code: `SKU-${skus.value.length + 1}`, color: '新色号', size: '标准码', spec: '' })
 }
 
@@ -323,8 +356,16 @@ async function importExcelOrCsv(file: File) {
 }
 
 async function submitSkuBatch() {
+  if (skus.value.length > 50) {
+    ElMessage.error('单次最多批量生成 50 个 SKU 图片')
+    return
+  }
   if (validationErrors.value.length > 0) {
     ElMessage.error('请先修正所有标红异常行')
+    return
+  }
+  if (estimating.value || !(estimatedCredits.value > 0)) {
+    ElMessage.warning('请等待最新积分报价加载完成后再提交')
     return
   }
   submitting.value = true
