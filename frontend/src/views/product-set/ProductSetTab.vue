@@ -516,7 +516,7 @@ async function aiWriteSellingPoints() {
 }
 
 async function submitProductSet() {
-  if (!form.selling_points.trim()) return
+  if (!form.selling_points.trim() || estimating.value || !((estimateCredits.value ?? 0) > 0)) return
   submitting.value = true
   try {
     const allIds = [...slotAssets.product, ...slotAssets.scene, ...slotAssets.character].map((a) => a.id)

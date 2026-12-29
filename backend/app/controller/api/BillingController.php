@@ -22,7 +22,7 @@ class BillingController
             if (\app\common\SecurityConfig::isProduction() && $p['code'] === 'free') {
                 $p['monthly_credits'] = 0;
                 $p['features'] = $registerGiftCredits > 0
-                    ? ['工作台和素材空间体验', "新商家审核通过后赠送 {$registerGiftCredits} 体验积分（按系统规则发放）"]
+                    ? ['工作台和素材空间体验', "注册即赠 {$registerGiftCredits} 体验积分，审核通过后可用于生成"]
                     : ['工作台和素材空间体验', '生成任务须经审核及购买积分'];
             }
         }

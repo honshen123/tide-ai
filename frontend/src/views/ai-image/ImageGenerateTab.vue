@@ -587,7 +587,6 @@ async function submitGeneration() {
         '确认参数与参考图变更',
         { confirmButtonText: '确认生成', cancelButtonText: '返回检查', type: 'warning' }
       )
-      restoreWarning.value = ''
     } catch {
       return
     }
@@ -603,6 +602,7 @@ async function submitGeneration() {
       count: form.count,
       quality: form.quality,
     })
+    restoreWarning.value = ''
     activeTask.value = res.task
     ElMessage.success('生成任务已提交，正在处理中')
     await authStore.fetchProfile()

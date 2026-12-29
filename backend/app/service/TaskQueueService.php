@@ -1199,9 +1199,13 @@ class TaskQueueService
         if (!$tenant || (int)$tenant['status'] !== 1 || $tenant['audit_status'] !== 'approved') {
             throw new BizException('商家尚未审核通过或已停用', 40348, 403);
         }
-        $planId = strtotime((string)$tenant['plan_expire_at']) > time() ? (int)$tenant['plan_id'] : 0;
-        $plan = $planId > 0 ? Db::name('membership_plan')->where('id', $planId)->where('status', 1)->find()
+        $planId = strtotime((string)($tenant['plan_expire_at'] ?? '')) > time() ? (int)$tenant['plan_id'] : 0;
+        $plan = $planId > 0
+            ? Db::name('membership_plan')->where('id', $planId)->where('status', 1)->find()
             : Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();
+        if (!$plan) {
+            $plan = Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();
+        }
         $modelCode = (string)Db::name('ai_model')->where('id', $modelId)->value('model_code');
         $allowed = $plan ? (json_decode((string)$plan['allowed_models_json'], true) ?: []) : [];
         if (!$plan || (!in_array('*', $allowed, true) && !in_array($modelCode, $allowed, true))) {
@@ -1376,7 +1380,7 @@ class TaskQueueService
                 $seenSkuCodes[$skuCode] = $rowNo;
                 $specs[] = [
                     'slot_type'  => 'sku',
-                    'slot_label' => "{$skuCode}_{$color}_{$size}",
+                    'slot_label' => mb_substr("{$skuCode}_{$color}_{$size}", 0, 128, 'UTF-8'),
                     'sku_code'   => $skuCode,
                     'prompt'     => "{$prompt}。严格保持原商品核心版型一致；SKU:{$skuCode}, 颜色:{$color}, 尺码:{$size}" . ($specText ? ", 规格:{$specText}" : ''),
                     'params'     => ['resolution' => $resolution, 'aspect_ratio' => $aspectRatio, 'sku_code' => $skuCode, 'color' => $color, 'size' => $size],

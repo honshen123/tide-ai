@@ -81,3 +81,20 @@ def test_headerless_csv_with_sku_as_first_code_preserves_row():
     assert res["total_rows"] == 2
     assert res["rows"][0]["sku_code"] == "SKU"
     assert res["rows"][1]["sku_code"] == "SKU-02"
+
+
+def test_headerless_csv_edge_aliases_and_leading_blank_row():
+    # Edge aliases must NOT be dropped as headers
+    assert _is_sku_header_row(["货号", "奶白", "350ml", "单杯"]) is False
+    assert _is_sku_header_row(["SKU", "奶白", "350ml", "备注"]) is False
+
+    # Leading blank row followed by real header must still skip the header
+    csv_text = ",,,\nsku_code,color,size,spec\nSKU-01,黑色,M,纯棉\nSKU-02,白色,L,纯棉\n"
+    b64 = base64.b64encode(csv_text.encode("utf-8")).decode("ascii")
+    res = sku_parse_excel(
+        SkuExcelParseRequest(filename="leading_blank.csv", content_b64=b64),
+        _service_id="test-service",
+    )
+    assert res["total_rows"] == 2
+    assert res["rows"][0]["sku_code"] == "SKU-01"
+    assert res["rows"][1]["sku_code"] == "SKU-02"

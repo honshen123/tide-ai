@@ -85,19 +85,23 @@ FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
 
 
 def _is_sku_header_row(row_cells: List[str]) -> bool:
-    """结合多列识别表头，避免无表头 CSV 中首条编号为 SKU 的数据行被误判丢失"""
+    """结合整行多列强证据识别表头，避免无表头时首条货号或备注列被误判丢失"""
     if not row_cells:
         return False
     first = row_cells[0].strip().lower().replace(" ", "").replace("-", "_")
     if first not in SKU_HEADER_ALIASES:
         return False
-    if first in SKU_STRONG_HEADER_ALIASES:
-        return True
+    other_matches = 0
     for cell in row_cells[1:4]:
         norm = cell.strip().lower().replace(" ", "").replace("-", "_")
         if norm in SKU_OTHER_HEADER_ALIASES:
-            return True
-    return False
+            other_matches += 1
+    non_empty_others = sum(1 for cell in row_cells[1:4] if cell.strip())
+    if first in SKU_STRONG_HEADER_ALIASES:
+        # 强别名仍需至少 1 列其他表头旁证（除非整行仅有 1 列）
+        return other_matches >= 1 or non_empty_others == 0
+    # 弱别名（如 SKU / 编码）至少需要 2 列其他表头旁证，避免 "SKU,奶白,350ml,备注" 误判
+    return other_matches >= 2
 
 
 def _has_formula_injection(val: str) -> bool:
@@ -233,6 +237,7 @@ def sku_parse_excel(
 
         wb = openpyxl.load_workbook(BytesIO(raw), read_only=True, data_only=True)
         ws = wb.active
+        checked_header = False
         for row_idx, r in enumerate(ws.iter_rows(values_only=True), start=1):
             raw_cols = list(r)
             if len(raw_cols) > SKU_MAX_COLS:
@@ -240,10 +245,12 @@ def sku_parse_excel(
             vals = [str(c).strip() if c is not None else "" for c in raw_cols[:4]]
             while len(vals) < 4:
                 vals.append("")
-            if row_idx == 1 and _is_sku_header_row(vals):
-                continue
             if not any(vals):
                 continue
+            if not checked_header:
+                checked_header = True
+                if _is_sku_header_row(vals):
+                    continue
             if len(rows) >= SKU_MAX_ROWS:
                 raise HTTPException(status_code=422, detail=f"SKU 表格行数超过上限 ({SKU_MAX_ROWS} 行)")
             rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
@@ -252,16 +259,19 @@ def sku_parse_excel(
             raise HTTPException(status_code=422, detail="CSV 文件包含非法空字节，拒绝解析")
         text = raw.decode("utf-8-sig", errors="strict")
         reader = csv.reader(StringIO(text))
+        checked_header = False
         for row_idx, cols in enumerate(reader, start=1):
             if len(cols) > SKU_MAX_COLS:
                 raise HTTPException(status_code=422, detail=f"SKU CSV 列数超过上限 ({SKU_MAX_COLS} 列)")
             vals = [c.strip() for c in cols[:4]]
             while len(vals) < 4:
                 vals.append("")
-            if row_idx == 1 and _is_sku_header_row(vals):
-                continue
             if not any(vals):
                 continue
+            if not checked_header:
+                checked_header = True
+                if _is_sku_header_row(vals):
+                    continue
             if len(rows) >= SKU_MAX_ROWS:
                 raise HTTPException(status_code=422, detail=f"SKU CSV 行数超过上限 ({SKU_MAX_ROWS} 行)")
             rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
