@@ -123,20 +123,21 @@ class MembershipLifecycleService
                 ]);
 
                 Db::name('sys_operation_log')->insert([
-                    'tenant_id'   => $tenantId,
-                    'user_id'     => 0,
-                    'module'      => 'membership_lifecycle',
-                    'action'      => 'auto_downgrade_expired',
-                    'method'      => 'CRON',
-                    'path'        => '/cron/membership/process-expirations',
-                    'ip'          => '127.0.0.1',
-                    'params_json' => json_encode([
+                    'tenant_id'       => $tenantId,
+                    'user_id'         => 0,
+                    'module'          => 'membership_lifecycle',
+                    'action'          => 'auto_downgrade_expired',
+                    'http_method'     => 'CRON',
+                    'path'            => '/cron/membership/process-expirations',
+                    'ip'              => '127.0.0.1',
+                    'request_summary' => json_encode([
                         'from_plan_id' => $oldPlanId,
                         'to_plan_id'   => $freePlanId,
                         'expired_at'   => $t['plan_expire_at'],
                     ], JSON_UNESCAPED_UNICODE),
-                    'status_code' => 200,
-                    'created_at'  => $now,
+                    'response_code'   => 200,
+                    'duration_ms'     => 0,
+                    'created_at'      => $now,
                 ]);
             });
 

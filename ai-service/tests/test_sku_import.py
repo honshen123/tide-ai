@@ -39,3 +39,30 @@ def test_csv_with_real_header_and_65_char_sku_code():
     assert res["rows"][0]["valid"] is True
     assert res["rows"][1]["valid"] is False
     assert any("64" in e for e in res["rows"][1]["errors"])
+
+
+def test_headerless_csv_51_rows_rejected_with_422():
+    import pytest
+    from fastapi import HTTPException
+
+    lines = [f"SKU-{i:02d},黑色,M,纯棉" for i in range(1, 52)]
+    csv_text = "\n".join(lines) + "\n"
+    b64 = base64.b64encode(csv_text.encode("utf-8")).decode("ascii")
+    with pytest.raises(HTTPException) as exc_info:
+        sku_parse_excel(
+            SkuExcelParseRequest(filename="headerless_51.csv", content_b64=b64),
+            _service_id="test-service",
+        )
+    assert exc_info.value.status_code == 422
+
+
+def test_headerless_csv_50_rows_allowed():
+    lines = [f"SKU-{i:02d},黑色,M,纯棉" for i in range(1, 51)]
+    csv_text = "\n".join(lines) + "\n"
+    b64 = base64.b64encode(csv_text.encode("utf-8")).decode("ascii")
+    res = sku_parse_excel(
+        SkuExcelParseRequest(filename="headerless_50.csv", content_b64=b64),
+        _service_id="test-service",
+    )
+    assert res["total_rows"] == 50
+    assert res["valid_rows"] == 50

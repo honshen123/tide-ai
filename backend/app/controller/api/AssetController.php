@@ -231,7 +231,10 @@ class AssetController
         $packed = [];
         $missing = [];
         $usedNames = [];
+        $foundIds = [];
         foreach ($assets as $idx => $a) {
+            $aid = (int)$a['id'];
+            $foundIds[$aid] = true;
             $abs = $storage->getAbsolutePath((string)$a['storage_key']);
             $origName = (string)($a['original_name'] ?: ('asset_' . ($idx + 1) . '.' . ($a['extension'] ?: 'png')));
             $safeBase = preg_replace('/[^\p{L}\p{N}\._\-]/u', '_', basename($origName)) ?: ('asset_' . ($idx + 1));
@@ -243,10 +246,9 @@ class AssetController
             }
             $usedNames[$entryName] = true;
 
-            if (is_file($abs)) {
-                $zip->addFile($abs, $entryName);
+            if (is_file($abs) && $zip->addFile($abs, $entryName)) {
                 $packed[] = [
-                    'id'            => (int)$a['id'],
+                    'id'            => $aid,
                     'file_no'       => (string)($a['file_no'] ?? ''),
                     'entry_name'    => $entryName,
                     'original_name' => $origName,
@@ -255,9 +257,18 @@ class AssetController
                 ];
             } else {
                 $missing[] = [
-                    'id'            => (int)$a['id'],
+                    'id'            => $aid,
                     'original_name' => $origName,
-                    'reason'        => 'storage_file_missing',
+                    'reason'        => is_file($abs) ? 'zip_add_failed' : 'storage_file_missing',
+                ];
+            }
+        }
+        // R06: 将未查询到的请求 ID 也记入 missing（使用统一脱敏原因，不泄露跨租户资产存在性）
+        foreach ($ids as $reqId) {
+            if (!isset($foundIds[(int)$reqId])) {
+                $missing[] = [
+                    'id'     => (int)$reqId,
+                    'reason' => 'not_found_or_unavailable',
                 ];
             }
         }
@@ -276,7 +287,10 @@ class AssetController
             'files'         => $packed,
             'missing'       => $missing,
         ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-        $zip->close();
+        if (!$zip->close()) {
+            @unlink($zipPath);
+            throw new BizException('压缩包生成失败，请稍后重试', 50027, 500);
+        }
 
         return download($zipPath, 'tide_assets.zip')->header([
             'X-Tide-Packed-Count'  => (string)count($packed),

@@ -1129,16 +1129,17 @@ class AdminController
         }
 
         Db::name('sys_operation_log')->insert([
-            'tenant_id'   => (int)$request->tenantId,
-            'user_id'     => (int)$request->userId,
-            'module'      => 'admin_plan',
-            'action'      => 'save_plan',
-            'method'      => 'POST',
-            'path'        => '/api/v1/admin/plans',
-            'ip'          => $request->ip(),
-            'params_json' => json_encode(['plan_id' => $id, 'name' => $name, 'price_monthly' => $data['price_monthly'], 'price_yearly' => $data['price_yearly']], JSON_UNESCAPED_UNICODE),
-            'status_code' => 200,
-            'created_at'  => $now,
+            'tenant_id'       => (int)$request->tenantId,
+            'user_id'         => (int)$request->userId,
+            'module'          => 'admin_plan',
+            'action'          => 'save_plan',
+            'http_method'     => 'POST',
+            'path'            => '/api/v1/admin/plans',
+            'ip'              => $request->ip(),
+            'request_summary' => json_encode(['plan_id' => $id, 'name' => $name, 'price_monthly' => $data['price_monthly'], 'price_yearly' => $data['price_yearly']], JSON_UNESCAPED_UNICODE),
+            'response_code'   => 200,
+            'duration_ms'     => 0,
+            'created_at'      => $now,
         ]);
 
         return ApiResponse::success(Db::name('membership_plan')->where('id', $id)->find(), '套餐配置已保存');
@@ -1199,16 +1200,17 @@ class AdminController
         }
 
         Db::name('sys_operation_log')->insert([
-            'tenant_id'   => (int)$request->tenantId,
-            'user_id'     => (int)$request->userId,
-            'module'      => 'admin_recharge_package',
-            'action'      => 'save_recharge_package',
-            'method'      => 'POST',
-            'path'        => '/api/v1/admin/recharge-packages',
-            'ip'          => $request->ip(),
-            'params_json' => json_encode(['id' => $id, 'name' => $name, 'amount' => $amount, 'credits' => $credits, 'bonus' => $bonus], JSON_UNESCAPED_UNICODE),
-            'status_code' => 200,
-            'created_at'  => $now,
+            'tenant_id'       => (int)$request->tenantId,
+            'user_id'         => (int)$request->userId,
+            'module'          => 'admin_recharge_package',
+            'action'          => 'save_recharge_package',
+            'http_method'     => 'POST',
+            'path'            => '/api/v1/admin/recharge-packages',
+            'ip'              => $request->ip(),
+            'request_summary' => json_encode(['id' => $id, 'name' => $name, 'amount' => $amount, 'credits' => $credits, 'bonus' => $bonus], JSON_UNESCAPED_UNICODE),
+            'response_code'   => 200,
+            'duration_ms'     => 0,
+            'created_at'      => $now,
         ]);
 
         return ApiResponse::success(Db::name('recharge_package')->where('id', $id)->find(), '积分充值包已保存');

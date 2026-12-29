@@ -427,6 +427,8 @@ class AuthService
             ->column('p.code');
 
         $unreadNotices = (new NoticeService())->countUnread((int)$user['tenant_id'], (int)$user['id']);
+        $checkinRule = Db::name('credit_rule')->where('rule_code', 'daily_checkin')->where('status', 1)->find();
+        $checkinCredits = $checkinRule ? (int)$checkinRule['credits_amount'] : 0;
 
         return [
             'user'           => $user,
@@ -438,7 +440,8 @@ class AuthService
             'unread_notices' => $unreadNotices,
             'checked_in_today' => ($user['last_checkin_date'] ?? '') === date('Y-m-d'),
             'password_change_required' => \app\common\SecurityConfig::isProduction() && (int)($user['must_change_password'] ?? 0) === 1,
-            'checkin_enabled' => !\app\common\SecurityConfig::isProduction(),
+            'checkin_enabled' => !\app\common\SecurityConfig::isProduction() && $checkinCredits > 0,
+            'checkin_credits' => $checkinCredits,
         ];
     }
 
@@ -586,16 +589,17 @@ class AuthService
         $this->revokeAllUserSessions((int)$user['id']);
 
         Db::name('sys_operation_log')->insert([
-            'tenant_id'   => (int)$user['tenant_id'],
-            'user_id'     => (int)$user['id'],
-            'module'      => 'auth',
-            'action'      => 'reset_password',
-            'method'      => 'POST',
-            'path'        => '/api/v1/auth/reset-password',
-            'ip'          => $ip,
-            'params_json' => json_encode(['email' => $email], JSON_UNESCAPED_UNICODE),
-            'status_code' => 200,
-            'created_at'  => $now,
+            'tenant_id'       => (int)$user['tenant_id'],
+            'user_id'         => (int)$user['id'],
+            'module'          => 'auth',
+            'action'          => 'reset_password',
+            'http_method'     => 'POST',
+            'path'            => '/api/v1/auth/reset-password',
+            'ip'              => $ip,
+            'request_summary' => json_encode(['email' => $email], JSON_UNESCAPED_UNICODE),
+            'response_code'   => 200,
+            'duration_ms'     => 0,
+            'created_at'      => $now,
         ]);
 
         return ['reset' => true, 'email' => $email];

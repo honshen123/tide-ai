@@ -65,6 +65,28 @@ class GenerationController
         $items = $query->order('id', 'desc')->page($page, $pageSize)->select()->toArray();
         $taskIds = array_column($items, 'id');
         $resultMap = [];
+        $assetIds = [];
+        foreach ($items as $it) {
+            $decodedAssets = json_decode((string)($it['input_assets_json'] ?? '[]'), true) ?: [];
+            foreach ($decodedAssets as $da) {
+                if (!empty($da['id'])) {
+                    $assetIds[] = (int)$da['id'];
+                }
+            }
+        }
+        $assetMap = [];
+        if (!empty($assetIds)) {
+            $assetRows = Db::name('asset_file')
+                ->where('tenant_id', $tenantId)
+                ->whereNull('deleted_at')
+                ->whereIn('id', array_values(array_unique($assetIds)))
+                ->field('id,file_no,original_name,file_url,thumbnail_url,storage_key,category')
+                ->select()
+                ->toArray();
+            foreach ($assetRows as $ar) {
+                $assetMap[(int)$ar['id']] = $ar;
+            }
+        }
         if (!empty($taskIds)) {
             $results = Db::name('ai_generation_result')->whereIn('task_id', $taskIds)->order('id', 'asc')->select()->toArray();
             foreach ($results as $r) {
@@ -73,6 +95,21 @@ class GenerationController
         }
         foreach ($items as &$item) {
             $item['params'] = json_decode((string)$item['params_json'], true) ?: [];
+            $decodedAssets = json_decode((string)($item['input_assets_json'] ?? '[]'), true) ?: [];
+            $resolvedAssets = [];
+            foreach ($decodedAssets as $da) {
+                $aid = (int)($da['id'] ?? 0);
+                if ($aid > 0 && isset($assetMap[$aid])) {
+                    $resolvedAssets[] = $assetMap[$aid];
+                } else {
+                    $resolvedAssets[] = [
+                        'id'            => $aid,
+                        'original_name' => (string)($da['name'] ?? $da['original_name'] ?? '已删除素材'),
+                        'missing'       => true,
+                    ];
+                }
+            }
+            $item['input_assets'] = $resolvedAssets;
             $item['results'] = $resultMap[(int)$item['id']] ?? [];
         }
         unset($item);

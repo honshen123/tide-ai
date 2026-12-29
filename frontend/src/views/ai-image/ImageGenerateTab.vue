@@ -158,24 +158,28 @@
           <button class="text-[#3E5BFF] underline ml-1" @click="noticeVisible = true">素材处理说明</button>
         </div>
 
+        <div v-if="estimateError" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+          {{ estimateError }}
+        </div>
+
         <!-- 生成图片主按钮（还原截图1） -->
         <button
           class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2.5 tide-btn-press"
           :class="
-            form.prompt.trim() && !submitting
+            form.prompt.trim() && !submitting && !estimating && estimateInfo?.total_credits > 0
               ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_6px_18px_rgba(62,91,255,0.28)] cursor-pointer'
               : 'bg-[#ECEEF4] text-[#9AA1B2] cursor-not-allowed'
           "
-          :disabled="!form.prompt.trim() || submitting"
+          :disabled="!form.prompt.trim() || submitting || estimating || !(estimateInfo?.total_credits > 0)"
           @click="submitGeneration"
         >
-          <span>{{ submitting ? '正在提交任务...' : '生成图片' }}</span>
+          <span>{{ submitting ? '正在提交任务...' : estimating ? '正在计算积分...' : '生成图片' }}</span>
           <span
             class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full tide-num"
-            :class="form.prompt.trim() && !submitting ? 'bg-white/18 text-white' : 'bg-[#DFE3EC] text-[#7D8496]'"
+            :class="form.prompt.trim() && !submitting && !estimating && estimateInfo?.total_credits > 0 ? 'bg-white/18 text-white' : 'bg-[#DFE3EC] text-[#7D8496]'"
           >
             <TideIcon name="bolt" :size="12" />
-            <span>{{ estimateInfo?.total_credits ?? 16 }} 积分</span>
+            <span>{{ estimating ? '估价中' : estimateInfo?.total_credits > 0 ? `${estimateInfo.total_credits} 积分` : '待估价' }}</span>
           </span>
         </button>
       </div>
@@ -413,6 +417,9 @@ const bottomTab = ref<'templates' | 'history'>('templates')
 
 const refAssets = ref<any[]>([])
 const estimateInfo = ref<any>(null)
+const estimating = ref(false)
+const estimateError = ref('')
+let estimateSeq = 0
 const activeTask = ref<any>(null)
 const historyList = ref<any[]>([])
 const historyPager = useClientPager(historyList, 6)
@@ -476,13 +483,39 @@ watch(
 )
 
 async function refreshEstimate() {
-  if (!form.model_id) return
-  estimateInfo.value = await creditApi.estimate({
-    model_id: form.model_id,
-    task_type: 'image_gen',
-    resolution: form.resolution,
-    quantity: form.count,
-  })
+  if (!form.model_id) {
+    estimateInfo.value = null
+    estimateError.value = ''
+    return
+  }
+  const seq = ++estimateSeq
+  estimating.value = true
+  estimateError.value = ''
+  // 参数变化立即使旧报价失效，避免异步乱序响应误导用户
+  estimateInfo.value = null
+  try {
+    const res = await creditApi.estimate({
+      model_id: form.model_id,
+      task_type: 'image_gen',
+      resolution: form.resolution,
+      quantity: form.count,
+    })
+    if (seq !== estimateSeq) return
+    if (res && Number(res.total_credits) > 0) {
+      estimateInfo.value = res
+    } else {
+      estimateInfo.value = null
+      estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+    }
+  } catch {
+    if (seq !== estimateSeq) return
+    estimateInfo.value = null
+    estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+  } finally {
+    if (seq === estimateSeq) {
+      estimating.value = false
+    }
+  }
 }
 
 async function handleFiles(files: FileList | File[]) {
@@ -539,7 +572,7 @@ async function optimizePrompt() {
 }
 
 async function submitGeneration() {
-  if (!form.prompt.trim()) return
+  if (!form.prompt.trim() || estimating.value || !(estimateInfo.value?.total_credits > 0)) return
   // P1-10: 提交收费任务前拦截未替换的模版占位符，避免浪费积分
   if (promptVariables.value.length > 0) {
     ElMessage.warning(`请先填写并替换提示词变量：${promptVariables.value.join('、')}`)
@@ -674,7 +707,14 @@ function restoreVersion(item: any) {
   if (item.params?.count) form.count = Math.max(1, Math.min(4, Number(item.params.count)))
   if (item.params?.quality) form.quality = item.params.quality
   if (Array.isArray(item.input_assets) && item.input_assets.length > 0) {
-    missing.push('请重新确认参考图')
+    const validAssets = item.input_assets.filter((a: any) => !a.missing && a.id && (a.thumbnail_url || a.file_url))
+    const missingCount = item.input_assets.length - validAssets.length
+    refAssets.value = validAssets.slice(0, 4)
+    if (missingCount > 0) {
+      missing.push(`${missingCount} 张参考图已不可用，请重新确认`)
+    }
+  } else {
+    refAssets.value = []
   }
   refreshEstimate()
   versionDrawer.value = false

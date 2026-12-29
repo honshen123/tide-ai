@@ -133,8 +133,8 @@
           </div>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item v-if="authStore.profile?.checkin_enabled !== false" command="checkin" :disabled="authStore.profile?.checked_in_today">
-                {{ authStore.profile?.checked_in_today ? '今日已签到' : '每日签到领取 +20 积分' }}
+              <el-dropdown-item v-if="authStore.profile?.checkin_enabled === true && Number(authStore.profile?.checkin_credits) > 0" command="checkin" :disabled="authStore.profile?.checked_in_today">
+                {{ authStore.profile?.checked_in_today ? '今日已签到' : `每日签到领取 +${authStore.profile.checkin_credits} 积分` }}
               </el-dropdown-item>
               <el-dropdown-item command="billing">套餐升级与积分充值</el-dropdown-item>
               <el-dropdown-item v-if="authStore.isAdmin" command="admin">SaaS 管理后台</el-dropdown-item>
@@ -158,7 +158,7 @@
 
           <div class="flex items-center gap-2.5">
             <el-button
-              v-if="authStore.profile?.checkin_enabled !== false"
+              v-if="authStore.profile?.checkin_enabled === true && Number(authStore.profile?.checkin_credits) > 0"
               size="small"
               round
               plain
@@ -167,7 +167,7 @@
               :loading="checkingIn"
               @click="handleCheckin"
             >
-              {{ authStore.profile?.checked_in_today ? '已签到' : '签到 +20' }}
+              {{ authStore.profile?.checked_in_today ? '已签到' : `签到 +${authStore.profile.checkin_credits}` }}
             </el-button>
 
             <div

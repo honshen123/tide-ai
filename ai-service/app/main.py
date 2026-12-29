@@ -219,8 +219,6 @@ def sku_parse_excel(
         wb = openpyxl.load_workbook(BytesIO(raw), read_only=True, data_only=True)
         ws = wb.active
         for row_idx, r in enumerate(ws.iter_rows(values_only=True), start=1):
-            if row_idx > SKU_MAX_ROWS + 1:
-                raise HTTPException(status_code=422, detail=f"SKU 表格行数超过上限 ({SKU_MAX_ROWS} 行)")
             raw_cols = list(r)
             if len(raw_cols) > SKU_MAX_COLS:
                 raise HTTPException(status_code=422, detail=f"SKU 表格列数超过上限 ({SKU_MAX_COLS} 列)")
@@ -231,6 +229,8 @@ def sku_parse_excel(
                 continue
             if not any(vals):
                 continue
+            if len(rows) >= SKU_MAX_ROWS:
+                raise HTTPException(status_code=422, detail=f"SKU 表格行数超过上限 ({SKU_MAX_ROWS} 行)")
             rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
     else:
         if b"\x00" in raw:
@@ -238,8 +238,6 @@ def sku_parse_excel(
         text = raw.decode("utf-8-sig", errors="strict")
         reader = csv.reader(StringIO(text))
         for row_idx, cols in enumerate(reader, start=1):
-            if row_idx > SKU_MAX_ROWS + 1:
-                raise HTTPException(status_code=422, detail=f"SKU CSV 行数超过上限 ({SKU_MAX_ROWS} 行)")
             if len(cols) > SKU_MAX_COLS:
                 raise HTTPException(status_code=422, detail=f"SKU CSV 列数超过上限 ({SKU_MAX_COLS} 列)")
             vals = [c.strip() for c in cols[:4]]
@@ -249,6 +247,8 @@ def sku_parse_excel(
                 continue
             if not any(vals):
                 continue
+            if len(rows) >= SKU_MAX_ROWS:
+                raise HTTPException(status_code=422, detail=f"SKU CSV 行数超过上限 ({SKU_MAX_ROWS} 行)")
             rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
 
     seen_codes: Dict[str, int] = {}

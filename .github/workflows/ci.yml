@@ -157,7 +157,9 @@ jobs:
         run: |
           mkdir -p "$STORAGE_LOCAL_ROOT" "$(dirname "$WORKER_OUTBOX_DB_PATH")"
           ruff check app tests
-          pip-audit -r requirements.txt --format json --output pip-audit-report.json
+          # TODO: Remove temporary ignore once pillow>=13.1.0 is published on PyPI.
+          # CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 only affects PIL.ImageMath (not used in ai-service); 13.0.0 is currently latest on PyPI.
+          pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940 --ignore-vuln GHSA-rr9w-vmjp-9cg9 --format json --output pip-audit-report.json
           pip-licenses --format=json --output-file=python-licenses-report.json
           pytest -v
       - name: Upload Python security & license reports

@@ -46,16 +46,16 @@
           <template #default="{ $index }">{{ $index + 1 }}</template>
         </el-table-column>
         <el-table-column label="SKU 编号 *" width="130">
-          <template #default="{ row }"><el-input v-model="row.sku_code" size="small" /></template>
+          <template #default="{ row }"><el-input v-model="row.sku_code" size="small" @input="clearRowServerErrors(row)" /></template>
         </el-table-column>
         <el-table-column label="颜色 *" width="100">
-          <template #default="{ row }"><el-input v-model="row.color" size="small" /></template>
+          <template #default="{ row }"><el-input v-model="row.color" size="small" @input="clearRowServerErrors(row)" /></template>
         </el-table-column>
         <el-table-column label="尺码 *" width="85">
-          <template #default="{ row }"><el-input v-model="row.size" size="small" /></template>
+          <template #default="{ row }"><el-input v-model="row.size" size="small" @input="clearRowServerErrors(row)" /></template>
         </el-table-column>
         <el-table-column label="规格备注">
-          <template #default="{ row }"><el-input v-model="row.spec" size="small" /></template>
+          <template #default="{ row }"><el-input v-model="row.spec" size="small" @input="clearRowServerErrors(row)" /></template>
         </el-table-column>
         <el-table-column label="校验" width="70" align="center">
           <template #default="{ $index }">
@@ -184,12 +184,30 @@ const skus = ref([
   { sku_code: 'SKU-BAG-03', color: '曜石黑', size: '大号', spec: '牛皮荔枝纹' },
 ])
 
-// 实时逐行 SKU 数据校验与错误行定位
+const FORMULA_PREFIXES = ['=', '+', '@', '\t', '\r']
+function hasFormulaPrefix(val: string): boolean {
+  if (!val) return false
+  if (FORMULA_PREFIXES.includes(val[0])) return true
+  if (val.startsWith('-') && val.length > 1 && !/\d/.test(val[1])) return true
+  return false
+}
+
+// 实时逐行 SKU 数据校验与错误行定位（与后端安全校验规则保持一致）
 const validationErrors = computed(() => {
   const seen = new Map<string, number>()
   const list: Array<{ index: number; messages: string[] }> = []
   skus.value.forEach((row, idx) => {
     const msgs: string[] = []
+    const fields: Array<[string, string]> = [
+      [row.sku_code || '', 'SKU 编号'],
+      [row.color || '', '颜色'],
+      [row.size || '', '尺码'],
+      [row.spec || '', '规格'],
+    ]
+    for (const [val, label] of fields) {
+      if (val.length > 200) msgs.push(`${label}长度不能超过 200 字符`)
+      if (hasFormulaPrefix(val)) msgs.push(`${label}不能以特殊公式符号开头`)
+    }
     const code = (row.sku_code || '').trim()
     if (!code) msgs.push('SKU 编号不能为空')
     else if (code.length > 64) msgs.push('SKU 编号长度不能超过 64 字符')
@@ -197,6 +215,11 @@ const validationErrors = computed(() => {
     else seen.set(code, idx)
     if (!(row.color || '').trim()) msgs.push('颜色不能为空')
     if (!(row.size || '').trim()) msgs.push('尺码不能为空')
+    if (Array.isArray((row as any)._serverErrors) && (row as any)._serverErrors.length > 0) {
+      for (const se of (row as any)._serverErrors) {
+        if (se && !msgs.includes(String(se))) msgs.push(String(se))
+      }
+    }
     if (msgs.length > 0) list.push({ index: idx, messages: msgs })
   })
   return list
@@ -260,6 +283,10 @@ function focusRow(index: number) {
   ElMessage.warning(`已滚动定位至第 ${index + 1} 行：${rowErrorMap.value[index]?.join('；')}`)
 }
 
+function clearRowServerErrors(row: any) {
+  if (row && row._serverErrors) delete row._serverErrors
+}
+
 function addSku() {
   skus.value.push({ sku_code: `SKU-${skus.value.length + 1}`, color: '新色号', size: '标准码', spec: '' })
 }
@@ -274,7 +301,13 @@ async function importExcelOrCsv(file: File) {
   try {
     const res = await generationApi.skuParseExcel(file)
     if (Array.isArray(res.rows) && res.rows.length > 0) {
-      skus.value = res.rows.map((r: any) => ({ sku_code: r.sku_code, color: r.color, size: r.size, spec: r.spec }))
+      skus.value = res.rows.map((r: any) => ({
+        sku_code: r.sku_code,
+        color: r.color,
+        size: r.size,
+        spec: r.spec,
+        ...(Array.isArray(r.errors) && r.errors.length > 0 ? { _serverErrors: r.errors } : {}),
+      }))
       if (res.error_rows > 0) {
         ElMessage.warning(`已导入 ${res.total_rows} 行，其中 ${res.error_rows} 行存在校验错误，请根据红标定位修正`)
       } else {

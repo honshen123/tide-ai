@@ -91,16 +91,17 @@ class EnterpriseLeadService
             'updated_at'     => $now,
         ]);
         Db::name('sys_operation_log')->insert([
-            'tenant_id'   => 1,
-            'user_id'     => $adminUserId,
-            'module'      => 'admin_lead',
-            'action'      => 'update_lead_' . $status,
-            'method'      => 'PUT',
-            'path'        => "/api/v1/admin/leads/{$id}",
-            'ip'          => '127.0.0.1',
-            'params_json' => json_encode(['lead_no' => $row['lead_no'], 'status' => $status], JSON_UNESCAPED_UNICODE),
-            'status_code' => 200,
-            'created_at'  => $now,
+            'tenant_id'       => 1,
+            'user_id'         => $adminUserId,
+            'module'          => 'admin_lead',
+            'action'          => 'update_lead_' . $status,
+            'http_method'     => 'PUT',
+            'path'            => "/api/v1/admin/leads/{$id}",
+            'ip'              => '127.0.0.1',
+            'request_summary' => json_encode(['lead_no' => $row['lead_no'], 'status' => $status], JSON_UNESCAPED_UNICODE),
+            'response_code'   => 200,
+            'duration_ms'     => 0,
+            'created_at'      => $now,
         ]);
         return Db::name('enterprise_lead')->where('id', $id)->find();
     }

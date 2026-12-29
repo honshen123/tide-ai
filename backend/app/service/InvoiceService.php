@@ -188,21 +188,22 @@ class InvoiceService
             ]);
 
             Db::name('sys_operation_log')->insert([
-                'tenant_id'   => (int)$row['tenant_id'],
-                'user_id'     => $adminUserId,
-                'module'      => 'admin_invoice',
-                'action'      => 'review_' . $status,
-                'method'      => 'PUT',
-                'path'        => "/api/v1/admin/invoices/{$invoiceId}",
-                'ip'          => '127.0.0.1',
-                'params_json' => json_encode([
+                'tenant_id'       => (int)$row['tenant_id'],
+                'user_id'         => $adminUserId,
+                'module'          => 'admin_invoice',
+                'action'          => 'review_' . $status,
+                'http_method'     => 'PUT',
+                'path'            => "/api/v1/admin/invoices/{$invoiceId}",
+                'ip'              => '127.0.0.1',
+                'request_summary' => json_encode([
                     'invoice_no'   => $row['invoice_no'],
                     'order_no'     => $row['order_no'],
                     'status'       => $status,
                     'invoice_code' => $invoiceCode,
                 ], JSON_UNESCAPED_UNICODE),
-                'status_code' => 200,
-                'created_at'  => $now,
+                'response_code'   => 200,
+                'duration_ms'     => 0,
+                'created_at'      => $now,
             ]);
 
             return Db::name('invoice_request')->where('id', $invoiceId)->find();
