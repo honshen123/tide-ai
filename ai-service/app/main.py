@@ -183,6 +183,20 @@ def image_analyze(
     return analyze_image_cv(str(resolved))
 
 
+def _format_xlsx_cell(cell: Any) -> str:
+    """保留 Excel 纯零填充数字格式（如 00000 显示的 00123），避免货号前导零丢失"""
+    val = cell.value
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return str(val).strip()
+    if isinstance(val, int) and val >= 0:
+        fmt = str(getattr(cell, "number_format", "") or "").strip()
+        if len(fmt) > 1 and set(fmt) == {"0"}:
+            return str(val).zfill(len(fmt))
+    return str(val).strip()
+
+
 @app.post("/internal/sku/template-xlsx")
 def sku_template_xlsx(
     _service_id: str = Depends(verify_internal_service_auth),
@@ -195,6 +209,8 @@ def sku_template_xlsx(
     ws.append(["SKU-DRESS-01", "象牙白", "S", "真丝透气收腰"])
     ws.append(["SKU-DRESS-02", "雾霾蓝", "M", "真丝透气收腰"])
     ws.append(["SKU-DRESS-03", "曜石黑", "L", "真丝透气收腰"])
+    for row_idx in range(1, 55):
+        ws.cell(row=row_idx, column=1).number_format = "@"
     buf = BytesIO()
     wb.save(buf)
     return {"filename": "tide_sku_template.xlsx", "content_b64": base64.b64encode(buf.getvalue()).decode("ascii")}
@@ -238,11 +254,11 @@ def sku_parse_excel(
         wb = openpyxl.load_workbook(BytesIO(raw), read_only=True, data_only=True)
         ws = wb.active
         checked_header = False
-        for row_idx, r in enumerate(ws.iter_rows(values_only=True), start=1):
+        for row_idx, r in enumerate(ws.iter_rows(values_only=False), start=1):
             raw_cols = list(r)
             if len(raw_cols) > SKU_MAX_COLS:
                 raise HTTPException(status_code=422, detail=f"SKU 表格列数超过上限 ({SKU_MAX_COLS} 列)")
-            vals = [str(c).strip() if c is not None else "" for c in raw_cols[:4]]
+            vals = [_format_xlsx_cell(c) for c in raw_cols[:4]]
             while len(vals) < 4:
                 vals.append("")
             if not any(vals):
@@ -257,7 +273,16 @@ def sku_parse_excel(
     else:
         if b"\x00" in raw:
             raise HTTPException(status_code=422, detail="CSV 文件包含非法空字节，拒绝解析")
-        text = raw.decode("utf-8-sig", errors="strict")
+        try:
+            text = raw.decode("utf-8-sig", errors="strict")
+        except UnicodeDecodeError:
+            try:
+                text = raw.decode("gb18030", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail="CSV 文件编码无法识别，请在 Excel 中另存为 UTF-8 CSV 或直接使用 .xlsx 模板",
+                ) from exc
         reader = csv.reader(StringIO(text))
         checked_header = False
         for row_idx, cols in enumerate(reader, start=1):

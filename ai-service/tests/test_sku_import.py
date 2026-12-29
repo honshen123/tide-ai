@@ -98,3 +98,38 @@ def test_headerless_csv_edge_aliases_and_leading_blank_row():
     assert res["total_rows"] == 2
     assert res["rows"][0]["sku_code"] == "SKU-01"
     assert res["rows"][1]["sku_code"] == "SKU-02"
+
+
+def test_xlsx_preserves_zero_padded_numeric_sku():
+    from io import BytesIO
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["sku_code", "color", "size", "spec"])
+    cell = ws.cell(row=2, column=1, value=123)
+    cell.number_format = "00000"
+    ws.cell(row=2, column=2, value="奶白")
+    ws.cell(row=2, column=3, value="350ml")
+    ws.cell(row=2, column=4, value="单杯")
+    buf = BytesIO()
+    wb.save(buf)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    res = sku_parse_excel(
+        SkuExcelParseRequest(filename="padded.xlsx", content_b64=b64),
+        _service_id="test-service",
+    )
+    assert res["total_rows"] == 1
+    assert res["rows"][0]["sku_code"] == "00123"
+
+
+def test_gb18030_csv_decodes_cleanly():
+    csv_text = "sku_code,color,size,spec\nSKU-GB-01,奶白色,均码,纯棉\n"
+    b64 = base64.b64encode(csv_text.encode("gb18030")).decode("ascii")
+    res = sku_parse_excel(
+        SkuExcelParseRequest(filename="gb18030.csv", content_b64=b64),
+        _service_id="test-service",
+    )
+    assert res["total_rows"] == 1
+    assert res["rows"][0]["color"] == "奶白色"
+    assert res["rows"][0]["sku_code"] == "SKU-GB-01"
