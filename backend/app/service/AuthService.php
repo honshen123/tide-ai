@@ -169,9 +169,9 @@ class AuthService
                 ]);
             }
 
-            // 创建积分账户并按规则发放新用户注册赠送积分
+            // 创建积分账户并按启用中的 register_gift 规则发放体验积分（运营可在后台积分规则中灵活调整或关闭）
             $giftRule = Db::name('credit_rule')->where('rule_code', 'register_gift')->where('status', 1)->find();
-            $giftCredits = \app\common\SecurityConfig::isProduction() ? 0 : ($giftRule ? (int)$giftRule['credits_amount'] : 0);
+            $giftCredits = $giftRule ? max(0, (int)$giftRule['credits_amount']) : 0;
 
             Db::name('credit_account')->insert([
                 'tenant_id'         => $tenantId,
@@ -203,7 +203,9 @@ class AuthService
                 'tenant_id'   => $tenantId,
                 'user_id'     => $userId,
                 'title'       => '欢迎加入 TIDE 潮汐 AI 电商内容工作台',
-                'content'     => "您的商家空间已开通，系统已赠送 {$giftCredits} 体验积分，立即开启 AI 商品图与套图创作吧！",
+                'content'     => $giftCredits > 0
+                    ? "您的商家空间已开通，系统已赠送 {$giftCredits} 体验积分，立即开启 AI 商品图与套图创作吧！"
+                    : '您的商家空间已开通，立即开启 AI 商品图与套图创作吧！',
                 'notice_type' => 'system',
                 'is_read'     => 0,
                 'created_at'  => date('Y-m-d H:i:s'),

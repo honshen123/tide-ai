@@ -686,6 +686,7 @@ async function refreshEstimate() {
       task_type: 'video_gen',
       resolution: form.resolution,
       quantity: 1,
+      duration: form.duration,
     })
     estimatedCredits.value = Number(res?.total_credits ?? 80)
   } catch {

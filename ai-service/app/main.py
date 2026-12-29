@@ -75,7 +75,7 @@ class SkuErrorExportRequest(BaseModel):
 
 SKU_MAX_FILE_BYTES = 5 * 1024 * 1024
 SKU_MAX_UNZIPPED_BYTES = 20 * 1024 * 1024
-SKU_MAX_ROWS = 500
+SKU_MAX_ROWS = 50
 SKU_MAX_COLS = 20
 SKU_MAX_CELL_LEN = 200
 FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")

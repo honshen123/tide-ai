@@ -1293,9 +1293,16 @@ class AdminController
             ->order('p.resolution', 'asc')
             ->select()
             ->toArray();
+        $creditRules = Db::name('credit_rule')
+            ->whereIn('rule_code', ['register_gift', 'daily_checkin'])
+            ->field('id, rule_code, name, description, credits_amount, status')
+            ->order('id', 'asc')
+            ->select()
+            ->toArray();
         return ApiResponse::success([
             'configs'        => $configs,
             'model_prices'   => $modelPrices,
+            'credit_rules'   => $creditRules,
             'operation_logs' => $opLogs,
         ]);
     }
@@ -1304,6 +1311,7 @@ class AdminController
     {
         $items = (array)$request->post('configs', []);
         $priceItems = (array)$request->post('model_prices', []);
+        $creditRuleItems = (array)$request->post('credit_rules', []);
         $existingRows = Db::name('system_config')->column('value_type', 'config_key');
         foreach ($items as $item) {
             $key = trim((string)($item['config_key'] ?? ''));
@@ -1345,6 +1353,23 @@ class AdminController
                     $upd['provider_unit_cost'] = max(0.0, round((float)$pr['provider_unit_cost'], 4));
                 }
                 Db::name('ai_model_price')->where('id', $priceId)->update($upd);
+            }
+        }
+
+        if (!empty($creditRuleItems)) {
+            $now = date('Y-m-d H:i:s');
+            foreach ($creditRuleItems as $cr) {
+                $code = trim((string)($cr['rule_code'] ?? ''));
+                if (!in_array($code, ['register_gift', 'daily_checkin'], true)) {
+                    continue;
+                }
+                $amount = max(0, min(100000, (int)($cr['credits_amount'] ?? 0)));
+                $status = ((int)($cr['status'] ?? 0) === 1) ? 1 : 0;
+                Db::name('credit_rule')->where('rule_code', $code)->update([
+                    'credits_amount' => $amount,
+                    'status'         => $status,
+                    'updated_at'     => $now,
+                ]);
             }
         }
 

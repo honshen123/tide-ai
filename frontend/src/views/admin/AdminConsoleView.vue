@@ -946,6 +946,46 @@
 
         <!-- 表单内容区 -->
         <div v-if="activeSettingGroup === 'pricing'" class="divide-y divide-[#ECEEF4]">
+          <!-- 体验与签到赠送积分规则 -->
+          <section v-if="(settingsData.credit_rules || []).length > 0">
+            <div class="px-6 pt-5 pb-3">
+              <h4 class="text-sm font-semibold text-[#1A1D24]">体验与签到积分赠送</h4>
+              <p class="text-xs text-[#8C93A4] mt-0.5">控制新注册商家是否赠送体验积分与具体额度，保存后对新注册立即生效</p>
+            </div>
+            <div class="divide-y divide-[#F0F2F7]">
+              <div
+                v-for="rule in settingsData.credit_rules"
+                :key="rule.rule_code"
+                class="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-[#FAFBFD]/60 transition"
+              >
+                <div class="min-w-0">
+                  <div class="text-[13.5px] font-medium text-[#1A1D24]">{{ rule.name }}</div>
+                  <div class="text-xs text-[#8C93A4] mt-0.5">{{ rule.description }}</div>
+                </div>
+                <div class="flex items-center gap-3 shrink-0">
+                  <el-switch
+                    v-model="rule.status"
+                    :active-value="1"
+                    :inactive-value="0"
+                    inline-prompt
+                    active-text="开启"
+                    inactive-text="关闭"
+                  />
+                  <el-input-number
+                    v-model="rule.credits_amount"
+                    :min="0"
+                    :max="100000"
+                    :step="10"
+                    :disabled="Number(rule.status) !== 1"
+                    controls-position="right"
+                    style="width: 140px"
+                  />
+                  <span class="text-xs text-[#8C93A4] w-8">积分</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- AI 图片生成扣费标准 -->
           <section>
             <div class="px-6 pt-5 pb-3 flex items-center justify-between flex-wrap gap-2">
@@ -2440,7 +2480,7 @@ const planForm = reactive<any>({
   status: 1,
 })
 const adminInvoices = ref<any[]>([])
-const settingsData = ref<any>({ configs: [], model_prices: [], operation_logs: [] })
+const settingsData = ref<any>({ configs: [], model_prices: [], credit_rules: [], operation_logs: [] })
 const settingsSnapshot = ref<Record<string, string>>({})
 const priceSnapshot = ref<Record<number, number>>({})
 const showSandboxPrices = ref(false)
@@ -3538,7 +3578,16 @@ async function saveConfigs() {
     const dirtyPrices = (settingsData.value.model_prices || [])
       .filter((p: any) => isPriceDirty(p))
       .map((p: any) => ({ id: Number(p.id), credits_per_unit: Number(p.credits_per_unit) }))
-    await adminApi.saveSettings(settingsData.value.configs || [], dirtyPrices.length ? dirtyPrices : undefined)
+    const creditRules = (settingsData.value.credit_rules || []).map((r: any) => ({
+      rule_code: String(r.rule_code),
+      credits_amount: Number(r.credits_amount ?? 0),
+      status: Number(r.status ?? 0) === 1 ? 1 : 0,
+    }))
+    await adminApi.saveSettings(
+      settingsData.value.configs || [],
+      dirtyPrices.length ? dirtyPrices : undefined,
+      creditRules.length ? creditRules : undefined
+    )
     captureSettingsSnapshot(settingsData.value.configs || [], settingsData.value.model_prices || [])
     await siteStore.refresh()
     ElMessage.success('系统配置已保存')

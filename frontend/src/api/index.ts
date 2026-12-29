@@ -69,7 +69,7 @@ export const modelApi = {
 export const creditApi = {
   account: () => http.get('/credits/account') as Promise<any>,
   transactions: (params?: any) => http.get('/credits/transactions', { params }) as Promise<any>,
-  estimate: (params: { model_id?: number; task_type?: string; resolution?: string; quantity?: number }) =>
+  estimate: (params: { model_id?: number; task_type?: string; resolution?: string; quantity?: number; duration?: number }) =>
     http.get('/credits/estimate', { params }) as Promise<any>,
   rules: () => http.get('/credits/rules') as Promise<any[]>,
 }
@@ -196,8 +196,12 @@ export const adminApi = {
   markViolation: (id: number, isViolation: number, reason: string) =>
     http.post(`/admin/assets/${id}/violation`, { is_violation: isViolation, violation_reason: reason }) as Promise<any>,
   settings: () => http.get('/admin/settings') as Promise<any>,
-  saveSettings: (configs: any[], modelPrices?: any[]) =>
-    http.put('/admin/settings', { configs, ...(modelPrices ? { model_prices: modelPrices } : {}) }) as Promise<any>,
+  saveSettings: (configs: any[], modelPrices?: any[], creditRules?: any[]) =>
+    http.put('/admin/settings', {
+      configs,
+      ...(modelPrices ? { model_prices: modelPrices } : {}),
+      ...(creditRules ? { credit_rules: creditRules } : {}),
+    }) as Promise<any>,
   uploadLogo: (file: File) => {
     const fd = new FormData()
     fd.append('file', file)

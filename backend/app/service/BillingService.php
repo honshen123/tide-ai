@@ -79,10 +79,19 @@ class BillingService
             ->where('is_enabled', 1)
             ->order('is_default', 'desc')
             ->order('sort_order', 'asc')
-            ->field('id, code, name, driver, is_default, is_sandbox, sort_order')
+            ->field('id, code, name, driver, is_default, is_sandbox, sort_order, app_id, mch_id, secret_encrypted, public_key')
             ->select()
             ->toArray();
-        return array_values(array_filter($rows, fn($row) => $this->channelAvailable($row)));
+
+        $visible = [];
+        foreach ($rows as $row) {
+            if (!$this->channelAvailable($row)) {
+                continue;
+            }
+            unset($row['app_id'], $row['mch_id'], $row['secret_encrypted'], $row['public_key']);
+            $visible[] = $row;
+        }
+        return $visible;
     }
 
     private function channelAvailable(array $channel): bool
