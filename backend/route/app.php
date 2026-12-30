@@ -130,6 +130,7 @@ Route::group('api/v1', function () {
         Route::get('tasks/:id/download', 'api.TaskController/downloadZip');
         Route::post('tasks/:id/download-token', 'api.TaskController/createDownloadToken');
         Route::post('tasks/:id/subtasks/:subId/regenerate', 'api.TaskController/regenerateSubtask');
+        Route::post('tasks/:id/results/:resultId/replace-asset', 'api.TaskController/replaceResultAsset');
         Route::post('tasks/:id/retry', 'api.TaskController/retry');
         Route::post('tasks/:id/cancel', 'api.TaskController/cancel');
         Route::get('tasks/:id', 'api.TaskController/show');

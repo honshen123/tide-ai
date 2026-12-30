@@ -1,7 +1,7 @@
 <template>
   <div class="min-h-screen flex bg-[#F4F5F9] text-[#20232B]">
-    <!-- 左侧固定导航栏（还原 TIDE 参考截图：柔和灰底 + 实心品牌蓝选中胶囊 + 底部账号积分栏） -->
-    <aside class="w-[216px] shrink-0 bg-[#F4F5F9] flex flex-col fixed inset-y-0 left-0 z-30 select-none">
+    <!-- 左侧固定导航栏（桌面端常驻，窄屏/移动端自动收起为抽屉菜单） -->
+    <aside class="hidden lg:flex w-[216px] shrink-0 bg-[#F4F5F9] flex-col fixed inset-y-0 left-0 z-30 select-none">
       <!-- 品牌 Logo -->
       <div class="h-16 px-5 flex items-center cursor-pointer" @click="router.push('/home')">
         <img
@@ -146,14 +146,22 @@
     </aside>
 
     <!-- 右侧圆角主工作区容器 -->
-    <div class="flex-1 ml-[216px] p-2.5 pl-0 flex flex-col min-w-0 min-h-screen">
+    <div class="flex-1 lg:ml-[216px] p-2.5 lg:pl-0 flex flex-col min-w-0 min-h-screen">
       <div class="flex-1 bg-[#FAFBFD] rounded-2xl border border-[#ECEEF4] flex flex-col overflow-hidden shadow-[0_1px_4px_rgba(32,35,43,0.02)]">
         <!-- 轻量悬浮顶栏（保留积分余额、签到与消息通知，不破坏页面极简通透感） -->
-        <header class="h-13 px-6 py-2.5 flex items-center justify-between border-b border-[#F0F2F7] bg-white/80 backdrop-blur">
-          <div class="flex items-center gap-2 text-xs text-[#9096A5]">
-            <span class="font-semibold text-[#20232B] text-[13.5px]">AI 创作工作台</span>
-            <span>/</span>
-            <span>{{ currentPageTitle }}</span>
+        <header class="h-13 px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2 border-b border-[#F0F2F7] bg-white/80 backdrop-blur">
+          <div class="flex items-center gap-2 text-xs text-[#9096A5] min-w-0">
+            <button
+              type="button"
+              aria-label="打开导航菜单"
+              class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[#E5E8F0] text-[#2C313D] hover:bg-[#F4F6FA] shrink-0"
+              @click="mobileMenuOpen = true"
+            >
+              <el-icon :size="16"><IconMenu /></el-icon>
+            </button>
+            <span class="font-semibold text-[#20232B] text-[13.5px] shrink-0">AI 创作工作台</span>
+            <span class="hidden sm:inline">/</span>
+            <span class="hidden sm:inline truncate">{{ currentPageTitle }}</span>
           </div>
 
           <div class="flex items-center gap-2.5">
@@ -307,11 +315,64 @@
           </div>
         </header>
 
-        <main class="flex-1 p-6 overflow-x-hidden">
+        <main class="flex-1 p-3 sm:p-6 overflow-x-hidden">
           <router-view />
         </main>
       </div>
     </div>
+
+    <!-- 窄屏/移动端抽屉导航 -->
+    <el-drawer v-model="mobileMenuOpen" direction="ltr" size="240px" :with-header="false" class="lg:hidden">
+      <div class="flex flex-col h-full select-none">
+        <div class="h-12 flex items-center mb-3 cursor-pointer" @click="mobileMenuOpen = false; router.push('/home')">
+          <span class="text-[22px] font-black tracking-tight text-[#3E5BFF]">TIDE</span>
+        </div>
+        <nav class="flex-1 overflow-y-auto space-y-4">
+          <div>
+            <div class="px-2 mb-1.5 text-[11px] font-medium text-[#A0A6B5]">工作台</div>
+            <router-link
+              v-for="item in workspaceNav"
+              :key="`m-${item.path}`"
+              :to="item.path"
+              class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13.5px] font-medium transition mb-1"
+              :class="isActive(item.path) ? 'bg-[#3E5BFF] text-white' : 'text-[#2C313D] hover:bg-[#F4F5F9]'"
+              @click="mobileMenuOpen = false"
+            >
+              <el-icon :size="16"><component :is="item.icon" /></el-icon>
+              <span>{{ item.label }}</span>
+            </router-link>
+          </div>
+          <div>
+            <div class="px-2 mb-1.5 text-[11px] font-medium text-[#A0A6B5]">运营</div>
+            <router-link
+              v-for="item in opsNav"
+              :key="`m-${item.path}`"
+              :to="item.path"
+              class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13.5px] font-medium transition mb-1"
+              :class="isActive(item.path) ? 'bg-[#3E5BFF] text-white' : 'text-[#2C313D] hover:bg-[#F4F5F9]'"
+              @click="mobileMenuOpen = false"
+            >
+              <el-icon :size="16"><component :is="item.icon" /></el-icon>
+              <span>{{ item.label }}</span>
+            </router-link>
+          </div>
+          <div>
+            <div class="px-2 mb-1.5 text-[11px] font-medium text-[#A0A6B5]">空间</div>
+            <router-link
+              v-for="item in spaceNav"
+              :key="`m-${item.path}`"
+              :to="item.path"
+              class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13.5px] font-medium transition mb-1"
+              :class="isActive(item.path) ? 'bg-[#3E5BFF] text-white' : 'text-[#2C313D] hover:bg-[#F4F5F9]'"
+              @click="mobileMenuOpen = false"
+            >
+              <el-icon :size="16"><component :is="item.icon" /></el-icon>
+              <span>{{ item.label }}</span>
+            </router-link>
+          </div>
+        </nav>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -333,6 +394,7 @@ import {
   House,
   Key,
   List,
+  Menu as IconMenu,
   Monitor,
   Picture,
   Present,
@@ -425,6 +487,7 @@ const visibleAdminNavGroups = computed(() =>
     .filter((g) => g.items.length > 0)
 )
 
+const mobileMenuOpen = ref(false)
 const currentPageTitle = computed(() => (route.meta?.title as string) || 'AI 创作')
 const shortPlanName = computed(() => {
   const n = authStore.plan?.name || '轻享'

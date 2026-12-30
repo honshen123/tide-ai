@@ -115,6 +115,13 @@
           :closable="false"
           title="本次详情长图任务暂未获取到可预览的切片文件，请稍后刷新或重新生成。"
         />
+        <el-alert
+          v-if="activeTask.detail_master?.missing_sections?.length"
+          type="warning"
+          show-icon
+          :closable="false"
+          :title="`部分分屏未生成成功（缺失：${activeTask.detail_master.missing_sections.map((m: any) => `第${Number(m.seq_index) + 1}屏 ${m.slot_label}`).join('、')}），可点击上方「重试失败分屏」补齐。`"
+        />
         <div
           v-if="activeTask.results?.length"
           class="max-h-[680px] overflow-y-auto rounded-xl border border-[#E8EAF0] bg-[#F5F6F9] p-4 flex flex-col items-center"
@@ -159,6 +166,7 @@
       :default-subtitle="textEditorSubtitle"
       :default-width="form.width"
       :default-height="form.section_height"
+      @saved="onTextLayerSaved"
     />
     <CanvasInpaintMaskEditor
       v-model="inpaintVisible"
@@ -239,6 +247,21 @@ async function downloadMasterImage() {
   const id = activeTask.value?.detail_master?.asset_file_id
   if (id) {
     await openSignedAssetDownload(Number(id))
+  }
+}
+
+async function onTextLayerSaved(savedAsset: any) {
+  if (!activeTask.value?.task_no || !textEditorTarget.value?.id || !savedAsset?.id) return
+  try {
+    const updated = await taskApi.replaceResultAsset(
+      activeTask.value.task_no,
+      Number(textEditorTarget.value.id),
+      Number(savedAsset.id)
+    )
+    activeTask.value = updated
+    ElMessage.success('已同步更新当前分屏与完整长图母版')
+  } catch {
+    // 统一错误拦截器已提示
   }
 }
 

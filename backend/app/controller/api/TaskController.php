@@ -126,6 +126,16 @@ class TaskController
         return ApiResponse::success(['deleted_count' => $count], "已删除 {$count} 条已结束的任务记录");
     }
 
+    public function replaceResultAsset(Request $request, string $id, int $resultId): Response
+    {
+        $assetFileId = (int)$request->post('asset_file_id', 0);
+        if ($assetFileId <= 0) {
+            throw new BizException('请提供有效的素材 ID', 42237, 422);
+        }
+        $detail = (new TaskQueueService())->replaceResultAsset((int)$request->tenantId, $id, $resultId, $assetFileId);
+        return ApiResponse::success($detail, '已更新该屏素材并同步刷新完整长图');
+    }
+
     public function downloadZip(Request $request, string $id): Response
     {
         $zipPath = (new TaskQueueService())->createResultsZip((int)$request->tenantId, $id, false);

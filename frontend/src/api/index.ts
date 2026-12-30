@@ -121,6 +121,8 @@ export const taskApi = {
   retry: (taskNo: string) => http.post(`/tasks/${taskNo}/retry`) as Promise<any>,
   regenerateSubtask: (taskNo: string, subtaskId: number, prompt?: string) =>
     http.post(`/tasks/${taskNo}/subtasks/${subtaskId}/regenerate`, prompt ? { prompt } : {}) as Promise<any>,
+  replaceResultAsset: (taskNo: string, resultId: number, assetFileId: number) =>
+    http.post(`/tasks/${taskNo}/results/${resultId}/replace-asset`, { asset_file_id: assetFileId }) as Promise<any>,
   cancel: (taskNo: string) => http.post(`/tasks/${taskNo}/cancel`) as Promise<any>,
   batchRetry: (taskNos: string[]) => http.post('/tasks/batch-retry', { task_nos: taskNos }) as Promise<any>,
   batchDelete: (taskNos: string[]) => http.post('/tasks/batch-delete', { task_nos: taskNos }) as Promise<any>,
