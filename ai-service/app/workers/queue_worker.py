@@ -718,9 +718,11 @@ class TideQueueWorker:
         from app.core.config import settings
 
         video_bytes = provider.download_video_bytes(video_url=video_url, remote_task_id=remote_task_id)
+        if not video_bytes:
+            raise ProviderError("生成的视频文件为空", error_code="EMPTY_VIDEO_OUTPUT", http_status=502, retryable=True)
         date_prefix = datetime.utcnow().strftime("%Y/%m/%d")
         storage_key = f"tenant_{tenant_id}/{date_prefix}/{subtask_no}.mp4"
-        dest = Path(settings.storage_local_root) / storage_key
+        dest = Path(settings.STORAGE_LOCAL_ROOT) / storage_key
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(video_bytes)
         return {

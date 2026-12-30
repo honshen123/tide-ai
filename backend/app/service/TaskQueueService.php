@@ -200,6 +200,10 @@ class TaskQueueService
                 }
             }
             $this->assertTenantCapacity($tenantId, $modelId);
+            $tenantQuota = Db::name('sys_tenant')->where('id', $tenantId)->field('storage_used_bytes,storage_quota_bytes')->find();
+            if ($tenantQuota && (int)$tenantQuota['storage_quota_bytes'] > 0 && (int)$tenantQuota['storage_used_bytes'] >= (int)$tenantQuota['storage_quota_bytes']) {
+                throw new BizException('存储空间已满，请先清理素材或升级套餐', 40320, 403);
+            }
             // 1. P1-015: 按独立 billing_batch_id 事务内冻结积分
             $creditService->freezeForBatch($tenantId, $userId, $taskNo, $billingBatchId, (int)$estimate['total_credits'], $idempotencyKey);
 
@@ -1321,9 +1325,10 @@ class TaskQueueService
         if (!$tenant || (int)$tenant['status'] !== 1 || $tenant['audit_status'] !== 'approved') {
             throw new BizException('商家尚未审核通过或已停用', 40348, 403);
         }
-        $planId = strtotime((string)($tenant['plan_expire_at'] ?? '')) > time() ? (int)$tenant['plan_id'] : 0;
-        $plan = $planId > 0
-            ? Db::name('membership_plan')->where('id', $planId)->where('status', 1)->find()
+        $rawPlanId = (int)($tenant['plan_id'] ?? 0);
+        $isPlanActive = $rawPlanId > 0 && (empty($tenant['plan_expire_at']) || strtotime((string)$tenant['plan_expire_at']) > time());
+        $plan = $isPlanActive
+            ? Db::name('membership_plan')->where('id', $rawPlanId)->find()
             : Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();
         if (!$plan) {
             $plan = Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();

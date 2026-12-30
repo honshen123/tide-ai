@@ -468,7 +468,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   Film,
@@ -732,6 +732,38 @@ async function refreshEstimate() {
   }
 }
 
+let pollTimer: ReturnType<typeof setInterval> | null = null
+const TERMINAL_STATUSES = ['succeeded', 'failed', 'cancelled']
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function startPolling(taskNo: string) {
+  if (!taskNo) return
+  stopPolling()
+  const pollOnce = async () => {
+    try {
+      const detail = await taskApi.detail(taskNo)
+      const task = detail?.task || detail
+      if (task?.task_no) {
+        activeTask.value = task
+      }
+      if (task && TERMINAL_STATUSES.includes(task.status)) {
+        stopPolling()
+        await authStore.fetchProfile()
+        await loadHistory()
+      }
+    } catch {
+      // 单次查询波动时等待下个周期继续
+    }
+  }
+  pollTimer = setInterval(pollOnce, 2000)
+}
+
 async function submitVideo() {
   if (!form.prompt.trim()) {
     ElMessage.warning('请填写提示词描述')
@@ -744,12 +776,14 @@ async function submitVideo() {
       input_asset_ids: refAssets.value.map((a) => a.id),
     })
     ElMessage.success('生成任务已提交，正在处理中')
-    if (res?.task_no) {
-      activeTask.value = res
+    const task = res?.task || res
+    if (task?.task_no) {
+      activeTask.value = task
+      startPolling(task.task_no)
     }
     bottomTab.value = 'history'
     await authStore.fetchProfile()
-    setTimeout(loadHistory, 1500)
+    await loadHistory()
   } finally {
     submitting.value = false
   }
@@ -761,9 +795,14 @@ function reuseVideoPrompt(item: any) {
 }
 
 async function retryVideoTask(taskNo: string) {
-  await taskApi.retry(taskNo)
+  const res = await taskApi.retry(taskNo)
   ElMessage.success('已重新提交该视频任务')
-  setTimeout(loadHistory, 1200)
+  const task = res?.task || res
+  if (task?.task_no) {
+    activeTask.value = task
+  }
+  startPolling(task?.task_no || taskNo)
+  await loadHistory()
 }
 
 async function loadHistory() {
@@ -801,5 +840,9 @@ onMounted(async () => {
     selectModel(videoModels.value[0])
   }
   loadHistory()
+})
+
+onBeforeUnmount(() => {
+  stopPolling()
 })
 </script>

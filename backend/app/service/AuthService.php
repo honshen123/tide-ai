@@ -74,7 +74,7 @@ class AuthService
                     throw new BizException('邀请码仅限受邀指定邮箱使用，禁止冒用或跨账号领取', 40314, 403);
                 }
                 $tenantId = (int)$inv['tenant_id'];
-                $tenant = Db::name('sys_tenant')->where('id', $tenantId)->whereNull('deleted_at')->find();
+                $tenant = Db::name('sys_tenant')->where('id', $tenantId)->whereNull('deleted_at')->lock(true)->find();
                 if (!$tenant || (int)$tenant['status'] !== 1) {
                     throw new BizException('邀请方商家空间已停用', 40313, 403);
                 }
@@ -408,11 +408,10 @@ class AuthService
         unset($user['password_hash']);
 
         $tenant = Db::name('sys_tenant')->where('id', (int)$user['tenant_id'])->find();
-        $activePlanId = $tenant && !empty($tenant['plan_id']) && strtotime((string)($tenant['plan_expire_at'] ?? '')) > time()
-            ? (int)$tenant['plan_id']
-            : 0;
-        $plan = $activePlanId > 0
-            ? Db::name('membership_plan')->where('id', $activePlanId)->where('status', 1)->find()
+        $planId = $tenant ? (int)($tenant['plan_id'] ?? 0) : 0;
+        $isPlanActive = $planId > 0 && (empty($tenant['plan_expire_at']) || strtotime((string)$tenant['plan_expire_at']) > time());
+        $plan = $isPlanActive
+            ? Db::name('membership_plan')->where('id', $planId)->find()
             : Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();
         if (!$plan) {
             $plan = Db::name('membership_plan')->where('code', 'free')->where('status', 1)->find();

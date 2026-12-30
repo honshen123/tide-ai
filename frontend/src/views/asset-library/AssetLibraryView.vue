@@ -255,7 +255,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete } from '@element-plus/icons-vue'
 import TideIcon from '@/components/TideIcon.vue'
@@ -320,7 +320,10 @@ const organizeForm = reactive<{ id: number; original_name: string; folder_id: nu
   tag_ids: [],
 })
 
-const usedPercent = computed(() => Math.min(100, Math.round((storage.used_bytes / Math.max(1, storage.quota_bytes)) * 100)))
+const usedPercent = computed(() => {
+  if (storage.used_bytes <= 0) return 0
+  return Math.min(100, Math.round((storage.used_bytes / Math.max(1, storage.quota_bytes)) * 100))
+})
 
 function isVideoAsset(item: any): boolean {
   const mime = String(item?.mime_type || '').toLowerCase()
@@ -585,8 +588,19 @@ async function promptCreateTag() {
   }
 }
 
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    loadAssets()
+  }
+}
+
 onMounted(() => {
   loadMeta()
   loadAssets()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>

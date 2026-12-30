@@ -116,10 +116,30 @@ class AssetController
         unset($item);
 
         $tenant = Db::name('sys_tenant')->where('id', $tenantId)->field('storage_used_bytes,storage_quota_bytes')->find();
+        $actualUsedBytes = (int)Db::name('asset_file')
+            ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')
+            ->sum('file_size');
+        if ($tenant && (int)$tenant['storage_used_bytes'] !== $actualUsedBytes) {
+            $actualUsedBytes = (int)Db::transaction(function () use ($tenantId) {
+                $lockedTenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+                $recomputed = (int)Db::name('asset_file')
+                    ->where('tenant_id', $tenantId)
+                    ->whereNull('deleted_at')
+                    ->sum('file_size');
+                if ($lockedTenant && (int)$lockedTenant['storage_used_bytes'] !== $recomputed) {
+                    Db::name('sys_tenant')->where('id', $tenantId)->update([
+                        'storage_used_bytes' => $recomputed,
+                        'updated_at'         => date('Y-m-d H:i:s'),
+                    ]);
+                }
+                return $recomputed;
+            });
+        }
 
         return ApiResponse::paginated($items, $total, $page, $pageSize, [
             'storage' => [
-                'used_bytes'  => (int)($tenant['storage_used_bytes'] ?? 0),
+                'used_bytes'  => $actualUsedBytes,
                 'quota_bytes' => (int)($tenant['storage_quota_bytes'] ?? 5368709120),
             ],
         ]);
@@ -447,22 +467,28 @@ class AssetController
             ->header(['X-Content-Type-Options' => 'nosniff']);
     }
 
-    /** Authenticated image preview for the workspace; never expose the private storage path. */
+    /** Authenticated image/video preview for the workspace; never expose the private storage path. */
     public function preview(Request $request, int $id): Response
     {
         $tenantId = (int)$request->tenantId;
         $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')->where('status', 1)->where('is_violation', 0)->find();
-        if (!$asset || !in_array($asset['mime_type'], ['image/png', 'image/jpeg', 'image/webp'], true)) {
+        $allowedMimes = ['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm'];
+        if (!$asset || !in_array($asset['mime_type'], $allowedMimes, true)) {
             throw new BizException('素材不存在或无法预览', 40421, 404);
         }
-        $variant = (string)$request->get('variant', 'thumbnail');
-        $keys = match ($variant) {
-            'thumbnail' => [$asset['thumbnail_key'], $asset['preview_key'], $asset['storage_key']],
-            'preview' => [$asset['preview_key'], $asset['storage_key']],
-            'original' => [$asset['storage_key']],
-            default => throw new BizException('不支持的预览规格', 42297, 422),
-        };
+        $isVideo = in_array($asset['mime_type'], ['video/mp4', 'video/webm'], true);
+        if ($isVideo) {
+            $keys = [$asset['storage_key']];
+        } else {
+            $variant = (string)$request->get('variant', 'thumbnail');
+            $keys = match ($variant) {
+                'thumbnail' => [$asset['thumbnail_key'], $asset['preview_key'], $asset['storage_key']],
+                'preview' => [$asset['preview_key'], $asset['storage_key']],
+                'original' => [$asset['storage_key']],
+                default => throw new BizException('不支持的预览规格', 42297, 422),
+            };
+        }
         $storage = new StorageService();
         if ($storage->shouldUsePresignedDownload($asset)) {
             $tenantPrefix = 'tenant_' . $tenantId . '/';
@@ -499,12 +525,23 @@ class AssetController
 
         $root = realpath($storage->getLocalRoot());
         $tenantRoot = $root ? $root . DIRECTORY_SEPARATOR . 'tenant_' . $tenantId : false;
+        $maxPreviewBytes = $isVideo ? 150 * 1024 * 1024 : 30 * 1024 * 1024;
+        $expectedMimes = $isVideo ? ['video/mp4', 'video/webm'] : ['image/png', 'image/jpeg', 'image/webp'];
         foreach ($keys as $key) {
             if (!$key || !$tenantRoot || !str_starts_with((string)$key, 'tenant_' . $tenantId . '/')) continue;
             $path = realpath($storage->getAbsolutePath((string)$key));
-            if (!$path || !str_starts_with($path, $tenantRoot . DIRECTORY_SEPARATOR) || !is_file($path) || filesize($path) > 30 * 1024 * 1024) continue;
+            if (!$path || !str_starts_with($path, $tenantRoot . DIRECTORY_SEPARATOR) || !is_file($path) || filesize($path) > $maxPreviewBytes) continue;
             $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($path);
-            if (!in_array($mime, ['image/png', 'image/jpeg', 'image/webp'], true)) continue;
+            if (!in_array($mime, $expectedMimes, true)) continue;
+            if ($isVideo) {
+                return download($path, (string)$asset['original_name'])
+                    ->force(false)
+                    ->mimeType($mime)
+                    ->header([
+                        'Cache-Control'          => 'private, no-store',
+                        'X-Content-Type-Options' => 'nosniff',
+                    ]);
+            }
             $data = file_get_contents($path);
             if ($data === false) continue;
             return Response::create($data, 'html', 200)->header([
@@ -517,12 +554,23 @@ class AssetController
     public function restore(Request $request, int $id): Response
     {
         $tenantId = (int)$request->tenantId;
-        $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)->whereNotNull('deleted_at')->find();
-        if (!$asset) {
-            throw new BizException('回收站中未找到该素材', 40424, 404);
-        }
-        Db::name('asset_file')->where('id', $id)->update(['deleted_at' => null, 'updated_at' => date('Y-m-d H:i:s')]);
-        Db::name('sys_tenant')->where('id', $tenantId)->inc('storage_used_bytes', (int)$asset['file_size'])->update();
+        Db::transaction(function () use ($tenantId, $id) {
+            $tenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+            $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)->whereNotNull('deleted_at')->lock(true)->find();
+            if (!$asset) {
+                throw new BizException('回收站中未找到该素材', 40424, 404);
+            }
+            $fileSize = max(0, (int)$asset['file_size']);
+            $quotaBytes = (int)($tenant['storage_quota_bytes'] ?? 0);
+            $usedBytes = (int)($tenant['storage_used_bytes'] ?? 0);
+            if ($tenant && $quotaBytes > 0 && ($usedBytes + $fileSize) > $quotaBytes) {
+                throw new BizException('存储空间不足，无法恢复该素材，请清理空间或升级套餐', 40320, 403);
+            }
+            Db::name('asset_file')->where('id', $id)->update(['deleted_at' => null, 'updated_at' => date('Y-m-d H:i:s')]);
+            if ($fileSize > 0) {
+                Db::name('sys_tenant')->where('id', $tenantId)->inc('storage_used_bytes', $fileSize)->update();
+            }
+        });
         return ApiResponse::success(['restored' => true], '素材已从回收站恢复');
     }
 

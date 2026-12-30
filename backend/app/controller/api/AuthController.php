@@ -283,12 +283,6 @@ class AuthController
     {
         $actor = $this->assertTeamManager($request);
         $tenantId = (int)$request->tenantId;
-        $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
-        $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
-        $maxMembers = (int)($tenant['max_members'] ?? 5);
-        if ($currentCount >= $maxMembers) {
-            throw new BizException("当前团队成员已达配额上限 ({$maxMembers} 人)，无法继续邀请", 40325, 403);
-        }
         $email = strtolower(trim((string)$request->post('email', '')));
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             throw new BizException('请输入有效的被邀请人邮箱', 42219, 422);
@@ -299,18 +293,36 @@ class AuthController
         if ($role === 'admin' && (int)($actor['is_owner'] ?? 0) !== 1 && (int)($request->authUser['is_super_admin'] ?? 0) !== 1) {
             throw new BizException('仅租户主账号可邀请团队管理员角色', 40329, 403);
         }
+
         $code = 'INV_' . strtoupper(bin2hex(random_bytes(8)));
         $expiresAt = date('Y-m-d H:i:s', strtotime('+7 days'));
-        $id = (int)Db::name('sys_team_invitation')->insertGetId([
-            'tenant_id'       => $tenantId,
-            'inviter_user_id' => (int)$request->userId,
-            'email'           => $email,
-            'member_role'     => $role,
-            'invite_code'     => $code,
-            'status'          => 'pending',
-            'expires_at'      => $expiresAt,
-            'created_at'      => date('Y-m-d H:i:s'),
-        ]);
+        $inviterUserId = (int)$request->userId;
+
+        $id = Db::transaction(function () use ($tenantId, $inviterUserId, $email, $role, $code, $expiresAt) {
+            $now = date('Y-m-d H:i:s');
+            $tenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+            $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
+            $pendingInvites = (int)Db::name('sys_team_invitation')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'pending')
+                ->where('expires_at', '>', $now)
+                ->count();
+            $maxMembers = (int)($tenant['max_members'] ?? 5);
+            if (($currentCount + $pendingInvites) >= $maxMembers) {
+                throw new BizException("当前团队成员及待接受邀请已达配额上限 ({$maxMembers} 人)，无法继续邀请", 40325, 403);
+            }
+            return (int)Db::name('sys_team_invitation')->insertGetId([
+                'tenant_id'       => $tenantId,
+                'inviter_user_id' => $inviterUserId,
+                'email'           => $email,
+                'member_role'     => $role,
+                'invite_code'     => $code,
+                'status'          => 'pending',
+                'expires_at'      => $expiresAt,
+                'created_at'      => $now,
+            ]);
+        });
+
         $row = Db::name('sys_team_invitation')->where('id', $id)->find();
         $row['invite_link'] = rtrim((string)\app\common\EnvLoader::get('FRONTEND_URL', 'http://localhost:5173'), '/') . "/login?invite={$code}";
         return ApiResponse::success($row, '团队邀请链接已生成', 201);
@@ -355,12 +367,6 @@ class AuthController
     {
         $this->assertTeamManager($request);
         $tenantId = (int)$request->tenantId;
-        $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
-        $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
-        $maxMembers = (int)($tenant['max_members'] ?? 5);
-        if ($currentCount >= $maxMembers) {
-            throw new BizException("当前套餐最多支持 {$maxMembers} 名团队成员，请升级套餐", 40325, 403);
-        }
 
         $username = trim((string)$request->post('username', ''));
         $email = strtolower(trim((string)$request->post('email', '')));
@@ -378,6 +384,13 @@ class AuthController
         }
 
         $uid = Db::transaction(function () use ($tenantId, $username, $email, $password, $nickname, $memberRole) {
+            $tenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+            $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
+            $maxMembers = (int)($tenant['max_members'] ?? 5);
+            if ($currentCount >= $maxMembers) {
+                throw new BizException("当前套餐最多支持 {$maxMembers} 名团队成员，请升级套餐", 40325, 403);
+            }
+
             $now = date('Y-m-d H:i:s');
             $userId = (int)Db::name('sys_user')->insertGetId([
                 'tenant_id'            => $tenantId,

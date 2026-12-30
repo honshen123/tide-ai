@@ -107,7 +107,7 @@ class MembershipLifecycleService
                     'plan_id'             => $freePlanId,
                     'plan_expire_at'      => null,
                     'max_concurrency'     => (int)($freePlan['max_concurrency'] ?? 2),
-                    'max_members'         => (int)($freePlan['max_members'] ?? 3),
+                    'max_members'         => (int)($freePlan['max_team_members'] ?? 1),
                     'storage_quota_bytes' => (int)($freePlan['storage_quota_gb'] ?? 5) * 1024 * 1024 * 1024,
                     'updated_at'          => $now,
                 ]);

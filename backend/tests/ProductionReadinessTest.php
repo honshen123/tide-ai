@@ -467,17 +467,30 @@ final class ProductionReadinessTest extends TestCase
             'updated_at'     => $oldDate,
         ]);
 
+        $origTenantUsed = (int)\think\facade\Db::name('sys_tenant')->where('id', 1)->value('storage_used_bytes');
+        $baselineUsed = max($origTenantUsed, 4096);
+        if ($baselineUsed !== $origTenantUsed) {
+            \think\facade\Db::name('sys_tenant')->where('id', 1)->update(['storage_used_bytes' => $baselineUsed]);
+        }
+
         try {
             $gcRes = $storage->purgeExpiredDeletedAssets(30, 100, false);
             $this->assertGreaterThanOrEqual(1, $gcRes['purged_assets']);
+            $this->assertGreaterThanOrEqual(256, $gcRes['reclaimed_bytes']);
             $this->assertFileDoesNotExist($absLocal, '过期本地文件应已被物理删除');
             $this->assertNull(\think\facade\Db::name('asset_file')->where('id', $localId)->find());
+            // GC 清理已软删除资产不得对 sys_tenant.storage_used_bytes 二次扣减（软删除时已扣减）
+            $usedAfterGc = (int)\think\facade\Db::name('sys_tenant')->where('id', 1)->value('storage_used_bytes');
+            $this->assertSame($baselineUsed, $usedAfterGc, 'GC 清理已软删除资产不应二次扣减租户存储用量');
             // OSS 未配置凭证时不应误删 DB 记录，防止云端残留孤儿对象
             $this->assertGreaterThanOrEqual(1, $gcRes['failed_count']);
             $this->assertNotNull(\think\facade\Db::name('asset_file')->where('id', $ossId)->find());
         } finally {
             @unlink($absLocal);
             \think\facade\Db::name('asset_file')->whereIn('id', [$localId, $ossId])->delete();
+            if ($baselineUsed !== $origTenantUsed) {
+                \think\facade\Db::name('sys_tenant')->where('id', 1)->update(['storage_used_bytes' => $origTenantUsed]);
+            }
         }
 
         // 验证 pending 订单自动补单任务与全平台积分账本一致性

@@ -87,9 +87,9 @@ class StorageService
             $originalName
         );
 
-        // 检查租户存储配额
+        // 快速预检租户存储配额（最终落库前将在事务内加行锁二次硬校验防并发超额）
         $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
-        if ($tenant && ((int)$tenant['storage_used_bytes'] + $fileSize) > (int)$tenant['storage_quota_bytes']) {
+        if ($tenant && (int)$tenant['storage_quota_bytes'] > 0 && ((int)$tenant['storage_used_bytes'] + $fileSize) > (int)$tenant['storage_quota_bytes']) {
             throw new BizException('租户资产库存储空间不足，请清理素材或升级套餐', 40320, 403);
         }
 
@@ -127,15 +127,29 @@ class StorageService
         $thumbUrl = $hasThumb ? "{$publicBase}/{$thumbKey}" : $fileUrl;
 
         // 若配置了云对象存储（S3 / MinIO / 阿里云 OSS / 腾讯云 COS），则同步上传到对象存储
+        $uploadedCloudKeys = [];
         if ($this->isCloudDriver($driver)) {
             $cloudUrl = $this->uploadToCloud($origKey, (string)file_get_contents($absOrig), $realMime, $storageCfg);
             if ($cloudUrl !== '') {
                 $fileUrl = $cloudUrl;
+                $uploadedCloudKeys[] = $origKey;
                 if ($hasPreview) {
-                    $previewUrl = $this->uploadToCloud($previewKey, (string)file_get_contents($absPreview), 'image/jpeg', $storageCfg) ?: $fileUrl;
+                    $pCloudUrl = $this->uploadToCloud($previewKey, (string)file_get_contents($absPreview), 'image/jpeg', $storageCfg);
+                    if ($pCloudUrl !== '') {
+                        $previewUrl = $pCloudUrl;
+                        $uploadedCloudKeys[] = $previewKey;
+                    } else {
+                        $previewUrl = $fileUrl;
+                    }
                 }
                 if ($hasThumb) {
-                    $thumbUrl = $this->uploadToCloud($thumbKey, (string)file_get_contents($absThumb), 'image/jpeg', $storageCfg) ?: $fileUrl;
+                    $tCloudUrl = $this->uploadToCloud($thumbKey, (string)file_get_contents($absThumb), 'image/jpeg', $storageCfg);
+                    if ($tCloudUrl !== '') {
+                        $thumbUrl = $tCloudUrl;
+                        $uploadedCloudKeys[] = $thumbKey;
+                    } else {
+                        $thumbUrl = $fileUrl;
+                    }
                 }
             }
         }
@@ -146,33 +160,86 @@ class StorageService
             $category = 'upload';
         }
 
-        $id = (int)Db::name('asset_file')->insertGetId([
-            'file_no'        => $fileNo,
-            'tenant_id'      => $tenantId,
-            'user_id'        => $userId,
-            'folder_id'      => $folderId,
-            'category'       => $category,
-            'original_name'  => mb_substr($safeName, 0, 255),
-            'storage_driver' => $driver,
-            'storage_key'    => $origKey,
-            'preview_key'    => $hasPreview ? $previewKey : null,
-            'thumbnail_key'  => $hasThumb ? $thumbKey : null,
-            'file_url'       => $fileUrl,
-            'preview_url'    => $previewUrl,
-            'thumbnail_url'  => $thumbUrl,
-            'mime_type'      => $realMime,
-            'extension'      => $ext,
-            'file_size'      => $fileSize,
-            'width'          => $width,
-            'height'         => $height,
-            'sha256_hash'    => $sha256,
-            'linked_task_no' => $linkedTaskNo,
-            'status'         => 1,
-            'created_at'     => date('Y-m-d H:i:s'),
-            'updated_at'     => date('Y-m-d H:i:s'),
-        ]);
+        try {
+            $id = (int)Db::transaction(function () use (
+                $tenantId,
+                $userId,
+                $folderId,
+                $category,
+                $fileNo,
+                $safeName,
+                $driver,
+                $origKey,
+                $hasPreview,
+                $previewKey,
+                $hasThumb,
+                $thumbKey,
+                $fileUrl,
+                $previewUrl,
+                $thumbUrl,
+                $realMime,
+                $ext,
+                $fileSize,
+                $width,
+                $height,
+                $sha256,
+                $linkedTaskNo
+            ) {
+                $lockedTenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+                if (
+                    $lockedTenant
+                    && (int)$lockedTenant['storage_quota_bytes'] > 0
+                    && ((int)$lockedTenant['storage_used_bytes'] + $fileSize) > (int)$lockedTenant['storage_quota_bytes']
+                ) {
+                    throw new BizException('租户资产库存储空间不足，请清理素材或升级套餐', 40320, 403);
+                }
 
-        Db::name('sys_tenant')->where('id', $tenantId)->inc('storage_used_bytes', $fileSize)->update();
+                $now = date('Y-m-d H:i:s');
+                $assetId = (int)Db::name('asset_file')->insertGetId([
+                    'file_no'        => $fileNo,
+                    'tenant_id'      => $tenantId,
+                    'user_id'        => $userId,
+                    'folder_id'      => $folderId,
+                    'category'       => $category,
+                    'original_name'  => mb_substr($safeName, 0, 255),
+                    'storage_driver' => $driver,
+                    'storage_key'    => $origKey,
+                    'preview_key'    => $hasPreview ? $previewKey : null,
+                    'thumbnail_key'  => $hasThumb ? $thumbKey : null,
+                    'file_url'       => $fileUrl,
+                    'preview_url'    => $previewUrl,
+                    'thumbnail_url'  => $thumbUrl,
+                    'mime_type'      => $realMime,
+                    'extension'      => $ext,
+                    'file_size'      => $fileSize,
+                    'width'          => $width,
+                    'height'         => $height,
+                    'sha256_hash'    => $sha256,
+                    'linked_task_no' => $linkedTaskNo,
+                    'status'         => 1,
+                    'created_at'     => $now,
+                    'updated_at'     => $now,
+                ]);
+
+                Db::name('sys_tenant')->where('id', $tenantId)->inc('storage_used_bytes', $fileSize)->update();
+                return $assetId;
+            });
+        } catch (Throwable $e) {
+            @unlink($absOrig);
+            if ($hasPreview) {
+                @unlink($absPreview);
+            }
+            if ($hasThumb) {
+                @unlink($absThumb);
+            }
+            foreach ($uploadedCloudKeys as $cloudKey) {
+                try {
+                    $this->deleteObject($cloudKey, $driver);
+                } catch (Throwable) {
+                }
+            }
+            throw $e;
+        }
 
         return Db::name('asset_file')->where('id', $id)->find();
     }
@@ -962,11 +1029,6 @@ class StorageService
 
             $fileSize = max(0, (int)($row['file_size'] ?? 0));
             Db::name('asset_file')->where('id', (int)$row['id'])->delete();
-            if ($fileSize > 0 && !empty($row['tenant_id'])) {
-                Db::name('sys_tenant')
-                    ->where('id', (int)$row['tenant_id'])
-                    ->update(['storage_used_bytes' => Db::raw("CASE WHEN storage_used_bytes > {$fileSize} THEN storage_used_bytes - {$fileSize} ELSE 0 END")]);
-            }
             $purged++;
             $reclaimedBytes += $fileSize;
         }
