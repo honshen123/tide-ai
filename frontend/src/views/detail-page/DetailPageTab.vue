@@ -164,8 +164,8 @@
       :image-url="textEditorTarget?.preview_url || textEditorTarget?.file_url"
       :default-title="textEditorTitle"
       :default-subtitle="textEditorSubtitle"
-      :default-width="form.width"
-      :default-height="form.section_height"
+      :default-width="textEditorTarget?.width || form.width"
+      :default-height="textEditorTarget?.height || form.section_height"
       @saved="onTextLayerSaved"
     />
     <CanvasInpaintMaskEditor
@@ -188,6 +188,7 @@ import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 import TideIcon from '@/components/TideIcon.vue'
 import DetailTextLayerEditor from '@/components/DetailTextLayerEditor.vue'
 import CanvasInpaintMaskEditor from '@/components/CanvasInpaintMaskEditor.vue'
+import { extractConciseTitle } from '@/utils/detailTextLayout'
 
 const props = defineProps<{ models: any[] }>()
 const authStore = useAuthStore()
@@ -299,7 +300,7 @@ async function submitDetailPage() {
       sections: sections.value,
     })
     activeTask.value = res.task
-    ElMessage.success('详情长图任务已加入队列')
+    ElMessage.success('详情长图任务已提交，正在生成中')
     await authStore.fetchProfile()
     timer = setInterval(async () => {
       const d = await taskApi.detail(res.task.task_no)
@@ -321,14 +322,14 @@ function downloadZip(taskNo: string) {
 function openBlankTextEditor() {
   const firstRef = refAssets.value[0]
   textEditorTarget.value = firstRef ? { asset_file_id: firstRef.id, preview_url: firstRef.preview_url || firstRef.file_url } : null
-  textEditorTitle.value = form.product_name || '高转化商品首屏标题'
+  textEditorTitle.value = extractConciseTitle(form.product_name, 18) || form.product_name || '高转化商品首屏标题'
   textEditorSubtitle.value = sections.value[0]?.label || '核心卖点与品质保障'
   textEditorVisible.value = true
 }
 
 function openSliceTextEditor(r: any) {
   textEditorTarget.value = r
-  textEditorTitle.value = form.product_name || r.slot_label || ''
+  textEditorTitle.value = extractConciseTitle(form.product_name || r.slot_label || '', 18) || form.product_name || r.slot_label || ''
   textEditorSubtitle.value = r.slot_label || ''
   textEditorVisible.value = true
 }

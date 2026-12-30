@@ -93,7 +93,7 @@
 
       <!-- 底部用户与套餐信息栏（左下角） -->
       <div class="p-3 border-t border-[#E6E8F0] space-y-2">
-        <!-- 商家身份显示当前套餐、到期时间与预计可出图数 -->
+        <!-- 商家身份显示当前套餐与到期时间 -->
         <div
           v-if="!authStore.isAdmin && authStore.profile"
           class="rounded-xl bg-gradient-to-br from-white to-[#F4F6FF] border border-[#DCE3FF] hover:border-[#3E5BFF]/60 px-3 py-2.5 cursor-pointer transition shadow-[0_2px_8px_rgba(62,91,255,0.06)]"
@@ -107,10 +107,6 @@
           </div>
           <div class="flex items-center justify-between gap-1.5 mt-1.5 text-[11px]">
             <span class="truncate" :class="planExpireClass">{{ planExpireText }}</span>
-          </div>
-          <div class="mt-1.5 pt-1.5 border-t border-[#E6EBFA] flex items-center justify-between text-[11px] text-[#666E80]">
-            <span>约可出 1K 主图</span>
-            <span class="font-semibold text-[#20232B] tide-num">{{ Math.floor((authStore.credits.available_credits || 0) / 16) }} 张</span>
           </div>
         </div>
 
@@ -628,8 +624,10 @@ async function onUserCommand(cmd: string) {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   siteStore.load()
-  if (!authStore.profile) authStore.fetchProfile()
+  if (!authStore.profile) {
+    await authStore.fetchProfile()
+  }
 })
 </script>

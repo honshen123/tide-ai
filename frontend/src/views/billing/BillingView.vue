@@ -6,11 +6,11 @@
         <div class="text-xs text-[#666E80] font-medium">可用积分余额</div>
         <div class="text-3xl font-bold text-[#405CFF] mt-1 tide-num">{{ account.available_credits }}</div>
         <div class="text-[11.5px] text-[#5B6275] mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 tide-num">
-          <span v-if="imgUnitCredits">约 <strong class="text-[#20232B]">{{ Math.floor((account.available_credits || 0) / imgUnitCredits) }}</strong> 张 1K 图</span>
-          <span v-else class="text-[#9096A5]">{{ imageEstimateHint }}</span>
+          <span v-if="authStore.estimated1kImages !== null">约 <strong class="text-[#20232B]">{{ authStore.estimated1kImages }}</strong> 张 1K 图</span>
+          <span v-else class="text-[#9096A5]">{{ authStore.imageEstimateHint }}</span>
           <span class="text-[#CFD5E3]">|</span>
-          <span v-if="vidUnitCredits">约 <strong class="text-[#20232B]">{{ Math.floor((account.available_credits || 0) / vidUnitCredits) }}</strong> 条 720p 视频</span>
-          <span v-else class="text-[#9096A5]">{{ videoEstimateHint }}</span>
+          <span v-if="authStore.estimated720pVideos !== null">约 <strong class="text-[#20232B]">{{ authStore.estimated720pVideos }}</strong> 条 720p 视频</span>
+          <span v-else class="text-[#9096A5]">{{ authStore.videoEstimateHint }}</span>
         </div>
         <div class="text-[11px] text-[#9096A5] mt-1 tide-num">当前冻结：{{ account.frozen_credits }} 积分</div>
       </div>
@@ -316,7 +316,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { billingApi, creditApi, modelApi } from '@/api'
+import { billingApi, creditApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useClientPager } from '@/composables/usePager'
 
@@ -336,11 +336,12 @@ const cycle = ref<'monthly' | 'yearly'>('monthly')
 const activeTab = ref('tx')
 const channels = ref<any[]>([])
 const selectedChannel = ref<string>('')
-const account = ref<any>({ available_credits: 0, frozen_credits: 0, total_recharged: 0, total_consumed: 0 })
-const imgUnitCredits = ref<number | null>(null)
-const vidUnitCredits = ref<number | null>(null)
-const imageEstimateHint = ref('生图单价加载中')
-const videoEstimateHint = ref('视频单价加载中')
+const account = ref<any>({
+  available_credits: authStore.credits.available_credits || 0,
+  frozen_credits: authStore.credits.frozen_credits || 0,
+  total_recharged: 0,
+  total_consumed: 0,
+})
 const plans = ref<any[]>([])
 const rechargePackages = ref<any[]>([])
 const transactions = ref<any[]>([])
@@ -422,8 +423,10 @@ async function loadAll() {
     creditApi.transactions({ page: txPage.value, page_size: txPageSize.value }),
     billingApi.orders(),
     billingApi.invoices(),
+    authStore.profile ? Promise.resolve() : authStore.fetchProfile(),
   ])
   account.value = acc
+  authStore.syncCredits(acc)
   plans.value = planRes.plans || []
   rechargePackages.value = planRes.recharge_packages || []
   channels.value = chRes || []
@@ -436,59 +439,7 @@ async function loadAll() {
   ordersData.value = ordRes || { membership_orders: [], recharge_orders: [] }
   invoices.value = invRes || []
 
-  // 动态读取当前套餐可用模型单价（替代固定除数 16/68，并过滤掉当前套餐无权使用的模型）
-  imgUnitCredits.value = null
-  vidUnitCredits.value = null
-  imageEstimateHint.value = '生图单价加载中'
-  videoEstimateHint.value = '视频单价加载中'
-  try {
-    const modelList = await modelApi.available()
-    const rawItems: any[] = Array.isArray(modelList) ? modelList : []
-    const rawAllowed = authStore.plan?.allowed_models_json
-    let allowedCodes: string[] = []
-    if (Array.isArray(rawAllowed)) {
-      allowedCodes = rawAllowed.map(String)
-    } else if (typeof rawAllowed === 'string' && rawAllowed.trim()) {
-      try {
-        const parsed = JSON.parse(rawAllowed)
-        if (Array.isArray(parsed)) allowedCodes = parsed.map(String)
-      } catch {
-        allowedCodes = []
-      }
-    }
-    const items = (allowedCodes.includes('*')
-      ? rawItems
-      : rawItems.filter((m: any) => allowedCodes.includes(String(m.model_code)))
-    ).filter((m: any) => m.is_configured !== false || Boolean(m.is_sandbox))
-
-    const imgModel = items.find((m: any) => m.model_type === 'image_gen' && !m.is_sandbox) || items.find((m: any) => m.model_type === 'image_gen')
-    const vidModel = items.find((m: any) => m.model_type === 'video_gen' && !m.is_sandbox)
-    if (imgModel) {
-      const ie = await creditApi.estimate({ model_id: imgModel.id, task_type: 'image_gen', resolution: '1K', quantity: 1 }).catch(() => null)
-      if (ie?.total_credits > 0) {
-        imgUnitCredits.value = Number(ie.total_credits)
-      } else {
-        imageEstimateHint.value = '暂不可估算'
-      }
-    } else {
-      imageEstimateHint.value = '当前套餐暂未开放'
-    }
-    if (vidModel) {
-      const ve = await creditApi.estimate({ model_id: vidModel.id, task_type: 'video_gen', resolution: '720p', quantity: 1, duration: 5 }).catch(() => null)
-      if (ve?.total_credits > 0) {
-        vidUnitCredits.value = Number(ve.total_credits)
-      } else {
-        videoEstimateHint.value = '暂不可估算'
-      }
-    } else {
-      videoEstimateHint.value = '当前套餐暂未开放'
-    }
-  } catch {
-    imgUnitCredits.value = null
-    vidUnitCredits.value = null
-    imageEstimateHint.value = '暂不可估算'
-    videoEstimateHint.value = '暂不可估算'
-  }
+  await authStore.refreshModelEstimates(true)
 }
 
 async function buyPlan(plan: any) {
