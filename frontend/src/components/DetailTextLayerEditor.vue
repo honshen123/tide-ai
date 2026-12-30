@@ -217,7 +217,7 @@ async function initEditor() {
   if (props.assetId) {
     loadingBg.value = true
     try {
-      const resp = await fetch(`/api/v1/assets/${props.assetId}/preview?variant=preview`, {
+      const resp = await fetch(`/api/v1/assets/${props.assetId}/preview?variant=original`, {
         headers: { Authorization: `Bearer ${localStorage.getItem('tide_access_token') || ''}` },
         cache: 'no-store',
       })

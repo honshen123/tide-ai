@@ -354,7 +354,7 @@ async function submitSliceInpaint(payload: { maskFile: File; prompt: string }) {
       inpaint_mode: true,
     })
     inpaintVisible.value = false
-    ElMessage.success('详情页局部重绘任务已提交至任务中心')
+    ElMessage.success('详情页局部重绘任务已提交至任务中心（生成后可在任务中心或资产库查看，不会自动覆盖当前分屏）')
     await authStore.fetchProfile()
   } finally {
     submittingInpaint.value = false

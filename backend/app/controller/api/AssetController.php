@@ -460,6 +460,7 @@ class AssetController
         $keys = match ($variant) {
             'thumbnail' => [$asset['thumbnail_key'], $asset['preview_key'], $asset['storage_key']],
             'preview' => [$asset['preview_key'], $asset['storage_key']],
+            'original' => [$asset['storage_key']],
             default => throw new BizException('不支持的预览规格', 42297, 422),
         };
         $storage = new StorageService();

@@ -1177,18 +1177,16 @@ class TaskQueueService
         $detailMaster = is_array($task['detail_master'] ?? null) ? $task['detail_master'] : null;
         $masterAssetId = (int)($detailMaster['asset_file_id'] ?? 0);
         if (($task['task_type'] ?? '') === 'detail_page' && $masterAssetId > 0) {
-            // P0 安全信任边界：母版必须按当前租户 + 当前任务编号 + 未删除状态从 asset_file 反查，绝不信任 params_json 中的路径
+            // P0 安全信任边界：母版必须按当前租户 + 当前任务关联(linked_task_no) + 未删除状态从 asset_file 反查，并校验规范化目录边界
             $masterAsset = Db::name('asset_file')
                 ->where('id', $masterAssetId)
                 ->where('tenant_id', (int)$task['tenant_id'])
-                ->where('source_task_no', $taskNo)
+                ->where('linked_task_no', $taskNo)
                 ->whereNull('deleted_at')
                 ->find();
             if ($masterAsset && !empty($masterAsset['storage_key'])) {
-                $masterAbs = $storage->getAbsolutePath((string)$masterAsset['storage_key']);
-                $realRoot = realpath($storage->getAbsolutePath(''));
-                $realMaster = is_file($masterAbs) ? realpath($masterAbs) : false;
-                if ($realRoot !== false && $realMaster !== false && str_starts_with($realMaster, $realRoot)) {
+                $realMaster = $this->resolveSafeLocalPath($storage, (string)$masterAsset['storage_key']);
+                if ($realMaster !== null) {
                     $mw = (int)($masterAsset['width'] ?: ($detailMaster['width'] ?? 750));
                     $mh = (int)($masterAsset['height'] ?: ($detailMaster['height'] ?? 0));
                     $masterExt = strtolower((string)($masterAsset['extension'] ?: pathinfo($realMaster, PATHINFO_EXTENSION) ?: 'png'));
@@ -1223,8 +1221,8 @@ class TaskQueueService
                 ];
                 continue;
             }
-            $abs = $storage->getAbsolutePath($asset['storage_key']);
-            if (!is_file($abs)) {
+            $abs = $this->resolveSafeLocalPath($storage, (string)$asset['storage_key']);
+            if ($abs === null) {
                 $missing[] = [
                     'result_id'  => (int)($res['id'] ?? 0),
                     'asset_id'   => $assetId,
@@ -1385,7 +1383,25 @@ class TaskQueueService
     }
 
     /**
-     * BETA-P1-05: 详情切片经在线图文编辑器保存后，替换原结果资产并同步重合成无损 PNG 母版
+     * 规范化路径并严格校验目录分隔符边界，防止同前缀目录越界（如 /storage_evil 匹配 /storage）
+     */
+    private function resolveSafeLocalPath(StorageService $storage, string $storageKey): ?string
+    {
+        if (trim($storageKey) === '') {
+            return null;
+        }
+        $realRoot = realpath($storage->getAbsolutePath(''));
+        $abs = $storage->getAbsolutePath($storageKey);
+        $realFile = is_file($abs) ? realpath($abs) : false;
+        if ($realRoot === false || $realFile === false) {
+            return null;
+        }
+        $rootPrefix = rtrim($realRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        return str_starts_with($realFile, $rootPrefix) ? $realFile : null;
+    }
+
+    /**
+     * BETA-P1-05: 详情切片经在线图文编辑器保存后，替换原结果资产并同步重合成无损 PNG 母版（失败自动回滚）
      */
     public function replaceResultAsset(int $tenantId, string $taskNo, int $resultId, int $assetFileId): array
     {
@@ -1410,9 +1426,20 @@ class TaskQueueService
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
             ->find();
-        if (!$asset) {
-            throw new BizException('目标素材不存在或无权访问', 40415, 404);
+        if (!$asset || !in_array((string)($asset['mime_type'] ?? ''), ['image/png', 'image/jpeg', 'image/webp'], true)) {
+            throw new BizException('目标素材不存在、无权访问或不是有效图片', 40415, 404);
         }
+
+        $prevResultSnapshot = [
+            'asset_file_id' => $result['asset_file_id'],
+            'file_url'      => $result['file_url'],
+            'preview_url'   => $result['preview_url'],
+            'thumbnail_url' => $result['thumbnail_url'],
+            'width'         => $result['width'],
+            'height'        => $result['height'],
+            'mime_type'     => $result['mime_type'],
+            'file_size'     => $result['file_size'],
+        ];
 
         Db::name('ai_generation_result')->where('id', $resultId)->update([
             'asset_file_id' => (int)$asset['id'],
@@ -1426,10 +1453,17 @@ class TaskQueueService
         ]);
 
         if (($task['task_type'] ?? '') === 'detail_page') {
+            $synthesized = false;
             try {
-                $this->maybeSynthesizeDetailPageMaster($taskNo, $tenantId, true);
+                $synthesized = $this->maybeSynthesizeDetailPageMaster($taskNo, $tenantId, true);
             } catch (\Throwable $e) {
-                error_log("[TIDE] detail master re-synthesis skipped for {$taskNo}: " . $e->getMessage());
+                error_log("[TIDE] detail master re-synthesis failed for {$taskNo}: " . $e->getMessage());
+                $synthesized = false;
+            }
+            if (!$synthesized) {
+                // 回滚切片指针，绝不出现切片已改而母版仍指向旧版的不一致状态
+                Db::name('ai_generation_result')->where('id', $resultId)->update($prevResultSnapshot);
+                throw new BizException('完整长图母版重新合成失败，已回滚本次替换，请稍后重试', 50034, 500);
             }
         }
 
@@ -1439,20 +1473,20 @@ class TaskQueueService
     /**
      * BETA-P1-05: 详情长图进入终态（succeeded/partial_success）后，按 seq_index 顺序合成无损 PNG 母版 W×(H×N) 并登记入资产库
      */
-    private function maybeSynthesizeDetailPageMaster(string $taskNo, int $tenantId, bool $force = false): void
+    private function maybeSynthesizeDetailPageMaster(string $taskNo, int $tenantId, bool $force = false): bool
     {
         if (!function_exists('imagecreatetruecolor') || !function_exists('imagecreatefromstring')) {
-            return;
+            return false;
         }
         $task = Db::name('ai_generation_task')
             ->where('task_no', $taskNo)
             ->where('tenant_id', $tenantId)
             ->find();
         if (!$task || ($task['task_type'] ?? '') !== 'detail_page') {
-            return;
+            return false;
         }
         if (!in_array((string)$task['status'], ['succeeded', 'partial_success'], true)) {
-            return;
+            return false;
         }
 
         $subtasks = Db::name('ai_generation_subtask')
@@ -1471,19 +1505,20 @@ class TaskQueueService
             ->select()
             ->toArray();
         if (empty($results)) {
-            return;
+            return false;
         }
 
         $params = json_decode((string)($task['params_json'] ?? '{}'), true) ?: [];
         $resultSig = implode(',', array_map(fn($r) => $r['id'] . ':' . (int)$r['asset_file_id'], $results));
         if (!$force && !empty($params['detail_master']['result_sig']) && $params['detail_master']['result_sig'] === $resultSig) {
-            return;
+            return true;
         }
 
         $storage = new StorageService();
         $targetW = max(480, min(1500, (int)($params['width'] ?? 750)));
         $targetH = max(600, min(1800, (int)($params['section_height'] ?? 1000)));
-        $sliceFiles = [];
+        // 先验证并预解码每一屏，避免损坏文件导致画布留白或高度错位
+        $decodedSlices = [];
         $packedSubIds = [];
         foreach ($results as $r) {
             $asset = Db::name('asset_file')
@@ -1494,14 +1529,23 @@ class TaskQueueService
             if (!$asset || empty($asset['storage_key'])) {
                 continue;
             }
-            $abs = $storage->getAbsolutePath((string)$asset['storage_key']);
-            if (is_file($abs)) {
-                $sliceFiles[] = $abs;
-                $packedSubIds[(int)$r['subtask_id']] = true;
+            $abs = $this->resolveSafeLocalPath($storage, (string)$asset['storage_key']);
+            if ($abs === null) {
+                continue;
             }
+            $raw = @file_get_contents($abs);
+            if ($raw === false) {
+                continue;
+            }
+            $src = @imagecreatefromstring($raw);
+            if (!$src) {
+                continue;
+            }
+            $decodedSlices[] = $src;
+            $packedSubIds[(int)$r['subtask_id']] = true;
         }
-        if (empty($sliceFiles)) {
-            return;
+        if (empty($decodedSlices)) {
+            return false;
         }
 
         $missingSections = [];
@@ -1515,30 +1559,28 @@ class TaskQueueService
             }
         }
 
-        $sliceCount = count($sliceFiles);
+        $sliceCount = count($decodedSlices);
         $totalH = $targetH * $sliceCount;
         // 内存安全护栏：限制总像素 <= 3600 万
         if ($targetW * $totalH > 36_000_000) {
-            return;
+            foreach ($decodedSlices as $src) {
+                imagedestroy($src);
+            }
+            return false;
         }
 
         $canvas = imagecreatetruecolor($targetW, $totalH);
         if (!$canvas) {
-            return;
+            foreach ($decodedSlices as $src) {
+                imagedestroy($src);
+            }
+            return false;
         }
         $white = imagecolorallocate($canvas, 255, 255, 255);
         imagefill($canvas, 0, 0, $white);
 
         $yOffset = 0;
-        foreach ($sliceFiles as $absPath) {
-            $raw = @file_get_contents($absPath);
-            if ($raw === false) {
-                continue;
-            }
-            $src = @imagecreatefromstring($raw);
-            if (!$src) {
-                continue;
-            }
+        foreach ($decodedSlices as $src) {
             $sw = imagesx($src);
             $sh = imagesy($src);
             if ($sw === $targetW && $sh === $targetH) {
@@ -1567,7 +1609,7 @@ class TaskQueueService
         $savedOk = imagepng($canvas, $masterAbs, 6);
         imagedestroy($canvas);
         if (!$savedOk || !is_file($masterAbs)) {
-            return;
+            return false;
         }
 
         $masterAsset = $storage->registerGeneratedFile(
@@ -1599,6 +1641,7 @@ class TaskQueueService
             'params_json' => json_encode($params, JSON_UNESCAPED_UNICODE),
             'updated_at'  => date('Y-m-d H:i:s'),
         ]);
+        return true;
     }
 
     private function buildSubtasksSpec(string $taskType, string $prompt, array $payload, string $resolution, string $aspectRatio): array

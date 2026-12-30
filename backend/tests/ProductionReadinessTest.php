@@ -540,4 +540,126 @@ final class ProductionReadinessTest extends TestCase
             \think\facade\Db::name('payment_transaction')->where('order_no', $orderNo)->delete();
         }
     }
+
+    public function testDetailPageMasterZipAndReplaceResultAssetAndBoundary(): void
+    {
+        if (!function_exists('imagecreatetruecolor')) {
+            $this->markTestSkipped('GD extension not enabled');
+        }
+        $storage = new \app\service\StorageService();
+        $svc = new \app\service\TaskQueueService();
+        $suffix = bin2hex(random_bytes(4));
+        $taskNo = 'TSK_DTL_' . $suffix;
+        $now = date('Y-m-d H:i:s');
+        $modelId = (int)\think\facade\Db::name('ai_model')->where('model_type', 'image_gen')->value('id');
+
+        $makePng = static function (string $absPath, int $r, int $g, int $b): void {
+            if (!is_dir(dirname($absPath))) {
+                mkdir(dirname($absPath), 0775, true);
+            }
+            $im = imagecreatetruecolor(750, 1000);
+            $col = imagecolorallocate($im, $r, $g, $b);
+            imagefill($im, 0, 0, $col);
+            imagepng($im, $absPath, 6);
+            imagedestroy($im);
+        };
+
+        $k1 = "tenant_1/test_dtl/{$taskNo}_s1.png";
+        $k2 = "tenant_1/test_dtl/{$taskNo}_s2.png";
+        $k3 = "tenant_1/test_dtl/{$taskNo}_s1_edited.png";
+        $makePng($storage->getAbsolutePath($k1), 220, 60, 60);
+        $makePng($storage->getAbsolutePath($k2), 60, 180, 75);
+        $makePng($storage->getAbsolutePath($k3), 60, 100, 220);
+
+        $a1 = $storage->registerGeneratedFile(1, 1, $k1, 'slice1.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
+        $a2 = $storage->registerGeneratedFile(1, 1, $k2, 'slice2.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
+        $a3 = $storage->registerGeneratedFile(1, 1, $k3, 'slice1_edited.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
+
+        $taskId = (int)\think\facade\Db::name('ai_generation_task')->insertGetId([
+            'task_no'       => $taskNo,
+            'tenant_id'     => 1,
+            'user_id'       => 1,
+            'task_type'     => 'detail_page',
+            'title'         => '详情长图测试',
+            'model_id'      => $modelId ?: 1,
+            'model_code'    => 'verification-sandbox-image',
+            'prompt'        => '详情测试',
+            'params_json'   => json_encode(['width' => 750, 'section_height' => 1000], JSON_UNESCAPED_UNICODE),
+            'total_count'   => 2,
+            'completed_count' => 2,
+            'progress'      => 100,
+            'status'        => 'succeeded',
+            'created_at'    => $now,
+            'updated_at'    => $now,
+        ]);
+        $sub1 = (int)\think\facade\Db::name('ai_generation_subtask')->insertGetId([
+            'task_id' => $taskId, 'subtask_no' => $taskNo . '_S1', 'seq_index' => 0,
+            'slot_type' => 'detail_section', 'slot_label' => '首屏', 'prompt' => 'p1', 'status' => 'succeeded',
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $sub2 = (int)\think\facade\Db::name('ai_generation_subtask')->insertGetId([
+            'task_id' => $taskId, 'subtask_no' => $taskNo . '_S2', 'seq_index' => 1,
+            'slot_type' => 'detail_section', 'slot_label' => '卖点', 'prompt' => 'p2', 'status' => 'succeeded',
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $res1 = (int)\think\facade\Db::name('ai_generation_result')->insertGetId([
+            'task_id' => $taskId, 'subtask_id' => $sub1, 'tenant_id' => 1, 'user_id' => 1,
+            'asset_file_id' => (int)$a1['id'], 'result_type' => 'image', 'slot_type' => 'detail_section',
+            'slot_label' => '首屏', 'file_url' => $a1['file_url'], 'width' => 750, 'height' => 1000,
+            'mime_type' => 'image/png', 'file_size' => (int)$a1['file_size'], 'created_at' => $now,
+        ]);
+        \think\facade\Db::name('ai_generation_result')->insertGetId([
+            'task_id' => $taskId, 'subtask_id' => $sub2, 'tenant_id' => 1, 'user_id' => 1,
+            'asset_file_id' => (int)$a2['id'], 'result_type' => 'image', 'slot_type' => 'detail_section',
+            'slot_label' => '卖点', 'file_url' => $a2['file_url'], 'width' => 750, 'height' => 1000,
+            'mime_type' => 'image/png', 'file_size' => (int)$a2['file_size'], 'created_at' => $now,
+        ]);
+
+        $zipPath = '';
+        $createdAssetIds = [(int)$a1['id'], (int)$a2['id'], (int)$a3['id']];
+        try {
+            // 1. 替换结果资产触发母版无损 PNG 合成（真实 MySQL + linked_task_no 查询）
+            $detail1 = $svc->replaceResultAsset(1, $taskNo, $res1, (int)$a1['id']);
+            $this->assertNotEmpty($detail1['detail_master']['asset_file_id']);
+            $this->assertSame(750, (int)$detail1['detail_master']['width']);
+            $this->assertSame(2000, (int)$detail1['detail_master']['height']);
+            $createdAssetIds[] = (int)$detail1['detail_master']['asset_file_id'];
+
+            // 2. 真实打包 ZIP 并验证 manifest.json 含母版 PNG 与每屏 sha256
+            $zipPath = $svc->createResultsZip(1, $taskNo, false);
+            $this->assertFileExists($zipPath);
+            $za = new \ZipArchive();
+            $this->assertTrue($za->open($zipPath) === true);
+            $manifestRaw = $za->getFromName('manifest.json');
+            $za->close();
+            $manifest = json_decode((string)$manifestRaw, true);
+            $this->assertSame(2, (int)$manifest['packed_count']);
+            $this->assertSame(0, (int)$manifest['missing_count']);
+            $this->assertNotEmpty($manifest['detail_master']['sha256']);
+            $this->assertStringEndsWith('.png', (string)$manifest['detail_master']['filename']);
+            $this->assertNotEmpty($manifest['files'][0]['sha256']);
+            $firstMasterSha = (string)$manifest['detail_master']['sha256'];
+
+            // 3. 模拟编辑第 1 屏并回写，验证母版重合成后 sha256 发生变化
+            $detail2 = $svc->replaceResultAsset(1, $taskNo, $res1, (int)$a3['id']);
+            $createdAssetIds[] = (int)$detail2['detail_master']['asset_file_id'];
+            $zipPath2 = $svc->createResultsZip(1, $taskNo, false);
+            $za2 = new \ZipArchive();
+            $this->assertTrue($za2->open($zipPath2) === true);
+            $manifest2 = json_decode((string)$za2->getFromName('manifest.json'), true);
+            $za2->close();
+            $this->assertNotSame($firstMasterSha, (string)$manifest2['detail_master']['sha256']);
+        } finally {
+            if ($zipPath !== '') {
+                @unlink($zipPath);
+            }
+            @unlink($storage->getAbsolutePath($k1));
+            @unlink($storage->getAbsolutePath($k2));
+            @unlink($storage->getAbsolutePath($k3));
+            \think\facade\Db::name('ai_generation_result')->where('task_id', $taskId)->delete();
+            \think\facade\Db::name('ai_generation_subtask')->where('task_id', $taskId)->delete();
+            \think\facade\Db::name('ai_generation_task')->where('id', $taskId)->delete();
+            \think\facade\Db::name('asset_file')->whereIn('id', array_values(array_unique($createdAssetIds)))->delete();
+        }
+    }
 }
