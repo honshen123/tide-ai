@@ -263,14 +263,28 @@
           :title="activeTask.error_message"
           :description="`已退还失败子任务积分：${activeTask.refunded_credits}`"
         />
-        <div class="grid grid-cols-2 gap-3">
-          <div v-for="r in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
-            <el-image :src="r.preview_url || r.file_url" :preview-src-list="activeTask.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-48" />
-            <div class="p-2.5 flex items-center justify-between text-xs gap-2">
-              <span class="font-medium truncate">{{ r.slot_label }}</span>
-              <div class="flex items-center gap-2 shrink-0">
+        <el-alert
+          v-if="activeTask.status === 'succeeded' && !(activeTask.results?.length)"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="本次套图任务暂未获取到可预览的生成图片，请稍后刷新或重新生成。"
+        />
+        <div v-if="activeTask.results?.length" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div v-for="(r, idx) in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
+            <el-image
+              :src="r.preview_url || r.file_url"
+              :preview-src-list="activeTask.results.map((x: any) => x.file_url)"
+              :initial-index="Number(idx)"
+              preview-teleported
+              fit="cover"
+              class="w-full h-48"
+            />
+            <div class="p-2.5 flex flex-wrap items-center justify-between text-xs gap-x-2 gap-y-1">
+              <span class="font-medium min-w-0 flex-1 truncate" :title="r.slot_label">{{ r.slot_label }}</span>
+              <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
                 <button class="text-amber-600 hover:underline" @click="regenSingle(r)">单张重绘</button>
-                <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF]">下载</a>
+                <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF] font-medium hover:underline">下载</a>
               </div>
             </div>
           </div>

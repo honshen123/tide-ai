@@ -228,24 +228,36 @@
           :description="`系统已自动退还 ${activeTask.refunded_credits} 积分至您的账户。`"
         />
 
-        <div v-if="activeTask.results?.length" class="grid grid-cols-2 gap-3">
-          <div v-for="res in activeTask.results" :key="res.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
+        <el-alert
+          v-if="activeTask.status === 'succeeded' && !(activeTask.results?.length)"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="本次任务暂未获取到可预览的生成图片，请稍后刷新或重新生成。"
+        />
+
+        <div v-if="activeTask.results?.length" class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          <div v-for="(res, idx) in activeTask.results" :key="res.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
             <div class="relative">
               <el-image
                 :src="res.preview_url || res.file_url"
                 :preview-src-list="activeTask.results.map((r: any) => r.file_url)"
+                :initial-index="Number(idx)"
+                preview-teleported
                 fit="cover"
                 class="w-full h-56 bg-slate-50"
               />
               <el-tag v-if="res.is_sandbox_output" size="small" type="warning" class="absolute top-2 left-2">测试样例</el-tag>
             </div>
-            <div class="p-2.5 flex items-center justify-between text-xs gap-2">
-              <span class="text-[#5B6275] truncate">{{ res.width }}×{{ res.height }}</span>
-              <div class="flex items-center gap-2 shrink-0">
-                <button class="text-emerald-600 hover:underline" @click="openTextEditor(res)">文字排版</button>
-                <button class="text-[#3E5BFF] hover:underline" @click="openInpaint(res)">局部重绘</button>
-                <button class="text-amber-600 hover:underline" @click="regenSingleImage(res)">单张重绘</button>
-                <a :href="res.file_url" target="_blank" download class="text-[#3E5BFF] font-medium">下载</a>
+            <div class="p-2.5 space-y-1.5 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[#5B6275] min-w-0 truncate">{{ res.width }}×{{ res.height }}</span>
+                <a :href="res.file_url" target="_blank" download class="text-[#3E5BFF] font-medium shrink-0 whitespace-nowrap hover:underline">下载</a>
+              </div>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-[#F2F4F8]">
+                <button class="text-emerald-600 hover:underline whitespace-nowrap" @click="openTextEditor(res)">文字排版</button>
+                <button class="text-[#3E5BFF] hover:underline whitespace-nowrap" @click="openInpaint(res)">局部重绘</button>
+                <button class="text-amber-600 hover:underline whitespace-nowrap" @click="regenSingleImage(res)">单张重绘</button>
               </div>
             </div>
           </div>

@@ -574,21 +574,45 @@ class TaskQueueService
                 ];
                 $assetCategory = $categoryMap[$task['task_type']] ?? 'generated';
                 $asset = null;
-                if (!empty($res['storage_key'])) {
-                    $defaultExt = $task['task_type'] === 'video_gen' ? '.mp4' : '.png';
-                    $asset = $storage->registerGeneratedFile(
-                        (int)$task['tenant_id'],
-                        (int)$task['user_id'],
-                        (string)$res['storage_key'],
-                        (string)($res['original_name'] ?? ($subtask['slot_label'] . $defaultExt)),
-                        $assetCategory,
-                        $taskNo,
-                        $res['preview_key'] ?? null,
-                        $res['thumbnail_key'] ?? null,
-                        (int)($res['width'] ?? 0),
-                        (int)($res['height'] ?? 0),
-                        (string)($res['mime_type'] ?? ($task['task_type'] === 'video_gen' ? 'video/mp4' : 'image/png'))
-                    );
+                $storageKey = trim((string)($res['storage_key'] ?? ''));
+                $hasValidStorageFile = false;
+                if ($storageKey !== '') {
+                    $absPath = $storage->getAbsolutePath($storageKey);
+                    if (is_file($absPath) && (int)@filesize($absPath) > 0) {
+                        $hasValidStorageFile = true;
+                        $defaultExt = $task['task_type'] === 'video_gen' ? '.mp4' : '.png';
+                        $asset = $storage->registerGeneratedFile(
+                            (int)$task['tenant_id'],
+                            (int)$task['user_id'],
+                            $storageKey,
+                            (string)($res['original_name'] ?? ($subtask['slot_label'] . $defaultExt)),
+                            $assetCategory,
+                            $taskNo,
+                            $res['preview_key'] ?? null,
+                            $res['thumbnail_key'] ?? null,
+                            (int)($res['width'] ?? 0),
+                            (int)($res['height'] ?? 0),
+                            (string)($res['mime_type'] ?? ($task['task_type'] === 'video_gen' ? 'video/mp4' : 'image/png'))
+                        );
+                    }
+                }
+
+                $resolvedFileUrl = trim((string)($asset ? ($asset['file_url'] ?? '') : ($res['file_url'] ?? '')));
+                if (($storageKey !== '' && !$hasValidStorageFile) || $resolvedFileUrl === '') {
+                    $errCode = 'EMPTY_RESULT_FILE';
+                    $errMsg = '生成结果文件缺失或为空，系统已自动退还积分';
+                    Db::name('ai_generation_subtask')->where('id', $subtask['id'])->update([
+                        'status'        => 'failed',
+                        'error_code'    => $errCode,
+                        'error_message' => $errMsg,
+                        'finished_at'   => $now,
+                        'updated_at'    => $now,
+                    ]);
+                    $this->recordStateAudit((int)$task['tenant_id'], (int)$task['id'], $taskNo, (int)$subtask['id'], $subtask['status'], 'failed', null, 'worker', "[{$errCode}] {$errMsg}", $eventId);
+                    $this->logModelCall($task, $data, false);
+                    $this->recalculateTaskProgress((int)$task['id'], $eventId);
+                    $shouldPublish = true;
+                    return ['handled' => true, 'event' => 'subtask_failed', 'event_id' => $eventId];
                 }
 
                 Db::name('ai_generation_subtask')->where('id', $subtask['id'])->update([
@@ -658,6 +682,11 @@ class TaskQueueService
         });
 
         if ($shouldPublish && $publishTenantId > 0) {
+            try {
+                $this->maybeSynthesizeDetailPageMaster($taskNo, $publishTenantId);
+            } catch (\Throwable $e) {
+                error_log("[TIDE] detail master synthesis skipped for {$taskNo}: " . $e->getMessage());
+            }
             $this->publishProgress($taskNo, $publishTenantId);
         }
 
@@ -705,12 +734,28 @@ class TaskQueueService
         $now = date('Y-m-d H:i:s');
 
         $newStatus = $task['status'];
+        $validResultSubIds = [];
         if ($isTerminal) {
+            $validResultSubIds = array_map(
+                'intval',
+                Db::name('ai_generation_result')
+                    ->where('task_id', $taskId)
+                    ->whereNotNull('file_url')
+                    ->where('file_url', '<>', '')
+                    ->column('subtask_id')
+            );
+            $validResultSubIds = array_values(array_unique($validResultSubIds));
+            $validResultCount = count($validResultSubIds);
             if (in_array($task['status'], ['cancelled', 'cancel_requested'], true)) {
                 $newStatus = 'cancelled';
-            } elseif ($succeeded === $total && $total > 0) {
+            } elseif ($validResultCount === 0 && ($succeeded > 0 || $total === 0)) {
+                // BETA-P1-01: 绝不允许 0 有效产出伪装为成功并扣费
+                $newStatus = 'failed';
+                $firstErrorCode = $firstErrorCode ?? 'EMPTY_GENERATION_RESULT';
+                $firstError = $firstError ?? '本次生成未产出可用文件，积分已自动退回';
+            } elseif ($succeeded === $total && $total > 0 && $validResultCount >= $total) {
                 $newStatus = 'succeeded';
-            } elseif ($succeeded > 0 && ($failed > 0 || $cancelled > 0)) {
+            } elseif ($validResultCount > 0 && ($failed > 0 || $cancelled > 0 || $validResultCount < $total)) {
                 $newStatus = 'partial_success';
             } else {
                 $newStatus = 'failed';
@@ -740,8 +785,9 @@ class TaskQueueService
             // P1-015: 仅统计本轮计费批次中新增成功且尚未结算过的子任务（已成功历史子任务绝不重复扣费）
             $batchNewlySucceededCredits = 0;
             $newlyBilledSubIds = [];
+            $validSubIdMap = array_flip($validResultSubIds);
             foreach ($subtasks as $s) {
-                if ($s['status'] === 'succeeded' && empty($s['billed_in_batch_id'])) {
+                if ($s['status'] === 'succeeded' && empty($s['billed_in_batch_id']) && isset($validSubIdMap[(int)$s['id']])) {
                     $batchNewlySucceededCredits += (int)$s['unit_credits'];
                     $newlyBilledSubIds[] = (int)$s['id'];
                 }
@@ -1073,9 +1119,17 @@ class TaskQueueService
 
         $task['input_assets'] = json_decode((string)($task['input_assets_json'] ?? '[]'), true) ?: [];
         $task['params'] = json_decode((string)($task['params_json'] ?? '{}'), true) ?: [];
+        $task['detail_master'] = $task['params']['detail_master'] ?? null;
         $task['price_snapshot'] = json_decode((string)($task['price_snapshot_json'] ?? 'null'), true);
         $task['subtasks'] = Db::name('ai_generation_subtask')->where('task_id', $task['id'])->order('seq_index', 'asc')->select()->toArray();
-        $task['results'] = Db::name('ai_generation_result')->where('task_id', $task['id'])->order('id', 'asc')->select()->toArray();
+        $task['results'] = Db::name('ai_generation_result')
+            ->alias('r')
+            ->leftJoin('ai_generation_subtask s', 's.id = r.subtask_id')
+            ->where('r.task_id', $task['id'])
+            ->field('r.*, s.seq_index')
+            ->orderRaw('COALESCE(s.seq_index, 999999) ASC, r.id ASC')
+            ->select()
+            ->toArray();
         $task['state_audits'] = Db::name('task_state_audit')->where('task_id', $task['id'])->order('id', 'asc')->select()->toArray();
         $task['billing_batches'] = Db::name('credit_freeze')->where('task_no', $taskNo)->order('id', 'asc')->select()->toArray();
         $task['credit_transactions'] = Db::name('credit_transaction')
@@ -1109,6 +1163,27 @@ class TaskQueueService
         $packed = [];
         $missing = [];
         $usedNames = [];
+        $detailMasterPacked = null;
+        $detailMaster = is_array($task['detail_master'] ?? null) ? $task['detail_master'] : null;
+        if (($task['task_type'] ?? '') === 'detail_page' && $detailMaster && !empty($detailMaster['storage_key'])) {
+            $masterAbs = $storage->getAbsolutePath((string)$detailMaster['storage_key']);
+            if (is_file($masterAbs)) {
+                $mw = (int)($detailMaster['width'] ?? 750);
+                $mh = (int)($detailMaster['height'] ?? 0);
+                $masterFilename = "00_完整详情长图_{$mw}x{$mh}.jpg";
+                if ($zip->addFile($masterAbs, $masterFilename)) {
+                    $usedNames[$masterFilename] = true;
+                    $detailMasterPacked = [
+                        'filename'      => $masterFilename,
+                        'asset_file_id' => (int)($detailMaster['asset_file_id'] ?? 0),
+                        'width'         => $mw,
+                        'height'        => $mh,
+                        'slice_count'   => (int)($detailMaster['slice_count'] ?? 0),
+                    ];
+                }
+            }
+        }
+        $runningYOffset = 0;
         foreach ($task['results'] as $idx => $res) {
             $assetId = (int)($res['asset_file_id'] ?? 0);
             $asset = $assetId > 0
@@ -1117,6 +1192,7 @@ class TaskQueueService
             if (!$asset) {
                 $missing[] = [
                     'result_id'  => (int)($res['id'] ?? 0),
+                    'seq_index'  => isset($res['seq_index']) ? (int)$res['seq_index'] : $idx,
                     'slot_label' => (string)($res['slot_label'] ?? ''),
                     'reason'     => 'not_found_or_unavailable',
                 ];
@@ -1127,14 +1203,16 @@ class TaskQueueService
                 $missing[] = [
                     'result_id'  => (int)($res['id'] ?? 0),
                     'asset_id'   => $assetId,
+                    'seq_index'  => isset($res['seq_index']) ? (int)$res['seq_index'] : $idx,
                     'slot_label' => (string)($res['slot_label'] ?? ''),
                     'reason'     => 'storage_file_missing',
                 ];
                 continue;
             }
             $ext = $asset['extension'] ?: 'png';
+            $seqIdx = isset($res['seq_index']) ? (int)$res['seq_index'] : $idx;
             $skuPrefix = preg_replace('/[^\p{L}\p{N}_\-]/u', '_', (string)($res['sku_code'] ?? ''));
-            $prefix = $skuPrefix !== '' ? ($skuPrefix . '_') : sprintf('%02d_', $idx + 1);
+            $prefix = $skuPrefix !== '' ? ($skuPrefix . '_') : sprintf('%02d_', $seqIdx + 1);
             $label = preg_replace('/[^\p{L}\p{N}_\-]/u', '_', (string)($res['slot_label'] ?: 'result'));
             $baseName = "{$prefix}{$label}";
             $filename = "{$baseName}.{$ext}";
@@ -1147,18 +1225,26 @@ class TaskQueueService
                 $missing[] = [
                     'result_id'  => (int)($res['id'] ?? 0),
                     'asset_id'   => $assetId,
+                    'seq_index'  => $seqIdx,
                     'slot_label' => (string)($res['slot_label'] ?? ''),
                     'reason'     => 'zip_add_failed',
                 ];
                 continue;
             }
             $usedNames[$filename] = true;
+            $sliceW = (int)($res['width'] ?? $asset['width'] ?? 0);
+            $sliceH = (int)($res['height'] ?? $asset['height'] ?? 0);
             $packed[] = [
                 'filename'   => $filename,
                 'asset_id'   => $assetId,
+                'seq_index'  => $seqIdx,
                 'slot_label' => (string)($res['slot_label'] ?? ''),
                 'sku_code'   => (string)($res['sku_code'] ?? ''),
+                'width'      => $sliceW,
+                'height'     => $sliceH,
+                'y_offset'   => $runningYOffset,
             ];
+            $runningYOffset += $sliceH;
             $added++;
         }
         if ($added === 0) {
@@ -1166,7 +1252,7 @@ class TaskQueueService
             @unlink($zipPath);
             throw new BizException('结果文件均已丢失，无法打包下载', 40412, 404);
         }
-        $manifestOk = $zip->addFromString('manifest.json', (string)json_encode([
+        $manifestPayload = [
             'exported_at'   => date('c'),
             'task_no'       => $taskNo,
             'total_results' => count($task['results']),
@@ -1174,7 +1260,11 @@ class TaskQueueService
             'missing_count' => count($missing),
             'files'         => $packed,
             'missing'       => $missing,
-        ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        ];
+        if ($detailMasterPacked !== null) {
+            $manifestPayload['detail_master'] = $detailMasterPacked;
+        }
+        $manifestOk = $zip->addFromString('manifest.json', (string)json_encode($manifestPayload, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
         if (!$manifestOk) {
             $zip->close();
             @unlink($zipPath);
@@ -1268,6 +1358,151 @@ class TaskQueueService
         ]);
     }
 
+    /**
+     * BETA-P1-05: 详情长图进入终态（succeeded/partial_success）后，按 seq_index 顺序合成 W×(H×N) 完整母版并登记入资产库
+     */
+    private function maybeSynthesizeDetailPageMaster(string $taskNo, int $tenantId): void
+    {
+        if (!function_exists('imagecreatetruecolor') || !function_exists('imagecreatefromstring')) {
+            return;
+        }
+        $task = Db::name('ai_generation_task')
+            ->where('task_no', $taskNo)
+            ->where('tenant_id', $tenantId)
+            ->find();
+        if (!$task || ($task['task_type'] ?? '') !== 'detail_page') {
+            return;
+        }
+        if (!in_array((string)$task['status'], ['succeeded', 'partial_success'], true)) {
+            return;
+        }
+
+        $results = Db::name('ai_generation_result')
+            ->alias('r')
+            ->leftJoin('ai_generation_subtask s', 's.id = r.subtask_id')
+            ->where('r.task_id', (int)$task['id'])
+            ->whereNotNull('r.asset_file_id')
+            ->field('r.*, s.seq_index')
+            ->orderRaw('COALESCE(s.seq_index, 999999) ASC, r.id ASC')
+            ->select()
+            ->toArray();
+        if (empty($results)) {
+            return;
+        }
+
+        $params = json_decode((string)($task['params_json'] ?? '{}'), true) ?: [];
+        $resultSig = implode(',', array_map(fn($r) => (string)$r['id'], $results));
+        if (!empty($params['detail_master']['result_sig']) && $params['detail_master']['result_sig'] === $resultSig) {
+            return;
+        }
+
+        $storage = new StorageService();
+        $targetW = max(480, min(1500, (int)($params['width'] ?? 750)));
+        $targetH = max(600, min(1800, (int)($params['section_height'] ?? 1000)));
+        $sliceFiles = [];
+        foreach ($results as $r) {
+            $asset = Db::name('asset_file')
+                ->where('id', (int)$r['asset_file_id'])
+                ->where('tenant_id', $tenantId)
+                ->whereNull('deleted_at')
+                ->find();
+            if (!$asset || empty($asset['storage_key'])) {
+                continue;
+            }
+            $abs = $storage->getAbsolutePath((string)$asset['storage_key']);
+            if (is_file($abs)) {
+                $sliceFiles[] = $abs;
+            }
+        }
+        if (empty($sliceFiles)) {
+            return;
+        }
+
+        $sliceCount = count($sliceFiles);
+        $totalH = $targetH * $sliceCount;
+        // 内存安全护栏：限制总像素 <= 3600 万
+        if ($targetW * $totalH > 36_000_000) {
+            return;
+        }
+
+        $canvas = imagecreatetruecolor($targetW, $totalH);
+        if (!$canvas) {
+            return;
+        }
+        $white = imagecolorallocate($canvas, 255, 255, 255);
+        imagefill($canvas, 0, 0, $white);
+
+        $yOffset = 0;
+        foreach ($sliceFiles as $absPath) {
+            $raw = @file_get_contents($absPath);
+            if ($raw === false) {
+                continue;
+            }
+            $src = @imagecreatefromstring($raw);
+            if (!$src) {
+                continue;
+            }
+            $sw = imagesx($src);
+            $sh = imagesy($src);
+            if ($sw === $targetW && $sh === $targetH) {
+                imagecopy($canvas, $src, 0, $yOffset, 0, 0, $targetW, $targetH);
+            } else {
+                // 居中 cover 缩放裁切，保证不拉伸不变形
+                $scale = max($targetW / max(1, $sw), $targetH / max(1, $sh));
+                $cropW = (int)round($targetW / $scale);
+                $cropH = (int)round($targetH / $scale);
+                $srcX = max(0, (int)floor(($sw - $cropW) / 2));
+                $srcY = max(0, (int)floor(($sh - $cropH) / 2));
+                imagecopyresampled($canvas, $src, 0, $yOffset, $srcX, $srcY, $targetW, $targetH, max(1, $cropW), max(1, $cropH));
+            }
+            imagedestroy($src);
+            $yOffset += $targetH;
+        }
+
+        $dateDir = date('Y/m/d');
+        $masterKey = "tenant_{$tenantId}/{$dateDir}/generated/{$taskNo}/detail_master_{$targetW}x{$totalH}.jpg";
+        $masterAbs = $storage->getAbsolutePath($masterKey);
+        $masterDir = dirname($masterAbs);
+        if (!is_dir($masterDir)) {
+            mkdir($masterDir, 0775, true);
+        }
+        $savedOk = imagejpeg($canvas, $masterAbs, 92);
+        imagedestroy($canvas);
+        if (!$savedOk || !is_file($masterAbs)) {
+            return;
+        }
+
+        $masterAsset = $storage->registerGeneratedFile(
+            $tenantId,
+            (int)$task['user_id'],
+            $masterKey,
+            "完整详情长图_{$targetW}x{$totalH}.jpg",
+            'detail_page',
+            $taskNo,
+            null,
+            null,
+            $targetW,
+            $totalH,
+            'image/jpeg'
+        );
+
+        $params['detail_master'] = [
+            'asset_file_id' => (int)$masterAsset['id'],
+            'storage_key'   => $masterKey,
+            'file_url'      => $masterAsset['file_url'],
+            'preview_url'   => $masterAsset['preview_url'] ?? $masterAsset['file_url'],
+            'width'         => $targetW,
+            'height'        => $totalH,
+            'slice_count'   => $sliceCount,
+            'result_sig'    => $resultSig,
+            'generated_at'  => date('Y-m-d H:i:s'),
+        ];
+        Db::name('ai_generation_task')->where('id', (int)$task['id'])->update([
+            'params_json' => json_encode($params, JSON_UNESCAPED_UNICODE),
+            'updated_at'  => date('Y-m-d H:i:s'),
+        ]);
+    }
+
     private function buildSubtasksSpec(string $taskType, string $prompt, array $payload, string $resolution, string $aspectRatio): array
     {
         $specs = [];
@@ -1311,13 +1546,30 @@ class TaskQueueService
                     ['type' => 'service', 'label' => '购买理由与售后保障'],
                 ];
             }
+            $targetW = max(480, min(1500, (int)($payload['width'] ?? 750)));
+            $targetH = max(600, min(1800, (int)($payload['section_height'] ?? 1000)));
+            $ratio = $targetW / max(1, $targetH);
+            $matchedAr = '3:4';
+            if ($ratio <= 0.65) {
+                $matchedAr = '9:16';
+            } elseif ($ratio <= 0.88) {
+                $matchedAr = '3:4';
+            } elseif ($ratio <= 1.15) {
+                $matchedAr = '1:1';
+            } elseif ($ratio <= 1.5) {
+                $matchedAr = '4:3';
+            } else {
+                $matchedAr = '16:9';
+            }
             foreach ($sections as $idx => $sec) {
                 $label = (string)($sec['label'] ?? ('详情模块_' . ($idx + 1)));
+                $secPrompt = trim((string)($sec['prompt'] ?? ''));
+                $fullPrompt = $secPrompt !== '' ? "{$prompt}。详情长图第" . ($idx + 1) . "屏（{$label}）：{$secPrompt}" : "{$prompt}。详情长图第" . ($idx + 1) . "屏：{$label}";
                 $specs[] = [
                     'slot_type'  => 'detail_section',
                     'slot_label' => $label,
-                    'prompt'     => trim((string)($sec['prompt'] ?? "{$prompt}。详情长图：{$label}")),
-                    'params'     => ['resolution' => $resolution, 'aspect_ratio' => '3:4', 'width' => (int)($payload['width'] ?? 750), 'section_height' => (int)($payload['section_height'] ?? 1000)],
+                    'prompt'     => $fullPrompt,
+                    'params'     => ['resolution' => $resolution, 'aspect_ratio' => $matchedAr, 'width' => $targetW, 'section_height' => $targetH],
                 ];
             }
             return $specs;

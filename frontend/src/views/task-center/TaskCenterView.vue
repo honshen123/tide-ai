@@ -113,17 +113,40 @@
           </div>
         </div>
 
+        <el-alert
+          v-if="detail.status === 'succeeded' && !(detail.results?.length)"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="本次任务暂未获取到可预览的生成文件，请稍后刷新或重新生成。"
+        />
+
         <div v-if="detail.results?.length">
           <div class="flex items-center justify-between mb-2">
             <h4 class="text-sm font-semibold">生成结果 ({{ detail.results.length }})</h4>
             <el-button size="small" type="primary" plain @click="downloadZip(detail.task_no)">打包下载 ZIP</el-button>
           </div>
-          <div class="grid grid-cols-3 gap-2.5">
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             <div v-for="r in detail.results" :key="r.id" class="rounded-lg border overflow-hidden">
-              <el-image :src="r.thumbnail_url || r.file_url" :preview-src-list="detail.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-32" />
+              <video
+                v-if="r.result_type === 'video'"
+                :src="r.file_url"
+                controls
+                preload="metadata"
+                class="w-full h-32 object-cover bg-black"
+              />
+              <el-image
+                v-else
+                :src="r.thumbnail_url || r.file_url"
+                :preview-src-list="detail.results.filter((x: any) => x.result_type !== 'video' && x.file_url).map((x: any) => x.file_url)"
+                :initial-index="detail.results.filter((x: any) => x.result_type !== 'video' && x.file_url).findIndex((x: any) => x.id === r.id)"
+                preview-teleported
+                fit="cover"
+                class="w-full h-32"
+              />
               <div class="p-1.5 text-[11px] flex items-center justify-between gap-1">
                 <span class="truncate">{{ r.slot_label }}</span>
-                <button class="text-[#3E5BFF] hover:underline shrink-0" @click="openTextEditor(r)">排版</button>
+                <button v-if="r.result_type !== 'video'" class="text-[#3E5BFF] hover:underline shrink-0" @click="openTextEditor(r)">排版</button>
               </div>
             </div>
           </div>

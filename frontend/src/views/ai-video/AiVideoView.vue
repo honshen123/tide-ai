@@ -283,11 +283,13 @@
       <div class="lg:col-span-6 space-y-5">
         <!-- 实时任务结果卡片 -->
         <div v-if="activeTask" class="bg-white rounded-2xl border border-[#ECEEF4] p-5 space-y-4">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="text-sm font-semibold text-[#1A1D24]">本次生成结果</span>
-              <el-tag :type="statusType(activeTask.status)" size="small">{{ statusLabel(activeTask.status) }}</el-tag>
-              <el-tag size="small" effect="plain">{{ activeTask.model_code }}</el-tag>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              <span class="text-sm font-semibold text-[#1A1D24] shrink-0 whitespace-nowrap">本次生成结果</span>
+              <el-tag :type="statusType(activeTask.status)" size="small" class="shrink-0">{{ statusLabel(activeTask.status) }}</el-tag>
+              <el-tag size="small" effect="plain" class="max-w-[160px] min-w-0">
+                <span class="block truncate" :title="modelDisplayName(activeTask.model_code)">{{ modelDisplayName(activeTask.model_code) }}</span>
+              </el-tag>
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <el-button size="small" plain @click="reuseVideoPrompt(activeTask)">复用脚本</el-button>
@@ -402,11 +404,13 @@
                 class="p-3.5 rounded-xl border border-[#E8EAF0] bg-[#FAFBFD] hover:border-[#3E5BFF]/40 transition space-y-2.5 cursor-pointer"
                 @click="activeTask = item"
               >
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0 flex-1">
                     <span class="text-xs font-semibold text-[#1A1D24] truncate">{{ item.title || item.task_no }}</span>
-                    <el-tag size="small" effect="plain">{{ item.model_code }}</el-tag>
-                    <el-tag size="small" :type="statusType(item.status)">{{ statusLabel(item.status) }}</el-tag>
+                    <el-tag size="small" effect="plain" class="max-w-[140px] min-w-0">
+                      <span class="block truncate" :title="modelDisplayName(item.model_code)">{{ modelDisplayName(item.model_code) }}</span>
+                    </el-tag>
+                    <el-tag size="small" :type="statusType(item.status)" class="shrink-0">{{ statusLabel(item.status) }}</el-tag>
                   </div>
                   <div class="flex items-center gap-2 text-[11px] shrink-0" @click.stop>
                     <button class="text-[#3E5BFF] hover:underline" @click="reuseVideoPrompt(item)">编辑</button>
@@ -554,6 +558,12 @@ function applyPromptVariables() {
 }
 
 const selectedModel = computed(() => videoModels.value.find((m) => m.id === form.model_id))
+
+function modelDisplayName(code: string): string {
+  if (!code) return '默认视频模型'
+  const hit = videoModels.value.find((m) => m.model_code === code)
+  return hit?.display_name || code
+}
 
 const availableDurations = computed<number[]>(() => {
   const list = selectedModel.value?.capabilities?.durations

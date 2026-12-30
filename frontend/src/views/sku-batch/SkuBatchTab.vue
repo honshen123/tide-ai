@@ -139,12 +139,31 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div v-for="r in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
-            <el-image :src="r.preview_url || r.file_url" :preview-src-list="activeTask.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-44" />
-            <div class="p-2.5 flex items-center justify-between text-xs">
-              <el-tag size="small">{{ r.sku_code || r.slot_label }}</el-tag>
-              <button class="text-[#3E5BFF] hover:underline" @click="downloadOne(r)">下载</button>
+        <el-alert
+          v-if="activeTask.status === 'succeeded' && !(activeTask.results?.length)"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="本次 SKU 批量任务暂未获取到可预览的生成图片，请稍后刷新或重新生成。"
+        />
+
+        <div v-if="activeTask.results?.length" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div v-for="(r, idx) in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
+            <el-image
+              :src="r.preview_url || r.file_url"
+              :preview-src-list="activeTask.results.map((x: any) => x.file_url)"
+              :initial-index="Number(idx)"
+              preview-teleported
+              fit="cover"
+              class="w-full h-44"
+            />
+            <div class="p-2.5 flex items-center justify-between gap-2 text-xs">
+              <div class="min-w-0 flex-1">
+                <el-tag size="small" class="max-w-full">
+                  <span class="block truncate" :title="r.sku_code || r.slot_label">{{ r.sku_code || r.slot_label }}</span>
+                </el-tag>
+              </div>
+              <button class="text-[#3E5BFF] hover:underline shrink-0 whitespace-nowrap" @click="downloadOne(r)">下载</button>
             </div>
           </div>
         </div>

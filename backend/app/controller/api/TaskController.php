@@ -40,7 +40,14 @@ class TaskController
         $taskIds = array_column($items, 'id');
         $resMap = [];
         if (!empty($taskIds)) {
-            $results = Db::name('ai_generation_result')->whereIn('task_id', $taskIds)->order('id', 'asc')->select()->toArray();
+            $results = Db::name('ai_generation_result')
+                ->alias('r')
+                ->leftJoin('ai_generation_subtask s', 's.id = r.subtask_id')
+                ->whereIn('r.task_id', $taskIds)
+                ->field('r.*, s.seq_index')
+                ->orderRaw('COALESCE(s.seq_index, 999999) ASC, r.id ASC')
+                ->select()
+                ->toArray();
             foreach ($results as $r) {
                 $resMap[(int)$r['task_id']][] = $r;
             }

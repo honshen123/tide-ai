@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Tuple
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, PngImagePlugin
+from PIL import Image, ImageDraw, ImageOps, PngImagePlugin
 
 from app.core.config import settings
 
@@ -202,8 +202,36 @@ def save_image_variants(
     }
 
 
-def stitch_long_detail_image(image_paths: List[str], target_width: int = 750) -> bytes:
-    """将多屏详情图拼接为标准电商详情长图"""
+def normalize_detail_slice(
+    image_bytes: bytes,
+    target_width: int = 750,
+    target_height: int = 1000,
+) -> bytes:
+    """将详情长图单屏切片精准标准化为 W×H 无变形 PNG，避免后续母版合成错位"""
+    tw = max(480, min(1500, int(target_width)))
+    th = max(600, min(1800, int(target_height)))
+    with Image.open(BytesIO(image_bytes)) as im:
+        rgb = im.convert("RGB")
+        if rgb.width == tw and rgb.height == th:
+            fitted = rgb
+        else:
+            fitted = ImageOps.fit(
+                rgb,
+                (tw, th),
+                method=Image.Resampling.LANCZOS,
+                centering=(0.5, 0.5),
+            )
+        buf = BytesIO()
+        fitted.save(buf, format="PNG")
+        return buf.getvalue()
+
+
+def stitch_long_detail_image(
+    image_paths: List[str],
+    target_width: int = 750,
+    target_height: int | None = None,
+) -> bytes:
+    """将多屏详情图拼接为标准电商详情长图（支持固定单屏高度精确拼接 W×(H×N)）"""
     resized: List[Image.Image] = []
     total_h = 0
     for p in image_paths:
@@ -211,11 +239,19 @@ def stitch_long_detail_image(image_paths: List[str], target_width: int = 750) ->
             continue
         with Image.open(p) as im:
             rgb = im.convert("RGB")
-            scale = target_width / max(1, rgb.width)
-            nh = max(1, int(round(rgb.height * scale)))
-            r = rgb.resize((target_width, nh), Image.Resampling.LANCZOS)
+            if target_height is not None and target_height > 0:
+                r = ImageOps.fit(
+                    rgb,
+                    (target_width, target_height),
+                    method=Image.Resampling.LANCZOS,
+                    centering=(0.5, 0.5),
+                )
+            else:
+                scale = target_width / max(1, rgb.width)
+                nh = max(1, int(round(rgb.height * scale)))
+                r = rgb.resize((target_width, nh), Image.Resampling.LANCZOS)
             resized.append(r)
-            total_h += nh
+            total_h += r.height
     if not resized:
         raise ValueError("没有可拼接的有效详情图片段")
     canvas = Image.new("RGB", (target_width, total_h), (255, 255, 255))
@@ -224,5 +260,5 @@ def stitch_long_detail_image(image_paths: List[str], target_width: int = 750) ->
         canvas.paste(im, (0, y))
         y += im.height
     buf = BytesIO()
-    canvas.save(buf, format="JPEG", quality=90, optimize=True)
+    canvas.save(buf, format="JPEG", quality=92, optimize=True)
     return buf.getvalue()

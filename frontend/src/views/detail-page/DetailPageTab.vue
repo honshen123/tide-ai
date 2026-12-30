@@ -72,10 +72,34 @@
 
     <!-- 右侧长图连贯预览与切片下载 -->
     <div class="lg:col-span-7 tide-card p-5 flex flex-col">
-      <div class="flex items-center justify-between mb-3">
-        <h3 class="text-base font-semibold">详情长图预览</h3>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div class="flex items-center gap-2">
+          <h3 class="text-base font-semibold">详情长图预览</h3>
+          <el-radio-group v-if="activeTask?.results?.length" v-model="previewMode" size="small">
+            <el-radio-button value="split">分屏编辑</el-radio-button>
+            <el-radio-button value="seamless">连贯长图</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
           <el-button size="small" plain @click="openBlankTextEditor">在线图文编辑器</el-button>
+          <el-button
+            v-if="activeTask && ['partial_success', 'failed'].includes(activeTask.status)"
+            size="small"
+            type="warning"
+            plain
+            @click="retryFailedSlices"
+          >
+            重试失败分屏
+          </el-button>
+          <el-button
+            v-if="activeTask?.detail_master?.asset_file_id"
+            size="small"
+            type="success"
+            plain
+            @click="downloadMasterImage"
+          >
+            下载完整长图
+          </el-button>
           <el-button v-if="activeTask?.results?.length" type="primary" size="small" @click="downloadZip(activeTask.task_no)">
             长图切片 ZIP 下载
           </el-button>
@@ -84,14 +108,40 @@
 
       <div v-if="activeTask" class="space-y-3">
         <el-progress v-if="['queued', 'processing'].includes(activeTask.status)" :percentage="activeTask.progress || 15" />
-        <div class="max-h-[680px] overflow-y-auto rounded-xl border border-[#E8EAF0] bg-[#F5F6F9] p-4 flex flex-col items-center gap-3">
-          <div v-for="(r, idx) in activeTask.results" :key="r.id" class="w-full max-w-[460px] bg-white rounded-lg overflow-hidden shadow-xs border border-[#E8EAF0]">
-            <img :src="r.preview_url || r.file_url" class="w-full block" />
-            <div class="px-3 py-2 bg-[#FAFBFD] border-t border-[#E8EAF0] flex items-center justify-between text-xs">
-              <span class="text-[#5B6275] font-medium">第 {{ Number(idx) + 1 }} 屏 · {{ r.slot_label || '详情切片' }}</span>
-              <div class="flex items-center gap-3">
-                <button class="text-[#3E5BFF] font-medium hover:underline" @click="openSliceTextEditor(r)">编辑文字图层</button>
-                <button class="text-amber-600 hover:underline" @click="openSliceInpaint(r)">局部重绘</button>
+        <el-alert
+          v-if="activeTask.status === 'succeeded' && !(activeTask.results?.length)"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="本次详情长图任务暂未获取到可预览的切片文件，请稍后刷新或重新生成。"
+        />
+        <div
+          v-if="activeTask.results?.length"
+          class="max-h-[680px] overflow-y-auto rounded-xl border border-[#E8EAF0] bg-[#F5F6F9] p-4 flex flex-col items-center"
+          :class="previewMode === 'seamless' ? 'gap-0' : 'gap-3'"
+        >
+          <div
+            v-for="(r, idx) in activeTask.results"
+            :key="r.id"
+            class="w-full max-w-[460px] bg-white overflow-hidden"
+            :class="previewMode === 'seamless' ? '' : 'rounded-lg shadow-xs border border-[#E8EAF0]'"
+          >
+            <el-image
+              :src="r.preview_url || r.file_url"
+              :preview-src-list="activeTask.results.map((x: any) => x.file_url)"
+              :initial-index="Number(idx)"
+              preview-teleported
+              fit="cover"
+              class="w-full block"
+            />
+            <div v-if="previewMode === 'split'" class="px-3 py-2 bg-[#FAFBFD] border-t border-[#E8EAF0] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="text-[#5B6275] font-medium min-w-0 truncate">
+                第 {{ (r.seq_index ?? Number(idx)) + 1 }} 屏 · {{ r.slot_label || '详情切片' }}
+                <span v-if="r.width && r.height" class="text-[#9096A5] ml-1">{{ r.width }}×{{ r.height }}</span>
+              </span>
+              <div class="flex items-center gap-3 shrink-0">
+                <button class="text-[#3E5BFF] font-medium hover:underline whitespace-nowrap" @click="openSliceTextEditor(r)">编辑文字图层</button>
+                <button class="text-amber-600 hover:underline whitespace-nowrap" @click="openSliceInpaint(r)">局部重绘</button>
               </div>
             </div>
           </div>
@@ -124,7 +174,7 @@
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { assetApi, generationApi, taskApi } from '@/api'
-import { openSignedTaskZip } from '@/api/http'
+import { openSignedAssetDownload, openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 import TideIcon from '@/components/TideIcon.vue'
@@ -138,6 +188,7 @@ const pickerVisible = ref(false)
 const refAssets = ref<any[]>([])
 const submitting = ref(false)
 const activeTask = ref<any>(null)
+const previewMode = ref<'split' | 'seamless'>('split')
 const textEditorVisible = ref(false)
 const textEditorTarget = ref<any>(null)
 const textEditorTitle = ref('')
@@ -182,6 +233,28 @@ function moveSection(idx: number, delta: number) {
   const tmp = sections.value[idx]
   sections.value[idx] = sections.value[target]
   sections.value[target] = tmp
+}
+
+async function downloadMasterImage() {
+  const id = activeTask.value?.detail_master?.asset_file_id
+  if (id) {
+    await openSignedAssetDownload(Number(id))
+  }
+}
+
+async function retryFailedSlices() {
+  if (!activeTask.value?.task_no) return
+  activeTask.value = await taskApi.retry(activeTask.value.task_no)
+  ElMessage.success('已重新提交失败分屏')
+  if (timer) clearInterval(timer)
+  timer = setInterval(async () => {
+    const d = await taskApi.detail(activeTask.value.task_no)
+    activeTask.value = d
+    if (['succeeded', 'partial_success', 'failed', 'cancelled'].includes(d.status)) {
+      clearInterval(timer)
+      await authStore.fetchProfile()
+    }
+  }, 1500)
 }
 
 async function submitDetailPage() {

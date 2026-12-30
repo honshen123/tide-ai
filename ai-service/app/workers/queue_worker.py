@@ -15,7 +15,7 @@ import redis
 from app.core.config import settings
 from app.core.security import sign_service_request
 from app.core.storage_guard import StorageAccessError, safe_resolve_storage_path
-from app.image.processor import save_image_variants
+from app.image.processor import normalize_detail_slice, save_image_variants
 from app.image.visual_quality import assess_dimensions
 from app.providers.base import ProviderError
 from app.providers.registry import build_provider
@@ -563,12 +563,23 @@ class TideQueueWorker:
                     ref_image_paths=ref_paths,
                     extra_params=params,
                 )
+                image_bytes = output.image_bytes
+                out_mime = output.mime_type
+                if not image_bytes:
+                    raise ProviderError("模型未返回有效图像数据", error_code="EMPTY_IMAGE_OUTPUT", http_status=502, retryable=True)
+                if job.get("task_type") == "detail_page" and params.get("width") and params.get("section_height"):
+                    image_bytes = normalize_detail_slice(
+                        image_bytes=image_bytes,
+                        target_width=int(params["width"]),
+                        target_height=int(params["section_height"]),
+                    )
+                    out_mime = "image/png"
                 saved = save_image_variants(
-                    image_bytes=output.image_bytes,
+                    image_bytes=image_bytes,
                     tenant_id=tenant_id,
                     task_no=task_no,
                     subtask_no=subtask_no,
-                    mime_type=output.mime_type,
+                    mime_type=out_mime,
                     model_code=str(runtime.get("model_code", "")),
                     embed_metadata=bool(params.get("aigc_metadata_enabled", True)),
                     add_visible_badge=bool(params["aigc_visible_watermark"]) if "aigc_visible_watermark" in params else None,
@@ -670,7 +681,7 @@ class TideQueueWorker:
         deadline = time.time() + max(30, min(600, timeout_sec))
         last_res = initial_res
         while time.time() < deadline:
-            if self.is_cancelled(task_no):
+            if self._is_cancelled(task_no):
                 try:
                     provider.cancel_task(remote_id)
                 except Exception:

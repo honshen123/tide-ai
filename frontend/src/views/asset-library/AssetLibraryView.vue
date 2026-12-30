@@ -131,9 +131,19 @@
           :class="selectedIds.includes(item.id) ? 'border-[#405CFF] ring-2 ring-[#405CFF]/20' : 'border-[#E8EAF0]'"
         >
           <div class="relative h-40" :style="previewBgStyle">
+            <video
+              v-if="isVideoAsset(item)"
+              :src="item.file_url"
+              controls
+              preload="metadata"
+              class="w-full h-full object-cover bg-black"
+            />
             <el-image
+              v-else
               :src="item.thumbnail_url || item.file_url"
-              :preview-src-list="items.map((x) => x.file_url)"
+              :preview-src-list="imagePreviewList"
+              :initial-index="imagePreviewIndexMap[item.id] ?? 0"
+              preview-teleported
               fit="cover"
               class="w-full h-full"
             />
@@ -311,6 +321,27 @@ const organizeForm = reactive<{ id: number; original_name: string; folder_id: nu
 })
 
 const usedPercent = computed(() => Math.min(100, Math.round((storage.used_bytes / Math.max(1, storage.quota_bytes)) * 100)))
+
+function isVideoAsset(item: any): boolean {
+  const mime = String(item?.mime_type || '').toLowerCase()
+  const ext = String(item?.extension || '').toLowerCase()
+  return item?.category === 'video' || mime.startsWith('video/') || ['mp4', 'webm', 'mov'].includes(ext)
+}
+
+const imagePreviewList = computed<string[]>(() =>
+  items.value.filter((x) => !isVideoAsset(x) && x?.file_url).map((x) => x.file_url)
+)
+
+const imagePreviewIndexMap = computed<Record<number, number>>(() => {
+  const map: Record<number, number> = {}
+  let idx = 0
+  for (const x of items.value) {
+    if (!isVideoAsset(x) && x?.file_url) {
+      map[x.id] = idx++
+    }
+  }
+  return map
+})
 
 function formatBytes(bytes: number) {
   if (!bytes) return '0 B'
