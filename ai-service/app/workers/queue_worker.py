@@ -567,7 +567,7 @@ class TideQueueWorker:
                 out_mime = output.mime_type
                 if not image_bytes:
                     raise ProviderError("模型未返回有效图像数据", error_code="EMPTY_IMAGE_OUTPUT", http_status=502, retryable=True)
-                if job.get("task_type") == "detail_page" and params.get("width") and params.get("section_height"):
+                if task_type == "detail_page" and params.get("width") and params.get("section_height"):
                     image_bytes = normalize_detail_slice(
                         image_bytes=image_bytes,
                         target_width=int(params["width"]),

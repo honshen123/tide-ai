@@ -205,7 +205,7 @@ class TaskQueueService
 
             $now = date('Y-m-d H:i:s');
             $cleanParams = $payload;
-            unset($cleanParams['api_key']);
+            unset($cleanParams['api_key'], $cleanParams['detail_master']);
             // 从 system_config 透传 AIGC 合规元数据与可见角标开关至 AI Worker
             $aigcCfg = Db::name('system_config')
                 ->whereIn('config_key', ['aigc_metadata_enabled', 'aigc_visible_watermark'])
@@ -1165,21 +1165,34 @@ class TaskQueueService
         $usedNames = [];
         $detailMasterPacked = null;
         $detailMaster = is_array($task['detail_master'] ?? null) ? $task['detail_master'] : null;
-        if (($task['task_type'] ?? '') === 'detail_page' && $detailMaster && !empty($detailMaster['storage_key'])) {
-            $masterAbs = $storage->getAbsolutePath((string)$detailMaster['storage_key']);
-            if (is_file($masterAbs)) {
-                $mw = (int)($detailMaster['width'] ?? 750);
-                $mh = (int)($detailMaster['height'] ?? 0);
-                $masterFilename = "00_完整详情长图_{$mw}x{$mh}.jpg";
-                if ($zip->addFile($masterAbs, $masterFilename)) {
-                    $usedNames[$masterFilename] = true;
-                    $detailMasterPacked = [
-                        'filename'      => $masterFilename,
-                        'asset_file_id' => (int)($detailMaster['asset_file_id'] ?? 0),
-                        'width'         => $mw,
-                        'height'        => $mh,
-                        'slice_count'   => (int)($detailMaster['slice_count'] ?? 0),
-                    ];
+        $masterAssetId = (int)($detailMaster['asset_file_id'] ?? 0);
+        if (($task['task_type'] ?? '') === 'detail_page' && $masterAssetId > 0) {
+            // P0 安全信任边界：母版必须按当前租户 + 当前任务编号 + 未删除状态从 asset_file 反查，绝不信任 params_json 中的路径
+            $masterAsset = Db::name('asset_file')
+                ->where('id', $masterAssetId)
+                ->where('tenant_id', (int)$task['tenant_id'])
+                ->where('source_task_no', $taskNo)
+                ->whereNull('deleted_at')
+                ->find();
+            if ($masterAsset && !empty($masterAsset['storage_key'])) {
+                $masterAbs = $storage->getAbsolutePath((string)$masterAsset['storage_key']);
+                $realRoot = realpath($storage->getAbsolutePath(''));
+                $realMaster = is_file($masterAbs) ? realpath($masterAbs) : false;
+                if ($realRoot !== false && $realMaster !== false && str_starts_with($realMaster, $realRoot)) {
+                    $mw = (int)($masterAsset['width'] ?: ($detailMaster['width'] ?? 750));
+                    $mh = (int)($masterAsset['height'] ?: ($detailMaster['height'] ?? 0));
+                    $masterFilename = "00_完整详情长图_{$mw}x{$mh}.jpg";
+                    if ($zip->addFile($realMaster, $masterFilename)) {
+                        $usedNames[$masterFilename] = true;
+                        $detailMasterPacked = [
+                            'filename'      => $masterFilename,
+                            'asset_file_id' => $masterAssetId,
+                            'width'         => $mw,
+                            'height'        => $mh,
+                            'slice_count'   => (int)($detailMaster['slice_count'] ?? 0),
+                            'sha256'        => hash_file('sha256', $realMaster) ?: '',
+                        ];
+                    }
                 }
             }
         }
