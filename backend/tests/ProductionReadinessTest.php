@@ -568,6 +568,7 @@ final class ProductionReadinessTest extends TestCase
         $k2 = "tenant_1/test_dtl/{$taskNo}_s2.png";
         $k3 = "tenant_1/test_dtl/{$taskNo}_s1_edited.png";
         $kBad = "tenant_1/test_dtl/{$taskNo}_corrupt.png";
+        $kWrongSize = "tenant_1/test_dtl/{$taskNo}_wrong_size.png";
         $zipPath = '';
         $zipPath2 = '';
         $taskId = 0;
@@ -577,12 +578,18 @@ final class ProductionReadinessTest extends TestCase
             $makePng($storage->getAbsolutePath($k2), 60, 180, 75);
             $makePng($storage->getAbsolutePath($k3), 60, 100, 220);
             file_put_contents($storage->getAbsolutePath($kBad), 'NOT_A_VALID_PNG_BINARY');
+            $wrongIm = imagecreatetruecolor(1067, 1280);
+            $wrongCol = imagecolorallocate($wrongIm, 120, 140, 160);
+            imagefill($wrongIm, 0, 0, $wrongCol);
+            imagepng($wrongIm, $storage->getAbsolutePath($kWrongSize), 6);
+            imagedestroy($wrongIm);
 
             $a1 = $storage->registerGeneratedFile(1, 1, $k1, 'slice1.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
             $a2 = $storage->registerGeneratedFile(1, 1, $k2, 'slice2.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
             $a3 = $storage->registerGeneratedFile(1, 1, $k3, 'slice1_edited.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
             $aBad = $storage->registerGeneratedFile(1, 1, $kBad, 'corrupt.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
-            $createdAssetIds = [(int)$a1['id'], (int)$a2['id'], (int)$a3['id'], (int)$aBad['id']];
+            $aWrongSize = $storage->registerGeneratedFile(1, 1, $kWrongSize, 'wrong_size.png', 'detail_page', $taskNo, null, null, 1067, 1280, 'image/png');
+            $createdAssetIds = [(int)$a1['id'], (int)$a2['id'], (int)$a3['id'], (int)$aBad['id'], (int)$aWrongSize['id']];
 
             $taskId = (int)\think\facade\Db::name('ai_generation_task')->insertGetId([
                 'task_no'         => $taskNo,
@@ -657,7 +664,7 @@ final class ProductionReadinessTest extends TestCase
             $za2->close();
             $this->assertNotSame($firstMasterSha, (string)$manifest2['detail_master']['sha256']);
 
-            // 4. 负向断言：损坏图片拒绝替换（42242），跨租户拒绝替换（40410）
+            // 4. 负向断言：损坏图片拒绝替换（42242），异尺寸图片拒绝替换（42243），跨租户拒绝替换（40410）
             $corruptRejected = false;
             try {
                 $svc->replaceResultAsset(1, $taskNo, $res1, (int)$aBad['id']);
@@ -665,6 +672,14 @@ final class ProductionReadinessTest extends TestCase
                 $corruptRejected = ($e->getBizCode() === 42242);
             }
             $this->assertTrue($corruptRejected, '不可解码的损坏图片必须被拒绝替换');
+
+            $wrongSizeRejected = false;
+            try {
+                $svc->replaceResultAsset(1, $taskNo, $res1, (int)$aWrongSize['id']);
+            } catch (\app\common\BizException $e) {
+                $wrongSizeRejected = ($e->getBizCode() === 42243);
+            }
+            $this->assertTrue($wrongSizeRejected, '与单屏目标尺寸不匹配的异尺寸图片必须被 42243 拒绝替换');
 
             $crossTenantRejected = false;
             try {
@@ -694,13 +709,191 @@ final class ProductionReadinessTest extends TestCase
             @unlink($storage->getAbsolutePath($k2));
             @unlink($storage->getAbsolutePath($k3));
             @unlink($storage->getAbsolutePath($kBad));
+            @unlink($storage->getAbsolutePath($kWrongSize));
             if ($taskId > 0) {
                 \think\facade\Db::name('ai_generation_result')->where('task_id', $taskId)->delete();
                 \think\facade\Db::name('ai_generation_subtask')->where('task_id', $taskId)->delete();
                 \think\facade\Db::name('ai_generation_task')->where('id', $taskId)->delete();
             }
             if (!empty($createdAssetIds)) {
-                \think\facade\Db::name('asset_file')->whereIn('id', array_values(array_unique($createdAssetIds)))->delete();
+                $uniqueIds = array_values(array_unique($createdAssetIds));
+                $keys = \think\facade\Db::name('asset_file')->whereIn('id', $uniqueIds)->column('storage_key');
+                foreach ($keys as $sk) {
+                    if (is_string($sk) && $sk !== '') {
+                        @unlink($storage->getAbsolutePath($sk));
+                    }
+                }
+                \think\facade\Db::name('asset_file')->whereIn('id', $uniqueIds)->delete();
+            }
+        }
+    }
+
+    public function testDetailPageSixScreenPixelIdentityAndZipOffsets(): void
+    {
+        if (!function_exists('imagecreatetruecolor')) {
+            $this->markTestSkipped('GD extension not enabled');
+        }
+        $storage = new \app\service\StorageService();
+        $svc = new \app\service\TaskQueueService();
+        $suffix = bin2hex(random_bytes(4));
+        $taskNo = 'TSK_DTL6_' . $suffix;
+        $now = date('Y-m-d H:i:s');
+        $modelId = (int)\think\facade\Db::name('ai_model')->where('model_type', 'image_gen')->value('id');
+
+        $palette = [
+            [220, 40, 40],
+            [40, 190, 60],
+            [40, 90, 220],
+            [230, 180, 30],
+            [170, 50, 200],
+            [30, 190, 200],
+        ];
+        $sliceKeys = [];
+        $createdAssetIds = [];
+        $zipPath = '';
+        $taskId = 0;
+
+        try {
+            $assets = [];
+            foreach ($palette as $idx => [$r, $g, $b]) {
+                $key = "tenant_1/test_dtl6/{$taskNo}_s" . ($idx + 1) . '.png';
+                $abs = $storage->getAbsolutePath($key);
+                if (!is_dir(dirname($abs))) {
+                    mkdir(dirname($abs), 0775, true);
+                }
+                $im = imagecreatetruecolor(750, 1000);
+                $col = imagecolorallocate($im, $r, $g, $b);
+                imagefill($im, 0, 0, $col);
+                imagepng($im, $abs, 6);
+                imagedestroy($im);
+
+                $sliceKeys[] = $key;
+                $asset = $storage->registerGeneratedFile(1, 1, $key, 'screen_' . ($idx + 1) . '.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
+                $assets[] = $asset;
+                $createdAssetIds[] = (int)$asset['id'];
+            }
+
+            $taskId = (int)\think\facade\Db::name('ai_generation_task')->insertGetId([
+                'task_no'         => $taskNo,
+                'idempotency_key' => 'test_detail6_' . $suffix,
+                'tenant_id'       => 1,
+                'user_id'         => 1,
+                'task_type'       => 'detail_page',
+                'title'           => '六屏详情长图无损校验',
+                'model_id'        => $modelId ?: 1,
+                'model_code'      => 'verification-sandbox-image',
+                'prompt'          => '六屏详情测试',
+                'params_json'     => json_encode(['width' => 750, 'section_height' => 1000], JSON_UNESCAPED_UNICODE),
+                'total_count'     => 6,
+                'completed_count' => 6,
+                'progress'        => 100,
+                'status'          => 'succeeded',
+                'created_at'      => $now,
+                'updated_at'      => $now,
+            ]);
+
+            $resIds = [];
+            foreach ($assets as $idx => $asset) {
+                $subId = (int)\think\facade\Db::name('ai_generation_subtask')->insertGetId([
+                    'task_id' => $taskId, 'task_no' => $taskNo, 'tenant_id' => 1,
+                    'subtask_no' => $taskNo . '_S' . ($idx + 1), 'seq_index' => $idx,
+                    'slot_type' => 'detail_section', 'slot_label' => '第' . ($idx + 1) . '屏',
+                    'prompt' => 'p' . ($idx + 1), 'status' => 'succeeded',
+                    'created_at' => $now, 'updated_at' => $now,
+                ]);
+                $resIds[] = (int)\think\facade\Db::name('ai_generation_result')->insertGetId([
+                    'task_id' => $taskId, 'subtask_id' => $subId, 'tenant_id' => 1, 'user_id' => 1,
+                    'asset_file_id' => (int)$asset['id'], 'result_type' => 'image', 'slot_type' => 'detail_section',
+                    'slot_label' => '第' . ($idx + 1) . '屏', 'file_url' => $asset['file_url'],
+                    'width' => 750, 'height' => 1000, 'mime_type' => 'image/png',
+                    'file_size' => (int)$asset['file_size'], 'created_at' => $now,
+                ]);
+            }
+
+            // 合成 750×6000 无损 PNG 母版
+            $detail = $svc->replaceResultAsset(1, $taskNo, $resIds[0], (int)$assets[0]['id']);
+            $this->assertNotEmpty($detail['detail_master']['asset_file_id']);
+            $this->assertSame(750, (int)$detail['detail_master']['width']);
+            $this->assertSame(6000, (int)$detail['detail_master']['height']);
+            $this->assertSame(6, (int)$detail['detail_master']['slice_count']);
+            $createdAssetIds[] = (int)$detail['detail_master']['asset_file_id'];
+
+            // 打包 ZIP 并校验 manifest.json 的 6 屏 y_offset 与唯一 sha256
+            $zipPath = $svc->createResultsZip(1, $taskNo, false);
+            $this->assertFileExists($zipPath);
+            $za = new \ZipArchive();
+            $this->assertTrue($za->open($zipPath) === true);
+            $manifest = json_decode((string)$za->getFromName('manifest.json'), true);
+            $masterFilename = (string)($manifest['detail_master']['filename'] ?? '');
+            $masterBinary = $masterFilename !== '' ? $za->getFromName($masterFilename) : false;
+            $za->close();
+
+            $this->assertSame(6, (int)$manifest['packed_count']);
+            $this->assertSame(0, (int)$manifest['missing_count']);
+            $this->assertSame(750, (int)$manifest['detail_master']['width']);
+            $this->assertSame(6000, (int)$manifest['detail_master']['height']);
+            $this->assertNotFalse($masterBinary, 'ZIP 必须包含完整详情长图母版文件');
+
+            $expectedOffsets = [0, 1000, 2000, 3000, 4000, 5000];
+            $actualOffsets = [];
+            $sliceShas = [];
+            foreach ($manifest['files'] as $f) {
+                $actualOffsets[] = (int)$f['y_offset'];
+                $this->assertNotEmpty($f['sha256']);
+                $sliceShas[] = (string)$f['sha256'];
+            }
+            $this->assertSame($expectedOffsets, $actualOffsets, '每屏 y_offset 必须依次为 0, 1000, 2000, 3000, 4000, 5000');
+            $this->assertCount(6, array_unique($sliceShas), '6 屏 sha256 必须互不相同');
+
+            // 用 GD 解码母版并逐屏校验每个 1000px 色带像素与对应原图完全一致
+            $masterIm = @imagecreatefromstring((string)$masterBinary);
+            $this->assertNotFalse($masterIm, '母版 PNG 必须可正常解码');
+            try {
+                $this->assertSame(750, imagesx($masterIm));
+                $this->assertSame(6000, imagesy($masterIm));
+                $samplePoints = [[0, 0], [375, 500], [749, 999]];
+                foreach ($palette as $idx => [$er, $eg, $eb]) {
+                    $origIm = @imagecreatefromstring((string)file_get_contents($storage->getAbsolutePath($sliceKeys[$idx])));
+                    $this->assertNotFalse($origIm);
+                    try {
+                        $bandTop = $idx * 1000;
+                        foreach ($samplePoints as [$sx, $sy]) {
+                            $mRgb = imagecolorat($masterIm, $sx, $bandTop + $sy);
+                            $oRgb = imagecolorat($origIm, $sx, $sy);
+                            $this->assertSame($oRgb, $mRgb, "第 " . ($idx + 1) . " 屏坐标 ({$sx},{$sy}) 母版像素与原图不一致");
+                            $mr = ($mRgb >> 16) & 0xFF;
+                            $mg = ($mRgb >> 8) & 0xFF;
+                            $mb = $mRgb & 0xFF;
+                            $this->assertSame([$er, $eg, $eb], [$mr, $mg, $mb], "第 " . ($idx + 1) . " 屏色带 RGB 校验失败");
+                        }
+                    } finally {
+                        imagedestroy($origIm);
+                    }
+                }
+            } finally {
+                imagedestroy($masterIm);
+            }
+        } finally {
+            if ($zipPath !== '') {
+                @unlink($zipPath);
+            }
+            foreach ($sliceKeys as $sk) {
+                @unlink($storage->getAbsolutePath($sk));
+            }
+            if ($taskId > 0) {
+                \think\facade\Db::name('ai_generation_result')->where('task_id', $taskId)->delete();
+                \think\facade\Db::name('ai_generation_subtask')->where('task_id', $taskId)->delete();
+                \think\facade\Db::name('ai_generation_task')->where('id', $taskId)->delete();
+            }
+            if (!empty($createdAssetIds)) {
+                $uniqueIds = array_values(array_unique($createdAssetIds));
+                $keys = \think\facade\Db::name('asset_file')->whereIn('id', $uniqueIds)->column('storage_key');
+                foreach ($keys as $sk) {
+                    if (is_string($sk) && $sk !== '') {
+                        @unlink($storage->getAbsolutePath($sk));
+                    }
+                }
+                \think\facade\Db::name('asset_file')->whereIn('id', $uniqueIds)->delete();
             }
         }
     }

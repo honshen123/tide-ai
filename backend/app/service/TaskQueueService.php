@@ -1182,6 +1182,8 @@ class TaskQueueService
                 ->where('id', $masterAssetId)
                 ->where('tenant_id', (int)$task['tenant_id'])
                 ->where('linked_task_no', $taskNo)
+                ->where('is_violation', 0)
+                ->where('status', 1)
                 ->whereNull('deleted_at')
                 ->find();
             if ($masterAsset && !empty($masterAsset['storage_key'])) {
@@ -1210,7 +1212,13 @@ class TaskQueueService
         foreach ($task['results'] as $idx => $res) {
             $assetId = (int)($res['asset_file_id'] ?? 0);
             $asset = $assetId > 0
-                ? Db::name('asset_file')->where('id', $assetId)->where('tenant_id', (int)$task['tenant_id'])->whereNull('deleted_at')->find()
+                ? Db::name('asset_file')
+                    ->where('id', $assetId)
+                    ->where('tenant_id', (int)$task['tenant_id'])
+                    ->where('is_violation', 0)
+                    ->where('status', 1)
+                    ->whereNull('deleted_at')
+                    ->find()
                 : null;
             if (!$asset) {
                 $missing[] = [
@@ -1472,6 +1480,21 @@ class TaskQueueService
                     if (!$probeImg) {
                         throw new BizException('目标素材图片已损坏或无法解码，拒绝替换', 42242, 422);
                     }
+                    if (($task['task_type'] ?? '') === 'detail_page') {
+                        $params = json_decode((string)($task['params_json'] ?? '{}'), true) ?: [];
+                        $targetW = max(480, min(1500, (int)($params['width'] ?? 750)));
+                        $targetH = max(600, min(1800, (int)($params['section_height'] ?? 1000)));
+                        $pw = imagesx($probeImg);
+                        $ph = imagesy($probeImg);
+                        if ($pw !== $targetW || $ph !== $targetH) {
+                            imagedestroy($probeImg);
+                            throw new BizException(
+                                "当前详情长图要求单屏尺寸为 {$targetW}×{$targetH}，上传图片为 {$pw}×{$ph}，请使用匹配尺寸的图片",
+                                42243,
+                                422
+                            );
+                        }
+                    }
                     imagedestroy($probeImg);
                 }
 
@@ -1563,6 +1586,8 @@ class TaskQueueService
             $asset = Db::name('asset_file')
                 ->where('id', (int)$r['asset_file_id'])
                 ->where('tenant_id', $tenantId)
+                ->where('is_violation', 0)
+                ->where('status', 1)
                 ->whereNull('deleted_at')
                 ->find();
             if (!$asset || empty($asset['storage_key'])) {
