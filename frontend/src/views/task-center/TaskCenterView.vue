@@ -259,11 +259,19 @@ async function loadTasks() {
   }
 }
 
+let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
+let isUnmounted = false
+
 async function connectSSE() {
-  if (typeof EventSource === 'undefined') return
+  if (isUnmounted || typeof EventSource === 'undefined') return
+  if (sseReconnectTimer) {
+    clearTimeout(sseReconnectTimer)
+    sseReconnectTimer = null
+  }
   try {
     const res = await taskApi.createStreamToken()
-    if (!res?.stream_url) return
+    if (isUnmounted || !res?.stream_url) return
+    es?.close()
     es = new EventSource(res.stream_url)
     es.onopen = () => (sseConnected.value = true)
     es.addEventListener('progress', (ev: MessageEvent) => {
@@ -288,7 +296,10 @@ async function connectSSE() {
     es.onerror = () => {
       sseConnected.value = false
       es?.close()
-      setTimeout(connectSSE, 8000)
+      es = null
+      if (!isUnmounted) {
+        sseReconnectTimer = setTimeout(connectSSE, 8000)
+      }
     }
   } catch {
     sseConnected.value = false
@@ -381,6 +392,12 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
+  if (sseReconnectTimer) {
+    clearTimeout(sseReconnectTimer)
+    sseReconnectTimer = null
+  }
   es?.close()
+  es = null
 })
 </script>

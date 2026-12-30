@@ -91,7 +91,7 @@ jobs:
           STORAGE_PUBLIC_BASE_URL: http://127.0.0.1:8000/storage
         run: |
           mkdir -p "$STORAGE_LOCAL_ROOT" "$(dirname "$WORKER_OUTBOX_DB_PATH")"
-          (cd backend && php -S 127.0.0.1:8000 -t public public/router.php >/tmp/php.log 2>&1 &)
+          (cd backend && PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8000 -t public public/router.php >/tmp/php.log 2>&1 &)
           (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8001 >/tmp/ai.log 2>&1 &)
           (cd ai-service && python -m app.workers.queue_worker >/tmp/worker.log 2>&1 &)
 
@@ -307,7 +307,7 @@ jobs:
           $pdo->prepare('INSERT INTO sys_user_role (user_id, role_id, created_at) VALUES (?, 1, NOW())')->execute([$uid]);
           PHP_ADMIN_EOF
 
-          (cd backend && php -S 127.0.0.1:8000 -t public public/router.php >/tmp/e2e_php.log 2>&1 &)
+          (cd backend && PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8000 -t public public/router.php >/tmp/e2e_php.log 2>&1 &)
           (cd ai-service && uvicorn app.main:app --host 127.0.0.1 --port 8001 >/tmp/e2e_ai.log 2>&1 &)
           (cd ai-service && python -m app.workers.queue_worker >/tmp/e2e_worker.log 2>&1 &)
           (cd frontend && npm run dev -- --host 127.0.0.1 --port 5173 >/tmp/e2e_vite.log 2>&1 &)
@@ -347,6 +347,7 @@ jobs:
             /tmp/e2e_ai.log
             /tmp/e2e_worker.log
             /tmp/e2e_vite.log
+            frontend/test-results
           if-no-files-found: ignore
 
   docker-build-ci:

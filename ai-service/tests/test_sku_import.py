@@ -133,3 +133,59 @@ def test_gb18030_csv_decodes_cleanly():
     assert res["total_rows"] == 1
     assert res["rows"][0]["color"] == "奶白色"
     assert res["rows"][0]["sku_code"] == "SKU-GB-01"
+
+
+def test_reordered_erp_header_maps_columns_by_name_csv_and_xlsx():
+    from io import BytesIO
+    import openpyxl
+
+    # CSV with swapped size/color and extra leading/trailing unknown columns
+    csv_text = "序号,sku_code,size,color,库存,spec\n1,MUG-01,350ml,奶白,99,单杯\n"
+    b64_csv = base64.b64encode(csv_text.encode("utf-8")).decode("ascii")
+    res_csv = sku_parse_excel(
+        SkuExcelParseRequest(filename="erp_reordered.csv", content_b64=b64_csv),
+        _service_id="test-service",
+    )
+    assert res_csv["valid_rows"] == 1
+    assert res_csv["rows"][0]["sku_code"] == "MUG-01"
+    assert res_csv["rows"][0]["color"] == "奶白"
+    assert res_csv["rows"][0]["size"] == "350ml"
+    assert res_csv["rows"][0]["spec"] == "单杯"
+
+    # XLSX with swapped size/color
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["sku_code", "size", "color", "spec"])
+    ws.append(["MUG-02", "500ml", "雾蓝", "礼盒装"])
+    buf = BytesIO()
+    wb.save(buf)
+    b64_xlsx = base64.b64encode(buf.getvalue()).decode("ascii")
+    res_xlsx = sku_parse_excel(
+        SkuExcelParseRequest(filename="erp_reordered.xlsx", content_b64=b64_xlsx),
+        _service_id="test-service",
+    )
+    assert res_xlsx["valid_rows"] == 1
+    assert res_xlsx["rows"][0]["sku_code"] == "MUG-02"
+    assert res_xlsx["rows"][0]["color"] == "雾蓝"
+    assert res_xlsx["rows"][0]["size"] == "500ml"
+
+
+def test_duplicate_or_missing_required_header_rejected_with_422():
+    import pytest
+    from fastapi import HTTPException
+
+    dup_csv = "sku_code,color,颜色,size\nMUG-01,白,黑,M\n"
+    with pytest.raises(HTTPException) as exc1:
+        sku_parse_excel(
+            SkuExcelParseRequest(filename="dup.csv", content_b64=base64.b64encode(dup_csv.encode()).decode()),
+            _service_id="test-service",
+        )
+    assert exc1.value.status_code == 422
+
+    missing_csv = "sku_code,color,spec\nMUG-01,白,纯棉\n"
+    with pytest.raises(HTTPException) as exc2:
+        sku_parse_excel(
+            SkuExcelParseRequest(filename="missing.csv", content_b64=base64.b64encode(missing_csv.encode()).decode()),
+            _service_id="test-service",
+        )
+    assert exc2.value.status_code == 422

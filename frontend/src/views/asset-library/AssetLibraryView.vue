@@ -96,8 +96,8 @@
     <div class="lg:col-span-9 tide-card p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
-          <el-input v-model="filter.keyword" placeholder="搜索素材文件名..." clearable style="width: 220px" @keyup.enter="loadAssets" />
-          <el-button @click="loadAssets">搜索</el-button>
+          <el-input v-model="filter.keyword" placeholder="搜索素材文件名..." clearable style="width: 220px" @keyup.enter="handleSearch" @clear="handleSearch" />
+          <el-button @click="handleSearch">搜索</el-button>
         </div>
 
         <div class="flex items-center gap-2">
@@ -123,7 +123,7 @@
         </div>
       </div>
 
-      <div v-loading="loading" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+      <div v-if="!loadError" v-loading="loading" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
         <div
           v-for="item in items"
           :key="item.id"
@@ -174,7 +174,22 @@
         </div>
       </div>
 
-      <el-empty v-if="!loading && items.length === 0" :description="filter.trashed ? '回收站暂无已删除素材' : '当前分类暂无素材，请点击右上角上传'" />
+      <div v-if="loadError && !loading" class="py-12 text-center space-y-3">
+        <div class="text-sm font-medium text-[#20232B]">素材列表加载失败</div>
+        <div class="text-xs text-[#9096A5]">{{ loadError }}</div>
+        <el-button type="primary" size="small" @click="loadAssets">重新加载</el-button>
+      </div>
+
+      <el-empty
+        v-else-if="!loading && !loadError && items.length === 0"
+        :description="
+          filter.trashed
+            ? '回收站暂无已删除素材'
+            : filter.keyword.trim()
+              ? '未找到匹配的素材，请尝试更换搜索词'
+              : '当前分类暂无素材，请点击右上角上传'
+        "
+      />
 
       <div class="flex justify-end pt-2">
         <el-pagination
@@ -309,8 +324,19 @@ function formatBytes(bytes: number) {
   return `${v.toFixed(1)} ${units[idx]}`
 }
 
+const loadError = ref('')
+let latestRequestSeq = 0
+
+function handleSearch() {
+  page.value = 1
+  selectedIds.value = []
+  loadAssets()
+}
+
 async function loadAssets() {
+  const reqSeq = ++latestRequestSeq
   loading.value = true
+  loadError.value = ''
   try {
     const res = await assetApi.list({
       page: page.value,
@@ -318,18 +344,25 @@ async function loadAssets() {
       category: filter.category || undefined,
       folder_id: filter.folder_id || undefined,
       tag_id: filter.tag_id || undefined,
-      keyword: filter.keyword || undefined,
+      keyword: filter.keyword.trim() || undefined,
       favorite: filter.favorite ? '1' : undefined,
       trashed: filter.trashed ? '1' : undefined,
     })
+    if (reqSeq !== latestRequestSeq) return
     items.value = res.items || []
     total.value = res.total || 0
     if (res.storage) {
       storage.used_bytes = res.storage.used_bytes
       storage.quota_bytes = res.storage.quota_bytes
     }
+  } catch (err: any) {
+    if (reqSeq !== latestRequestSeq) return
+    items.value = []
+    loadError.value = err?.message || '网络异常，请稍后重试'
   } finally {
-    loading.value = false
+    if (reqSeq === latestRequestSeq) {
+      loading.value = false
+    }
   }
 }
 
