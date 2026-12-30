@@ -30,6 +30,13 @@
       "severity": "critical",
       "reason": "Unit test DOM environment only; fix requires major upgrade happy-dom@15 -> happy-dom@21 alongside vitest@4.",
       "expires_at": "2027-03-01"
+    },
+    {
+      "package": "pillow",
+      "scope": "ai-service runtime (CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9)",
+      "severity": "medium",
+      "reason": "Advisory only affects PIL.ImageMath DIV_I/MOD_I on mode I TIFF images; ai-service does not import or call PIL.ImageMath. pillow==13.0.0 is currently latest on PyPI; remove pip-audit ignore as soon as pillow>=13.1.0 is released.",
+      "expires_at": "2027-01-30"
     }
   ]
 }

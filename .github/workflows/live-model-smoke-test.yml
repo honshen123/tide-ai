@@ -19,7 +19,11 @@ on:
         required: true
         default: "1"
       max_budget_usd:
-        description: "Max budget guard in USD (hard cap <= 5.0)"
+        description: "Reviewed estimated budget in USD (<= 5.0; provider limits separate)"
+        required: true
+        default: "0.50"
+      reviewed_unit_budget_usd:
+        description: "Operator-reviewed conservative USD cost per request; not a provider hard cap"
         required: true
         default: "0.50"
       prompt:
@@ -49,13 +53,20 @@ jobs:
           SEEDREAM_API_BASE_URL: ${{ secrets.SEEDREAM_API_BASE_URL }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_API_BASE_URL: ${{ secrets.OPENAI_API_BASE_URL }}
+          INPUT_PROVIDER: ${{ inputs.provider }}
+          INPUT_MODEL: ${{ inputs.model_code }}
+          INPUT_COUNT: ${{ inputs.count }}
+          INPUT_BUDGET: ${{ inputs.max_budget_usd }}
+          INPUT_UNIT_BUDGET: ${{ inputs.reviewed_unit_budget_usd }}
+          INPUT_PROMPT: ${{ inputs.prompt }}
         run: |
           python scripts/live_model_smoke_test.py \
-            --provider "${{ inputs.provider }}" \
-            --model "${{ inputs.model_code }}" \
-            --count "${{ inputs.count }}" \
-            --max-budget-usd "${{ inputs.max_budget_usd }}" \
-            --prompt "${{ inputs.prompt }}" \
+            --provider "$INPUT_PROVIDER" \
+            --model "$INPUT_MODEL" \
+            --count "$INPUT_COUNT" \
+            --max-budget-usd "$INPUT_BUDGET" \
+            --reviewed-unit-budget-usd "$INPUT_UNIT_BUDGET" \
+            --prompt "$INPUT_PROMPT" \
             --out-dir live_smoke_outputs
       - name: Upload Live Model Outputs & Acceptance Report for Human QA
         if: always()

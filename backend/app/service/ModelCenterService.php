@@ -39,12 +39,26 @@ class ModelCenterService
                 'task_type'        => $pr['task_type'],
                 'resolution'       => $pr['resolution'],
                 'credits_per_unit' => (int)$pr['credits_per_unit'],
+                'cost' => (float)$pr['provider_unit_cost'],
             ];
         }
 
         $result = [];
         foreach ($rows as $row) {
+            $sandbox = (int)$row['is_sandbox'] === 1 || (int)$row['provider_is_sandbox'] === 1;
+            if (SecurityConfig::isProduction() && $sandbox) { continue; }
+            $commercialPrices = [];
+            foreach ($priceByModel[(int)$row['id']] ?? [] as $price) {
+                try {
+                    $price['credits_per_unit'] = CommercialPricing::quote($row, $price['cost'], $price['credits_per_unit'])['unit_credits'];
+                    unset($price['cost']);
+                    $commercialPrices[] = $price;
+                } catch (BizException) {
+                    // No selectable commercial price until costs are approved.
+                }
+            }
             $configured = $this->isProviderConfigured($row['provider_code'], $row['api_key_encrypted'], (int)$row['provider_is_sandbox'] === 1);
+            if (SecurityConfig::isProduction() && !CommercialPricing::policy()['cost_approved']) { $configured = false; }
             $result[] = [
                 'id'                  => (int)$row['id'],
                 'provider_id'         => (int)$row['provider_id'],
@@ -62,7 +76,7 @@ class ModelCenterService
                 'config_hint'         => $configured ? '已就绪' : '未配置 API Key，请管理员在【模型管理】中配置后启用真实生成',
                 'max_concurrency'     => (int)$row['max_concurrency'],
                 'timeout_seconds'     => (int)$row['timeout_seconds'],
-                'prices'              => $priceByModel[(int)$row['id']] ?? [],
+                'prices'              => $commercialPrices,
             ];
         }
         return $result;
@@ -83,6 +97,9 @@ class ModelCenterService
 
         if (!$row) {
             throw new BizException('所选模型不存在或已停用', 40401, 404);
+        }
+        if (SecurityConfig::isProduction() && ((int)$row['is_sandbox'] === 1 || (int)$row['provider_is_sandbox'] === 1)) {
+            throw new BizException('生产环境禁止测试模型', 40344, 403);
         }
 
         $apiKey = Crypto::decrypt($row['api_key_encrypted'] ?? null);

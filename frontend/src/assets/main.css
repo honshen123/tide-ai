@@ -12,20 +12,59 @@
   --el-text-color-primary: #20232B;
   --el-text-color-secondary: #9096A5;
   --el-border-radius-base: 8px;
+
+  /* 商家视觉系统升级令牌 */
+  --tide-bg-canvas: #F6F7FB;
+  --tide-bg-surface: #FAFBFD;
+  --tide-border-accent: #DCE3FF;
+  --tide-shadow-sm: 0 2px 8px rgba(32, 35, 43, 0.035);
+  --tide-shadow-md: 0 8px 24px rgba(32, 35, 43, 0.06);
+  --tide-shadow-float: 0 12px 32px rgba(64, 92, 255, 0.14);
 }
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Inter', sans-serif;
-  background-color: #F5F6F9;
+  background-color: var(--tide-bg-canvas);
   color: #20232B;
   margin: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tide-num {
+  font-variant-numeric: tabular-nums;
 }
 
 .tide-card {
   background: #FFFFFF;
   border: 1px solid #E8EAF0;
   border-radius: 14px;
-  box-shadow: 0 2px 8px rgba(32, 35, 43, 0.03);
+  box-shadow: var(--tide-shadow-sm);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.tide-card-hover:hover {
+  border-color: var(--tide-border-accent);
+  box-shadow: var(--tide-shadow-md);
+  transform: translateY(-2px);
+}
+
+.tide-btn-press {
+  transition: transform 0.12s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.tide-btn-press:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+@keyframes tide-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.tide-skeleton {
+  background: linear-gradient(90deg, #F1F4FC 25%, #E3E9FB 50%, #F1F4FC 75%);
+  background-size: 200% 100%;
+  animation: tide-shimmer 1.6s ease-in-out infinite;
 }
 
 .tide-upload-zone {

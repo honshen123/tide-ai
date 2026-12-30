@@ -19,7 +19,7 @@ class CreditService
         int $quantity,
         int $durationSeconds = 5
     ): array {
-        $quantity = max(1, min(100, $quantity));
+        if ($quantity < 1 || $quantity > 100) { throw new BizException('生成数量必须为 1-100', 42282, 422); }
         $model = Db::name('ai_model')->where('id', $modelId)->where('status', 1)->find();
         if (!$model) {
             throw new BizException('所选AI模型不存在或已停用', 40401, 404);
@@ -47,6 +47,8 @@ class CreditService
         }
 
         $providerUnitCost = (float)$price['provider_unit_cost'];
+        $commercial = CommercialPricing::quote($model, $providerUnitCost, $unitCredits);
+        $unitCredits = $commercial['unit_credits'];
         $billingUnits = $quantity;
         if ($taskType === 'video_gen') {
             // 视频按每 5 秒为 1 计费单位向上取整
@@ -56,7 +58,7 @@ class CreditService
 
         $totalCredits = $unitCredits * $billingUnits;
         $estimatedModelCost = round($providerUnitCost * $billingUnits, 4);
-        $priceVersion = 'pv_' . $price['id'] . '_' . strtotime((string)$price['updated_at']);
+        $priceVersion = 'pv_' . $price['id'] . '_' . substr(hash('sha256', json_encode([$price['updated_at'], $unitCredits, $commercial['policy']])), 0, 16);
 
         return [
             'model_id'             => (int)$model['id'],
@@ -67,6 +69,8 @@ class CreditService
             'quantity'             => $quantity,
             'billing_units'        => $billingUnits,
             'unit_credits'         => $unitCredits,
+            'subtask_credits'      => intdiv($totalCredits, $quantity),
+            'commercial_policy'    => $commercial['policy'],
             'total_credits'        => $totalCredits,
             'provider_unit_cost'   => $providerUnitCost,
             'estimated_model_cost' => $estimatedModelCost,
@@ -83,6 +87,7 @@ class CreditService
                 'total_credits'      => $totalCredits,
                 'provider_unit_cost' => $providerUnitCost,
                 'platform_fee_rate'  => (float)$price['platform_fee_rate'],
+                'commercial_policy'  => $commercial['policy'],
                 'captured_at'        => date('Y-m-d H:i:s'),
             ],
         ];

@@ -21,7 +21,7 @@ from app.providers.registry import build_provider
 
 app = FastAPI(
     title="TIDE 潮汐 AI 执行服务",
-    version="1.1.0",
+    version="1.3.1",
     docs_url="/docs" if settings.APP_ENV.lower() == "development" else None,
     redoc_url=None,
     openapi_url="/openapi.json" if settings.APP_ENV.lower() == "development" else None,
@@ -75,10 +75,91 @@ class SkuErrorExportRequest(BaseModel):
 
 SKU_MAX_FILE_BYTES = 5 * 1024 * 1024
 SKU_MAX_UNZIPPED_BYTES = 20 * 1024 * 1024
-SKU_MAX_ROWS = 500
+SKU_MAX_ROWS = 50
 SKU_MAX_COLS = 20
 SKU_MAX_CELL_LEN = 200
+SKU_FIELD_HEADER_ALIASES: Dict[str, set[str]] = {
+    "sku_code": {"sku_code", "sku", "sku编号", "款号", "商品编号", "编码", "货号"},
+    "color": {"color", "颜色", "色号", "色"},
+    "size": {"size", "尺码", "尺寸", "码数"},
+    "spec": {"spec", "规格", "规格备注", "备注", "description"},
+}
+SKU_HEADER_ALIASES = SKU_FIELD_HEADER_ALIASES["sku_code"]
+SKU_STRONG_HEADER_ALIASES = {"sku_code", "sku编号", "商品编号", "款号", "货号"}
+SKU_OTHER_HEADER_ALIASES = (
+    SKU_FIELD_HEADER_ALIASES["color"]
+    | SKU_FIELD_HEADER_ALIASES["size"]
+    | SKU_FIELD_HEADER_ALIASES["spec"]
+)
+SKU_ALIAS_TO_FIELD: Dict[str, str] = {
+    alias: field for field, aliases in SKU_FIELD_HEADER_ALIASES.items() for alias in aliases
+}
+SKU_REQUIRED_FIELDS = ("sku_code", "color", "size")
+SKU_DEFAULT_COL_MAP: Dict[str, int] = {"sku_code": 0, "color": 1, "size": 2, "spec": 3}
+SKU_FIELD_LABELS: Dict[str, str] = {"sku_code": "SKU编号", "color": "颜色", "size": "尺码", "spec": "规格"}
 FORMULA_PREFIXES = ("=", "+", "@", "\t", "\r")
+
+
+def _normalize_header_cell(cell: str) -> str:
+    return cell.strip().lower().replace(" ", "").replace("-", "_")
+
+
+def _detect_sku_header_mapping(row_cells: List[str]) -> Optional[Dict[str, int]]:
+    """识别 SKU 表头并返回字段 -> 列下标映射；乱序表头按列名映射，重复列或缺失必需列返回 422"""
+    if not row_cells:
+        return None
+    matched: Dict[str, List[int]] = {}
+    for idx, cell in enumerate(row_cells):
+        norm = _normalize_header_cell(cell)
+        if not norm:
+            continue
+        field = SKU_ALIAS_TO_FIELD.get(norm)
+        if field:
+            matched.setdefault(field, []).append(idx)
+
+    if not matched:
+        return None
+
+    distinct_fields = len(matched)
+    # 防止无表头首行被误判：
+    # - 仅命中 1 个字段时，只有单列强别名（其余列全空）才视为表头
+    # - 命中 2 个字段且包含弱别名 sku_code（如 "SKU,奶白,350ml,备注"）时，要求非弱别名或命中 >= 3 字段或命中 color/size
+    if distinct_fields == 1:
+        if "sku_code" in matched:
+            first_norm = _normalize_header_cell(row_cells[matched["sku_code"][0]])
+            non_empty = sum(1 for c in row_cells if c.strip())
+            if first_norm in SKU_STRONG_HEADER_ALIASES and non_empty == 1:
+                return {field: idxs[0] for field, idxs in matched.items()}
+        return None
+
+    if distinct_fields == 2 and "sku_code" in matched:
+        sku_norm = _normalize_header_cell(row_cells[matched["sku_code"][0]])
+        if sku_norm not in SKU_STRONG_HEADER_ALIASES and "spec" in matched:
+            # 避免 "SKU,奶白,350ml,备注" 被误判为表头
+            return None
+
+    # 已确认为表头行：检查重复列与必需列
+    for field, idxs in matched.items():
+        if len(idxs) > 1:
+            raise HTTPException(
+                status_code=422,
+                detail=f"表头存在重复列：{SKU_FIELD_LABELS[field]}，请移除重复列后重新上传",
+            )
+    missing_req = [SKU_FIELD_LABELS[f] for f in SKU_REQUIRED_FIELDS if f not in matched]
+    if missing_req:
+        raise HTTPException(
+            status_code=422,
+            detail=f"表头缺少必需列：{'、'.join(missing_req)}（需包含 SKU编号、颜色、尺码）",
+        )
+    return {field: idxs[0] for field, idxs in matched.items()}
+
+
+def _is_sku_header_row(row_cells: List[str]) -> bool:
+    """兼容旧单测入口：仅返回布尔值判断是否为有效表头行"""
+    try:
+        return _detect_sku_header_mapping(row_cells) is not None
+    except HTTPException:
+        return True
 
 
 def _has_formula_injection(val: str) -> bool:
@@ -86,7 +167,10 @@ def _has_formula_injection(val: str) -> bool:
         return False
     if val[0] in FORMULA_PREFIXES:
         return True
-    if val.startswith("-") and len(val) > 1 and not val[1].isdigit():
+    trimmed = val.strip()
+    if trimmed and trimmed[0] in ("=", "+", "@"):
+        return True
+    if trimmed.startswith("-") and len(trimmed) > 1 and not trimmed[1].isdigit():
         return True
     return False
 
@@ -157,6 +241,20 @@ def image_analyze(
     return analyze_image_cv(str(resolved))
 
 
+def _format_xlsx_cell(cell: Any) -> str:
+    """保留 Excel 纯零填充数字格式（如 00000 显示的 00123），避免货号前导零丢失"""
+    val = cell.value
+    if val is None:
+        return ""
+    if isinstance(val, bool):
+        return str(val).strip()
+    if isinstance(val, int) and val >= 0:
+        fmt = str(getattr(cell, "number_format", "") or "").strip()
+        if len(fmt) > 1 and set(fmt) == {"0"}:
+            return str(val).zfill(len(fmt))
+    return str(val).strip()
+
+
 @app.post("/internal/sku/template-xlsx")
 def sku_template_xlsx(
     _service_id: str = Depends(verify_internal_service_auth),
@@ -169,6 +267,8 @@ def sku_template_xlsx(
     ws.append(["SKU-DRESS-01", "象牙白", "S", "真丝透气收腰"])
     ws.append(["SKU-DRESS-02", "雾霾蓝", "M", "真丝透气收腰"])
     ws.append(["SKU-DRESS-03", "曜石黑", "L", "真丝透气收腰"])
+    for row_idx in range(1, 55):
+        ws.cell(row=row_idx, column=1).number_format = "@"
     buf = BytesIO()
     wb.save(buf)
     return {"filename": "tide_sku_template.xlsx", "content_b64": base64.b64encode(buf.getvalue()).decode("ascii")}
@@ -211,38 +311,67 @@ def sku_parse_excel(
 
         wb = openpyxl.load_workbook(BytesIO(raw), read_only=True, data_only=True)
         ws = wb.active
-        for row_idx, r in enumerate(ws.iter_rows(values_only=True), start=1):
-            if row_idx > SKU_MAX_ROWS + 1:
-                raise HTTPException(status_code=422, detail=f"SKU 表格行数超过上限 ({SKU_MAX_ROWS} 行)")
+        checked_header = False
+        col_map = dict(SKU_DEFAULT_COL_MAP)
+        for row_idx, r in enumerate(ws.iter_rows(values_only=False), start=1):
             raw_cols = list(r)
             if len(raw_cols) > SKU_MAX_COLS:
                 raise HTTPException(status_code=422, detail=f"SKU 表格列数超过上限 ({SKU_MAX_COLS} 列)")
-            vals = [str(c).strip() if c is not None else "" for c in raw_cols[:4]]
-            while len(vals) < 4:
-                vals.append("")
-            if row_idx == 1 and "sku" in vals[0].lower():
-                continue
+            vals = [_format_xlsx_cell(c) for c in raw_cols]
             if not any(vals):
                 continue
-            rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
+            if not checked_header:
+                checked_header = True
+                detected = _detect_sku_header_mapping(vals)
+                if detected is not None:
+                    col_map = detected
+                    continue
+            if len(rows) >= SKU_MAX_ROWS:
+                raise HTTPException(status_code=422, detail=f"SKU 表格行数超过上限 ({SKU_MAX_ROWS} 行)")
+            rows.append({
+                "row_no": row_idx,
+                "sku_code": vals[col_map["sku_code"]] if "sku_code" in col_map and col_map["sku_code"] < len(vals) else "",
+                "color": vals[col_map["color"]] if "color" in col_map and col_map["color"] < len(vals) else "",
+                "size": vals[col_map["size"]] if "size" in col_map and col_map["size"] < len(vals) else "",
+                "spec": vals[col_map["spec"]] if "spec" in col_map and col_map["spec"] < len(vals) else "",
+            })
     else:
         if b"\x00" in raw:
             raise HTTPException(status_code=422, detail="CSV 文件包含非法空字节，拒绝解析")
-        text = raw.decode("utf-8-sig", errors="strict")
+        try:
+            text = raw.decode("utf-8-sig", errors="strict")
+        except UnicodeDecodeError:
+            try:
+                text = raw.decode("gb18030", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail="CSV 文件编码无法识别，请在 Excel 中另存为 UTF-8 CSV 或直接使用 .xlsx 模板",
+                ) from exc
         reader = csv.reader(StringIO(text))
+        checked_header = False
+        col_map = dict(SKU_DEFAULT_COL_MAP)
         for row_idx, cols in enumerate(reader, start=1):
-            if row_idx > SKU_MAX_ROWS + 1:
-                raise HTTPException(status_code=422, detail=f"SKU CSV 行数超过上限 ({SKU_MAX_ROWS} 行)")
             if len(cols) > SKU_MAX_COLS:
                 raise HTTPException(status_code=422, detail=f"SKU CSV 列数超过上限 ({SKU_MAX_COLS} 列)")
-            vals = [c.strip() for c in cols[:4]]
-            while len(vals) < 4:
-                vals.append("")
-            if row_idx == 1 and "sku" in vals[0].lower():
-                continue
+            vals = [c.strip() for c in cols]
             if not any(vals):
                 continue
-            rows.append({"row_no": row_idx, "sku_code": vals[0], "color": vals[1], "size": vals[2], "spec": vals[3]})
+            if not checked_header:
+                checked_header = True
+                detected = _detect_sku_header_mapping(vals)
+                if detected is not None:
+                    col_map = detected
+                    continue
+            if len(rows) >= SKU_MAX_ROWS:
+                raise HTTPException(status_code=422, detail=f"SKU CSV 行数超过上限 ({SKU_MAX_ROWS} 行)")
+            rows.append({
+                "row_no": row_idx,
+                "sku_code": vals[col_map["sku_code"]] if "sku_code" in col_map and col_map["sku_code"] < len(vals) else "",
+                "color": vals[col_map["color"]] if "color" in col_map and col_map["color"] < len(vals) else "",
+                "size": vals[col_map["size"]] if "size" in col_map and col_map["size"] < len(vals) else "",
+                "spec": vals[col_map["spec"]] if "spec" in col_map and col_map["spec"] < len(vals) else "",
+            })
 
     seen_codes: Dict[str, int] = {}
     errors: List[Dict[str, Any]] = []

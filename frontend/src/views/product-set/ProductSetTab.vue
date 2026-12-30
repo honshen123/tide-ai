@@ -6,7 +6,7 @@
       <div>
         <div class="flex items-center justify-between mb-3">
           <div class="flex items-center gap-1.5 text-[14.5px] font-semibold text-[#1A1D24]">
-            <el-icon :size="16"><Picture /></el-icon>
+            <TideIcon name="image" :size="16" />
             <span>套图素材</span>
             <span class="text-red-500">*</span>
           </div>
@@ -20,7 +20,7 @@
             class="w-[106px] h-[112px] rounded-2xl border border-dashed border-[#DDE2EE] hover:border-[#3E5BFF] bg-[#FAFBFD] hover:bg-[#F3F5FF] flex flex-col items-center justify-center gap-1.5 cursor-pointer transition relative"
             @click="openPicker(slot.key)"
           >
-            <span class="text-xl text-[#5B6275] leading-none">+</span>
+            <TideIcon name="plus" :size="18" class="text-[#5B6275]" />
             <span class="text-xs text-[#6D7485]">{{ slot.label }}</span>
             <span
               v-if="slotAssets[slot.key].length > 0"
@@ -42,10 +42,10 @@
               <img :src="a.thumbnail_url || a.file_url" class="w-full h-full object-cover" />
               <span class="absolute bottom-0 inset-x-0 bg-black/55 text-white text-[9px] text-center">{{ slot.label }}</span>
               <button
-                class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/65 text-white text-[9px]"
+                class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/65 text-white flex items-center justify-center"
                 @click="slotAssets[slot.key].splice(i, 1)"
               >
-                ✕
+                <TideIcon name="x" :size="10" />
               </button>
             </div>
           </template>
@@ -65,7 +65,7 @@
         <div>
           <div class="text-[13.5px] font-semibold text-[#1A1D24] mb-2">目标市场</div>
           <el-select v-model="form.market" size="large" class="w-full">
-            <el-option v-for="m in markets" :key="m.name" :label="`${m.flag} ${m.name}`" :value="m.name" />
+            <el-option v-for="m in markets" :key="m.name" :label="`${m.name}`" :value="m.name" />
           </el-select>
         </div>
         <div>
@@ -79,15 +79,18 @@
       <!-- 4. 商品卖点 + AI 帮写 -->
       <div>
         <div class="flex items-center justify-between mb-2">
-          <div class="text-[13.5px] font-semibold text-[#1A1D24]">
-            ≡ 商品卖点 <span class="text-red-500">*</span>
+          <div class="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#1A1D24]">
+            <TideIcon name="align-left" :size="15" />
+            <span>商品卖点</span>
+            <span class="text-red-500">*</span>
           </div>
           <button
             class="text-xs font-semibold text-[#3E5BFF] hover:underline flex items-center gap-1 disabled:opacity-50"
             :disabled="writingCopy"
             @click="aiWriteSellingPoints"
           >
-            <span>✦ {{ writingCopy ? '生成中...' : 'AI帮写' }}</span>
+            <TideIcon name="sparkles" :size="13" />
+            <span>{{ writingCopy ? '生成中...' : 'AI帮写' }}</span>
           </button>
         </div>
         <textarea
@@ -134,7 +137,7 @@
           AI 将自动结合 {{ form.platform }} · {{ form.market }} 消费习惯生成 5 张标准套图（主图、卖点图、场景图、模特图、促销图）。
         </div>
         <div v-else class="space-y-2">
-          <div class="text-[11px] text-[#9096A5]">提示：按住左侧 ⋮⋮ 手柄可拖拽调整套图输出顺序</div>
+          <div class="text-[11px] text-[#9096A5]">提示：按住左侧拖拽手柄可调整套图输出顺序</div>
           <div
             v-for="(slot, idx) in customSlots"
             :key="idx"
@@ -148,7 +151,9 @@
           >
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2">
-                <span class="text-[#9096A5] select-none cursor-grab">⋮⋮</span>
+                <span class="text-[#9096A5] select-none cursor-grab inline-flex items-center">
+                  <TideIcon name="grip" :size="14" />
+                </span>
                 <span class="text-xs font-bold text-[#3E5BFF]">#{{ idx + 1 }}</span>
                 <el-select v-model="slot.slot_type" size="small" style="width: 112px">
                   <el-option label="主图" value="main" />
@@ -171,7 +176,10 @@
       <!-- 7. 设计风格 + AI推荐配色 -->
       <div class="space-y-2.5">
         <div class="flex items-center justify-between">
-          <span class="text-[13.5px] font-semibold text-[#1A1D24]">🎨 设计风格</span>
+          <span class="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#1A1D24]">
+            <TideIcon name="palette" :size="15" />
+            <span>设计风格</span>
+          </span>
           <el-checkbox v-model="aiAutoColor" size="small">AI推荐配色</el-checkbox>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -202,18 +210,25 @@
         </el-select>
       </div>
 
+      <div v-if="estimateError" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+        {{ estimateError }}
+      </div>
+
       <button
         class="w-full h-12 rounded-xl text-[14.5px] font-semibold flex items-center justify-center gap-2 transition"
         :class="
-          form.selling_points.trim() && !submitting
+          form.selling_points.trim() && !submitting && !estimating && (estimateCredits ?? 0) > 0
             ? 'bg-[#3E5BFF] text-white hover:bg-[#314CE0] shadow-[0_4px_14px_rgba(62,91,255,0.28)] cursor-pointer'
             : 'bg-[#ECEEF4] text-[#9AA1B2] cursor-not-allowed'
         "
-        :disabled="!form.selling_points.trim() || submitting"
+        :disabled="!form.selling_points.trim() || submitting || estimating || !((estimateCredits ?? 0) > 0)"
         @click="submitProductSet"
       >
-        <span>{{ submitting ? '正在生成套图...' : `生成商品套图（${currentSlotCount} 张）` }}</span>
-        <span class="text-xs opacity-90">⚡ {{ estimateCredits }}积分</span>
+        <span>{{ submitting ? '正在生成套图...' : estimating ? '正在计算积分...' : `生成商品套图（${currentSlotCount} 张）` }}</span>
+        <span class="inline-flex items-center gap-1 text-xs opacity-90">
+          <TideIcon name="bolt" :size="13" />
+          <span>{{ estimating ? '估价中' : (estimateCredits ?? 0) > 0 ? `${estimateCredits} 积分` : '待估价' }}</span>
+        </span>
       </button>
     </div>
 
@@ -248,14 +263,28 @@
           :title="activeTask.error_message"
           :description="`已退还失败子任务积分：${activeTask.refunded_credits}`"
         />
-        <div class="grid grid-cols-2 gap-3">
-          <div v-for="r in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
-            <el-image :src="r.preview_url || r.file_url" :preview-src-list="activeTask.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-48" />
-            <div class="p-2.5 flex items-center justify-between text-xs gap-2">
-              <span class="font-medium truncate">{{ r.slot_label }}</span>
-              <div class="flex items-center gap-2 shrink-0">
+        <el-alert
+          v-if="activeTask.status === 'succeeded' && !(activeTask.results?.length)"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="本次套图任务暂未获取到可预览的生成图片，请稍后刷新或重新生成。"
+        />
+        <div v-if="activeTask.results?.length" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div v-for="(r, idx) in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
+            <el-image
+              :src="r.preview_url || r.file_url"
+              :preview-src-list="activeTask.results.map((x: any) => x.file_url)"
+              :initial-index="Number(idx)"
+              preview-teleported
+              fit="cover"
+              class="w-full h-48"
+            />
+            <div class="p-2.5 flex flex-wrap items-center justify-between text-xs gap-x-2 gap-y-1">
+              <span class="font-medium min-w-0 flex-1 truncate" :title="r.slot_label">{{ r.slot_label }}</span>
+              <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
                 <button class="text-amber-600 hover:underline" @click="regenSingle(r)">单张重绘</button>
-                <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF]">下载</a>
+                <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF] font-medium hover:underline">下载</a>
               </div>
             </div>
           </div>
@@ -280,26 +309,26 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Picture } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { creditApi, generationApi, taskApi } from '@/api'
 import { openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
+import TideIcon from '@/components/TideIcon.vue'
 
 const props = defineProps<{ models: any[] }>()
 const authStore = useAuthStore()
 
 const platforms = ['TikTok Shop', '淘宝', '天猫', '拼多多', '京东', '抖音', 'Shopee', 'Lazada', '自定义']
 const markets = [
-  { name: '印尼', flag: '🇮🇩' },
-  { name: '中国', flag: '🇨🇳' },
-  { name: '泰国', flag: '🇹🇭' },
-  { name: '越南', flag: '🇻🇳' },
-  { name: '马来西亚', flag: '🇲🇾' },
-  { name: '菲律宾', flag: '🇵🇭' },
-  { name: '新加坡', flag: '🇸🇬' },
-  { name: '美国', flag: '🇺🇸' },
+  { name: '印尼', code: 'ID' },
+  { name: '中国', code: 'CN' },
+  { name: '泰国', code: 'TH' },
+  { name: '越南', code: 'VN' },
+  { name: '马来西亚', code: 'MY' },
+  { name: '菲律宾', code: 'PH' },
+  { name: '新加坡', code: 'SG' },
+  { name: '美国', code: 'US' },
 ]
 const languages = ['中文', '英文', '印尼语', '泰语', '越南语', '马来语']
 const styles = ['极简商务', '高级轻奢', '电商促销', '科技未来', 'ins 风', '日系清新', '欧美时尚', '生活场景']
@@ -320,23 +349,56 @@ const aiAutoColor = ref(true)
 const writingCopy = ref(false)
 const submitting = ref(false)
 const generatedTitle = ref('')
-const estimateCredits = ref(50)
+const estimateCredits = ref<number | null>(null)
+const estimating = ref(false)
+const estimateError = ref('')
+let estimateSeq = 0
 const activeTask = ref<any>(null)
 const dragIndex = ref<number | null>(null)
 const compareVisible = ref(false)
 let timer: any = null
 
+const prefKey = `tide_ps_pref_${authStore.tenant?.id || 'default'}`
+const savedPref = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(prefKey) || '{}') || {}
+  } catch {
+    return {}
+  }
+})()
+
 const form = reactive({
   model_id: undefined as number | undefined,
-  platform: 'TikTok Shop',
-  market: '印尼',
-  language: '中文',
+  platform: String(savedPref.platform || '淘宝'),
+  market: String(savedPref.market || '中国'),
+  language: String(savedPref.language || '中文'),
   selling_points: '',
   generate_title: false,
-  style: '高级轻奢',
-  resolution: '1K',
-  aspect_ratio: '3:4',
+  style: String(savedPref.style || '高级轻奢'),
+  resolution: String(savedPref.resolution || '1K'),
+  aspect_ratio: String(savedPref.aspect_ratio || '3:4'),
 })
+
+watch(
+  () => [form.platform, form.market, form.language, form.style, form.resolution, form.aspect_ratio],
+  () => {
+    try {
+      localStorage.setItem(
+        prefKey,
+        JSON.stringify({
+          platform: form.platform,
+          market: form.market,
+          language: form.language,
+          style: form.style,
+          resolution: form.resolution,
+          aspect_ratio: form.aspect_ratio,
+        })
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+)
 
 const customSlots = ref([
   { slot_type: 'main', slot_label: '主图', prompt: '' },
@@ -359,14 +421,37 @@ watch(
 )
 
 async function refreshEstimate() {
-  if (!form.model_id) return
-  const est = await creditApi.estimate({
-    model_id: form.model_id,
-    task_type: 'product_set',
-    resolution: form.resolution,
-    quantity: currentSlotCount.value,
-  })
-  estimateCredits.value = est.total_credits
+  const seq = ++estimateSeq
+  if (!form.model_id) {
+    estimating.value = false
+    estimateCredits.value = null
+    estimateError.value = ''
+    return
+  }
+  estimating.value = true
+  estimateError.value = ''
+  estimateCredits.value = null
+  try {
+    const est = await creditApi.estimate({
+      model_id: form.model_id,
+      task_type: 'product_set',
+      resolution: form.resolution,
+      quantity: currentSlotCount.value,
+    })
+    if (seq !== estimateSeq) return
+    if (est && Number(est.total_credits) > 0) {
+      estimateCredits.value = Number(est.total_credits)
+    } else {
+      estimateCredits.value = null
+      estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+    }
+  } catch {
+    if (seq !== estimateSeq) return
+    estimateCredits.value = null
+    estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+  } finally {
+    if (seq === estimateSeq) estimating.value = false
+  }
 }
 
 function openPicker(key: string) {
@@ -399,8 +484,24 @@ function onDropSlot(targetIdx: number) {
 
 async function regenSingle(resItem: any) {
   if (!activeTask.value || !resItem.subtask_id) return
+  const refCount = Array.isArray(activeTask.value.input_assets) ? activeTask.value.input_assets.length : 0
+  if (refCount > 4) {
+    try {
+      await ElMessageBox.confirm(
+        `原套图包含 ${refCount} 张参考图，单张重绘最多支持 4 张。继续提交将优先保留商品主体图并自动裁剪其余参考图，是否确认提交？`,
+        '确认参考图数量变更',
+        { confirmButtonText: '确认提交', cancelButtonText: '取消', type: 'warning' }
+      )
+    } catch {
+      return
+    }
+  }
   const res = await taskApi.regenerateSubtask(activeTask.value.task_no, resItem.subtask_id)
-  ElMessage.success(`已提交单张重新生成任务 ${res.task.task_no}`)
+  if (Number(res?.trimmed_ref_count || 0) > 0) {
+    ElMessage.warning(`已提交单张重绘任务 ${res.task.task_no}（已优先保留商品主体图）`)
+  } else {
+    ElMessage.success(`已提交单张重新生成任务 ${res.task.task_no}`)
+  }
   await authStore.fetchProfile()
 }
 
@@ -429,7 +530,7 @@ async function aiWriteSellingPoints() {
 }
 
 async function submitProductSet() {
-  if (!form.selling_points.trim()) return
+  if (!form.selling_points.trim() || estimating.value || !((estimateCredits.value ?? 0) > 0)) return
   submitting.value = true
   try {
     const allIds = [...slotAssets.product, ...slotAssets.scene, ...slotAssets.character].map((a) => a.id)

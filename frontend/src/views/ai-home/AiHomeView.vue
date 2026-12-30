@@ -3,7 +3,7 @@
     <div class="relative z-10 max-w-3xl mx-auto space-y-6">
       <!-- 顶部居中主标语与模式切换（高保真还原参考截图3） -->
       <div class="text-center pt-6 pb-2 space-y-3">
-        <h1 class="text-[34px] md:text-[38px] font-bold tracking-tight text-[#1A1D24]">开启你的 AI 带货模式</h1>
+        <h1 class="text-[34px] md:text-[38px] font-bold tracking-tight text-[#1A1D24]">{{ siteStore.siteSlogan }}</h1>
         <p class="text-[14px] text-[#7D8496]">描述你的想法，开启视频 / 图片创作 / 分析提示词等</p>
 
         <div class="pt-3 flex justify-center">
@@ -26,6 +26,37 @@
         </div>
       </div>
 
+      <!-- 商家状态引导（仅在待审核/已拒绝/余额为 0 时提示） -->
+      <el-alert
+        v-if="!authStore.isAdmin && authStore.tenant?.audit_status === 'pending'"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="商家资料审核中"
+        description="您可以先熟悉工作台与创作模版，审核通过后即可正式提交生成任务。"
+      />
+      <el-alert
+        v-else-if="!authStore.isAdmin && authStore.tenant?.audit_status === 'rejected'"
+        type="error"
+        show-icon
+        :closable="false"
+        title="商家资料未通过审核"
+        description="请联系平台客服补充主体信息后重新提交审核。"
+      />
+      <el-alert
+        v-else-if="!authStore.isAdmin && (authStore.credits.available_credits || 0) <= 0"
+        type="info"
+        show-icon
+        :closable="false"
+        title="当前可用积分为 0"
+      >
+        <template #default>
+          <span class="text-xs">前往</span>
+          <button class="text-xs text-[#3E5BFF] font-medium hover:underline mx-1" @click="router.push('/billing')">套餐与积分</button>
+          <span class="text-xs">开通套餐或充值积分后即可开始出图。</span>
+        </template>
+      </el-alert>
+
       <!-- 中央白色圆角 Agent 创作对话卡片 -->
       <div class="bg-white rounded-[22px] border border-[#E7EAF2] shadow-[0_8px_32px_rgba(62,91,255,0.06)] p-5 space-y-3">
         <!-- 已引用素材胶囊 -->
@@ -37,7 +68,9 @@
           >
             <img :src="asset.thumbnail_url || asset.file_url" class="w-6 h-6 rounded object-cover" />
             <span class="max-w-[130px] truncate text-[#20232B]">@{{ asset.original_name }}</span>
-            <button class="text-[#9096A5] hover:text-red-500" @click="attachedAssets.splice(idx, 1)">✕</button>
+            <button class="text-[#9096A5] hover:text-red-500 inline-flex items-center" @click="attachedAssets.splice(idx, 1)">
+              <TideIcon name="x" :size="12" />
+            </button>
           </div>
         </div>
 
@@ -55,10 +88,10 @@
             <!-- + 上传/引用素材 -->
             <el-dropdown trigger="click" @command="onPlusCommand">
               <button
-                class="w-9 h-9 rounded-full border border-[#E5E8F0] hover:border-[#3E5BFF] hover:text-[#3E5BFF] flex items-center justify-center text-lg text-[#4A5060] transition bg-white"
+                class="w-9 h-9 rounded-full border border-[#E5E8F0] hover:border-[#3E5BFF] hover:text-[#3E5BFF] flex items-center justify-center text-[#4A5060] transition bg-white"
                 title="添加商品图片或引用资产库素材"
               >
-                +
+                <TideIcon name="plus" :size="16" />
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -76,8 +109,9 @@
                   class="px-3.5 h-9 rounded-full border text-xs font-medium flex items-center gap-1.5 transition"
                   :class="agentMode ? 'border-[#3E5BFF]/40 bg-[#F3F5FF] text-[#3E5BFF]' : 'border-[#E5E8F0] bg-white text-[#4A5060]'"
                 >
-                  <span>❖ Agent 模式</span>
-                  <span class="text-[10px]">⌄</span>
+                  <TideIcon name="grid-agent" :size="14" />
+                  <span>Agent 模式</span>
+                  <TideIcon name="chevron-down" :size="13" class="opacity-70" />
                 </button>
               </template>
               <div class="space-y-3 text-xs">
@@ -98,8 +132,9 @@
                 class="px-3.5 h-9 rounded-full border text-xs font-medium flex items-center gap-1.5 transition"
                 :class="selectedSkill ? 'border-[#3E5BFF]/40 bg-[#F3F5FF] text-[#3E5BFF]' : 'border-[#E5E8F0] bg-white text-[#4A5060]'"
               >
-                <span>📖 {{ selectedSkillName || '技能' }}</span>
-                <span class="text-[10px]">⌄</span>
+                <TideIcon name="book-open" :size="14" />
+                <span>{{ selectedSkillName || '技能' }}</span>
+                <TideIcon name="chevron-down" :size="13" class="opacity-70" />
               </button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -115,8 +150,9 @@
             <el-popover placement="bottom-start" :width="260" trigger="click">
               <template #reference>
                 <button class="px-3.5 h-9 rounded-full border border-[#E5E8F0] bg-white hover:border-[#3E5BFF]/40 text-xs font-medium text-[#4A5060] flex items-center gap-1.5 transition">
-                  <span>✦ 创作偏好</span>
-                  <span class="text-[10px]">⌄</span>
+                  <TideIcon name="sparkles" :size="14" />
+                  <span>创作偏好</span>
+                  <TideIcon name="chevron-down" :size="13" class="opacity-70" />
                 </button>
               </template>
               <div class="space-y-2.5 text-xs">
@@ -144,7 +180,8 @@
             :disabled="!promptInput.trim() || sending"
             @click="sendChat"
           >
-            {{ sending ? '…' : '↑' }}
+            <span v-if="sending" class="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
+            <TideIcon v-else name="arrow-up" :size="16" />
           </button>
         </div>
 
@@ -156,8 +193,25 @@
 
       <!-- 对话历史入口（居中，还原截图3） -->
       <div class="text-center">
-        <button class="text-[13px] text-[#7D8496] hover:text-[#3E5BFF] transition font-medium" @click="historyDrawer = true">
-          对话历史 →
+        <button class="inline-flex items-center gap-1 text-[13px] text-[#7D8496] hover:text-[#3E5BFF] transition font-medium" @click="historyDrawer = true">
+          <span>对话历史</span>
+          <TideIcon name="arrow-right" :size="13" />
+        </button>
+      </div>
+
+      <!-- 电商高频快捷场景卡（降低新商家首屏冷启动门槛） -->
+      <div v-if="messages.length === 0" class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-1">
+        <button
+          v-for="sc in quickScenarios"
+          :key="sc.title"
+          class="text-left p-3.5 rounded-2xl bg-white/90 border border-[#E7EAF2] tide-card-hover cursor-pointer group"
+          @click="promptInput = sc.prompt"
+        >
+          <div class="w-8 h-8 rounded-xl bg-[#F0F3FF] text-[#3E5BFF] flex items-center justify-center mb-2.5 group-hover:bg-[#3E5BFF] group-hover:text-white transition">
+            <TideIcon :name="sc.icon" :size="16" />
+          </div>
+          <div class="text-[13px] font-semibold text-[#1A1D24]">{{ sc.title }}</div>
+          <div class="text-[11px] text-[#848B9D] mt-0.5 line-clamp-1">{{ sc.desc }}</div>
         </button>
       </div>
 
@@ -172,7 +226,10 @@
               {{ msg.role === 'user' ? '我的需求' : 'TIDE 潮汐 Agent' }}
             </span>
             <el-tag v-if="msg.linked_task_no" size="small" type="success" class="cursor-pointer" @click="router.push('/tasks')">
-              已创建任务: {{ msg.linked_task_no }} →
+              <span class="inline-flex items-center gap-1">
+                <span>已创建任务: {{ msg.linked_task_no }}</span>
+                <TideIcon name="arrow-right" :size="11" />
+              </span>
             </el-tag>
           </div>
 
@@ -221,7 +278,10 @@
       <div class="pt-6 space-y-3">
         <div class="flex items-center justify-between">
           <span class="text-xs font-semibold text-[#7D8496]">灵感模板 · 点击一键填入</span>
-          <button class="text-xs text-[#3E5BFF] hover:underline" @click="router.push('/ai-image')">进入 AI 图片工作台 →</button>
+          <button class="inline-flex items-center gap-1 text-xs text-[#3E5BFF] hover:underline" @click="router.push('/ai-image')">
+            <span>进入 AI 图片工作台</span>
+            <TideIcon name="arrow-right" :size="12" />
+          </button>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div
@@ -278,10 +338,13 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { agentApi, assetApi, generationApi, modelApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useSiteStore } from '@/stores/site'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
+import TideIcon from '@/components/TideIcon.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+const siteStore = useSiteStore()
 
 const workMode = ref<'create' | 'operate'>('create')
 const promptInput = ref('')
@@ -291,6 +354,33 @@ const autoCreateTask = ref(false)
 const attachedAssets = ref<any[]>([])
 const pickerVisible = ref(false)
 const noticeDialog = ref(false)
+
+const quickScenarios = [
+  {
+    icon: 'image',
+    title: '淘宝爆款主图',
+    desc: '棚拍光影 + 高点击构图',
+    prompt: '为这款商品制作淘宝/天猫高点击白底与场景主图，自然棚拍柔光，主体居中占比 65%，顶部留白方便排版卖点',
+  },
+  {
+    icon: 'sparkles',
+    title: 'TikTok 模特套图',
+    desc: '东南亚多平台风格套图',
+    prompt: '为这款商品制作一套 TikTok Shop 印尼市场的宣传套图，包含主图、卖点图、生活场景图和模特展示图，清新高级简约风格',
+  },
+  {
+    icon: 'book-open',
+    title: '详情长图策划',
+    desc: '分屏卖点与材质拆解',
+    prompt: '规划一套 5 屏商品详情长图，依次覆盖首屏痛点、核心卖点、材质微距特写、使用场景对比和品质售后保障',
+  },
+  {
+    icon: 'grid-agent',
+    title: 'SKU 批量换色',
+    desc: '锁定版型统一规格',
+    prompt: '严格锁定原商品轮廓与细节材质，按统一光影背景批量生成多颜色 SKU 展示图，适配电商规格选择页',
+  },
+] as const
 const fileInput = ref<HTMLInputElement>()
 const sending = ref(false)
 const launchingPlan = ref(false)

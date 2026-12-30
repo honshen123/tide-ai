@@ -54,10 +54,15 @@ class AssetController
         $page = max(1, (int)$request->get('page', 1));
         $pageSize = max(1, min(100, (int)$request->get('page_size', 24)));
 
+        $trashed = in_array(strtolower((string)$request->get('trashed', '')), ['1', 'true', 'yes'], true);
         $query = Db::name('asset_file')
             ->alias('f')
-            ->where('f.tenant_id', $tenantId)
-            ->whereNull('f.deleted_at');
+            ->where('f.tenant_id', $tenantId);
+        if ($trashed) {
+            $query->whereNotNull('f.deleted_at');
+        } else {
+            $query->whereNull('f.deleted_at');
+        }
 
         if ($category = trim((string)$request->get('category', ''))) {
             $query->where('f.category', $category);
@@ -111,10 +116,30 @@ class AssetController
         unset($item);
 
         $tenant = Db::name('sys_tenant')->where('id', $tenantId)->field('storage_used_bytes,storage_quota_bytes')->find();
+        $actualUsedBytes = (int)Db::name('asset_file')
+            ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')
+            ->sum('file_size');
+        if ($tenant && (int)$tenant['storage_used_bytes'] !== $actualUsedBytes) {
+            $actualUsedBytes = (int)Db::transaction(function () use ($tenantId) {
+                $lockedTenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+                $recomputed = (int)Db::name('asset_file')
+                    ->where('tenant_id', $tenantId)
+                    ->whereNull('deleted_at')
+                    ->sum('file_size');
+                if ($lockedTenant && (int)$lockedTenant['storage_used_bytes'] !== $recomputed) {
+                    Db::name('sys_tenant')->where('id', $tenantId)->update([
+                        'storage_used_bytes' => $recomputed,
+                        'updated_at'         => date('Y-m-d H:i:s'),
+                    ]);
+                }
+                return $recomputed;
+            });
+        }
 
         return ApiResponse::paginated($items, $total, $page, $pageSize, [
             'storage' => [
-                'used_bytes'  => (int)($tenant['storage_used_bytes'] ?? 0),
+                'used_bytes'  => $actualUsedBytes,
                 'quota_bytes' => (int)($tenant['storage_quota_bytes'] ?? 5368709120),
             ],
         ]);
@@ -219,15 +244,83 @@ class AssetController
         }
         $zipPath = $zipDir . '/assets_' . date('YmdHis') . '_' . bin2hex(random_bytes(4)) . '.zip';
         $zip = new ZipArchive();
-        $zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            throw new BizException('创建素材压缩包失败', 50026, 500);
+        }
+
+        $packed = [];
+        $missing = [];
+        $usedNames = [];
+        $foundIds = [];
         foreach ($assets as $idx => $a) {
-            $abs = $storage->getAbsolutePath($a['storage_key']);
-            if (is_file($abs)) {
-                $zip->addFile($abs, sprintf('%02d_%s', $idx + 1, $a['original_name']));
+            $aid = (int)$a['id'];
+            $foundIds[$aid] = true;
+            $abs = $storage->getAbsolutePath((string)$a['storage_key']);
+            $origName = (string)($a['original_name'] ?: ('asset_' . ($idx + 1) . '.' . ($a['extension'] ?: 'png')));
+            $safeBase = preg_replace('/[^\p{L}\p{N}\._\-]/u', '_', basename($origName)) ?: ('asset_' . ($idx + 1));
+            $entryName = sprintf('%02d_%s', $idx + 1, $safeBase);
+            if (isset($usedNames[$entryName])) {
+                $ext = pathinfo($entryName, PATHINFO_EXTENSION);
+                $stem = pathinfo($entryName, PATHINFO_FILENAME);
+                $entryName = $stem . '_' . ($idx + 1) . ($ext !== '' ? '.' . $ext : '');
+            }
+            $usedNames[$entryName] = true;
+
+            if (is_file($abs) && $zip->addFile($abs, $entryName)) {
+                $packed[] = [
+                    'id'            => $aid,
+                    'file_no'       => (string)($a['file_no'] ?? ''),
+                    'entry_name'    => $entryName,
+                    'original_name' => $origName,
+                    'mime_type'     => (string)($a['mime_type'] ?? ''),
+                    'file_size'     => (int)($a['file_size'] ?? 0),
+                ];
+            } else {
+                $missing[] = [
+                    'id'            => $aid,
+                    'original_name' => $origName,
+                    'reason'        => is_file($abs) ? 'zip_add_failed' : 'storage_file_missing',
+                ];
             }
         }
-        $zip->close();
-        return download($zipPath, 'tide_assets.zip');
+        // R06: 将未查询到的请求 ID 也记入 missing（使用统一脱敏原因，不泄露跨租户资产存在性）
+        foreach ($ids as $reqId) {
+            if (!isset($foundIds[(int)$reqId])) {
+                $missing[] = [
+                    'id'     => (int)$reqId,
+                    'reason' => 'not_found_or_unavailable',
+                ];
+            }
+        }
+
+        if (empty($packed)) {
+            $zip->close();
+            @unlink($zipPath);
+            throw new BizException('所选素材的源存储文件均不可用，无法打包下载', 40423, 404);
+        }
+
+        $manifestOk = $zip->addFromString('manifest.json', (string)json_encode([
+            'exported_at'   => date('c'),
+            'requested_ids' => $ids,
+            'packed_count'  => count($packed),
+            'missing_count' => count($missing),
+            'files'         => $packed,
+            'missing'       => $missing,
+        ], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        if (!$manifestOk) {
+            $zip->close();
+            @unlink($zipPath);
+            throw new BizException('压缩包清单写入失败，请稍后重试', 50026, 500);
+        }
+        if (!$zip->close()) {
+            @unlink($zipPath);
+            throw new BizException('压缩包生成失败，请稍后重试', 50027, 500);
+        }
+
+        return download($zipPath, 'tide_assets.zip')->header([
+            'X-Tide-Packed-Count'  => (string)count($packed),
+            'X-Tide-Missing-Count' => (string)count($missing),
+        ]);
     }
 
     public function toggleFavorite(Request $request, int $id): Response
@@ -349,7 +442,24 @@ class AssetController
         if (!$asset) {
             throw new BizException('素材不存在或已删除', 40421, 404);
         }
-        $abs = (new StorageService())->getAbsolutePath((string)$asset['storage_key']);
+        $storage = new StorageService();
+        if ($storage->shouldUsePresignedDownload($asset)) {
+            $presignedUrl = $storage->generatePresignedGetUrl(
+                (string)$asset['storage_key'],
+                300,
+                (string)$asset['original_name'],
+                (string)($asset['storage_driver'] ?? '')
+            );
+            if ($presignedUrl !== '') {
+                return Response::create('', 'html', 302)->header([
+                    'Location'               => $presignedUrl,
+                    'Cache-Control'          => 'private, no-store',
+                    'Referrer-Policy'        => 'no-referrer',
+                    'X-Content-Type-Options' => 'nosniff',
+                ]);
+            }
+        }
+        $abs = $storage->getAbsolutePath((string)$asset['storage_key']);
         if (!is_file($abs)) {
             throw new BizException('存储文件不存在', 40423, 404);
         }
@@ -357,15 +467,110 @@ class AssetController
             ->header(['X-Content-Type-Options' => 'nosniff']);
     }
 
+    /** Authenticated image/video preview for the workspace; never expose the private storage path. */
+    public function preview(Request $request, int $id): Response
+    {
+        $tenantId = (int)$request->tenantId;
+        $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')->where('status', 1)->where('is_violation', 0)->find();
+        $allowedMimes = ['image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'video/webm'];
+        if (!$asset || !in_array($asset['mime_type'], $allowedMimes, true)) {
+            throw new BizException('素材不存在或无法预览', 40421, 404);
+        }
+        $isVideo = in_array($asset['mime_type'], ['video/mp4', 'video/webm'], true);
+        if ($isVideo) {
+            $keys = [$asset['storage_key']];
+        } else {
+            $variant = (string)$request->get('variant', 'thumbnail');
+            $keys = match ($variant) {
+                'thumbnail' => [$asset['thumbnail_key'], $asset['preview_key'], $asset['storage_key']],
+                'preview' => [$asset['preview_key'], $asset['storage_key']],
+                'original' => [$asset['storage_key']],
+                default => throw new BizException('不支持的预览规格', 42297, 422),
+            };
+        }
+        $storage = new StorageService();
+        if ($storage->shouldUsePresignedDownload($asset)) {
+            $tenantPrefix = 'tenant_' . $tenantId . '/';
+            foreach ($keys as $key) {
+                $cleanKey = ltrim((string)$key, '/');
+                if ($cleanKey === '' || !str_starts_with($cleanKey, $tenantPrefix)) {
+                    continue;
+                }
+                $presignedUrl = $storage->generatePresignedGetUrl(
+                    $cleanKey,
+                    300,
+                    null,
+                    (string)($asset['storage_driver'] ?? '')
+                );
+                if ($presignedUrl === '') {
+                    continue;
+                }
+                $accept = strtolower((string)$request->header('accept', ''));
+                if ($request->get('mode') === 'json' || str_contains($accept, 'application/json')) {
+                    return ApiResponse::success([
+                        'url'        => $presignedUrl,
+                        'expires_in' => 300,
+                        'direct'     => true,
+                    ]);
+                }
+                return Response::create('', 'html', 302)->header([
+                    'Location'               => $presignedUrl,
+                    'Cache-Control'          => 'private, max-age=60',
+                    'Referrer-Policy'        => 'no-referrer',
+                    'X-Content-Type-Options' => 'nosniff',
+                ]);
+            }
+        }
+
+        $root = realpath($storage->getLocalRoot());
+        $tenantRoot = $root ? $root . DIRECTORY_SEPARATOR . 'tenant_' . $tenantId : false;
+        $maxPreviewBytes = $isVideo ? 150 * 1024 * 1024 : 30 * 1024 * 1024;
+        $expectedMimes = $isVideo ? ['video/mp4', 'video/webm'] : ['image/png', 'image/jpeg', 'image/webp'];
+        foreach ($keys as $key) {
+            if (!$key || !$tenantRoot || !str_starts_with((string)$key, 'tenant_' . $tenantId . '/')) continue;
+            $path = realpath($storage->getAbsolutePath((string)$key));
+            if (!$path || !str_starts_with($path, $tenantRoot . DIRECTORY_SEPARATOR) || !is_file($path) || filesize($path) > $maxPreviewBytes) continue;
+            $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($path);
+            if (!in_array($mime, $expectedMimes, true)) continue;
+            if ($isVideo) {
+                return download($path, (string)$asset['original_name'])
+                    ->force(false)
+                    ->mimeType($mime)
+                    ->header([
+                        'Cache-Control'          => 'private, no-store',
+                        'X-Content-Type-Options' => 'nosniff',
+                    ]);
+            }
+            $data = file_get_contents($path);
+            if ($data === false) continue;
+            return Response::create($data, 'html', 200)->header([
+                'Content-Type' => $mime, 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+        throw new BizException('预览文件不存在', 40423, 404);
+    }
+
     public function restore(Request $request, int $id): Response
     {
         $tenantId = (int)$request->tenantId;
-        $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)->whereNotNull('deleted_at')->find();
-        if (!$asset) {
-            throw new BizException('回收站中未找到该素材', 40424, 404);
-        }
-        Db::name('asset_file')->where('id', $id)->update(['deleted_at' => null, 'updated_at' => date('Y-m-d H:i:s')]);
-        Db::name('sys_tenant')->where('id', $tenantId)->inc('storage_used_bytes', (int)$asset['file_size'])->update();
+        Db::transaction(function () use ($tenantId, $id) {
+            $tenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+            $asset = Db::name('asset_file')->where('id', $id)->where('tenant_id', $tenantId)->whereNotNull('deleted_at')->lock(true)->find();
+            if (!$asset) {
+                throw new BizException('回收站中未找到该素材', 40424, 404);
+            }
+            $fileSize = max(0, (int)$asset['file_size']);
+            $quotaBytes = (int)($tenant['storage_quota_bytes'] ?? 0);
+            $usedBytes = (int)($tenant['storage_used_bytes'] ?? 0);
+            if ($tenant && $quotaBytes > 0 && ($usedBytes + $fileSize) > $quotaBytes) {
+                throw new BizException('存储空间不足，无法恢复该素材，请清理空间或升级套餐', 40320, 403);
+            }
+            Db::name('asset_file')->where('id', $id)->update(['deleted_at' => null, 'updated_at' => date('Y-m-d H:i:s')]);
+            if ($fileSize > 0) {
+                Db::name('sys_tenant')->where('id', $tenantId)->inc('storage_used_bytes', $fileSize)->update();
+            }
+        });
         return ApiResponse::success(['restored' => true], '素材已从回收站恢复');
     }
 

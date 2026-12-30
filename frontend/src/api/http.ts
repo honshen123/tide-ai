@@ -31,7 +31,10 @@ http.interceptors.response.use(
     if (status === 401) {
       localStorage.removeItem('tide_access_token')
       if (!window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login'
+        ElMessage.warning('登录状态已过期，请重新登录')
+        const current = `${window.location.pathname}${window.location.search}`
+        const redirect = current && current !== '/' ? `?redirect=${encodeURIComponent(current)}` : ''
+        window.location.href = `/login${redirect}`
       }
     } else {
       ElMessage.error(msg)

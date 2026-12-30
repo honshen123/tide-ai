@@ -69,6 +69,15 @@ def safe_resolve_storage_path(
         sec_logger.warning("SYMLINK_ESCAPE_BLOCKED key=%s resolved=%s", key, resolved)
         raise StorageAccessError("安全拦截：禁止读取存储根目录以外的系统文件") from exc
 
+    # A tenant-owned key must resolve inside that tenant, not merely inside
+    # the shared storage root (a symlink can otherwise point at another tenant).
+    if tenant_id is not None:
+        try:
+            resolved.relative_to(root / f"tenant_{int(tenant_id)}")
+        except ValueError as exc:
+            sec_logger.warning("CROSS_TENANT_SYMLINK_BLOCKED key=%s tenant_id=%s", key, tenant_id)
+            raise StorageAccessError("安全拦截：禁止通过符号链接读取其他租户文件") from exc
+
     if not resolved.is_file():
         raise StorageAccessError("目标不是有效文件")
 

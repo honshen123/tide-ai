@@ -102,6 +102,13 @@ class SeedreamProvider(BaseAIProvider):
         except SSRFViolationError as exc:
             raise ProviderError(str(exc), error_code="SSRF_BLOCKED", http_status=400, retryable=False) from exc
 
+        professional = bool((extra_params or {}).get("visual_pro"))
+        if professional:
+            required = (extra_params or {}).get("required_ref_count")
+            if not isinstance(required, int) or isinstance(required, bool) or not 1 <= required <= 4 or len(ref_image_paths or []) != required:
+                raise ProviderError("专业版缺少完整参考图", error_code="VISUAL_REF_MISSING", http_status=422)
+            if (resolution.upper(), aspect_ratio) not in SEEDREAM_SIZE_MAP:
+                raise ProviderError("专业版图片规格不受支持", error_code="VISUAL_SPEC_UNSUPPORTED", http_status=422)
         size = SEEDREAM_SIZE_MAP.get((resolution.upper(), aspect_ratio), "1024x1024")
         payload: Dict[str, Any] = {
             "model": self.config.provider_model_name or "doubao-seedream-5-0-pro",
@@ -120,6 +127,8 @@ class SeedreamProvider(BaseAIProvider):
                     ext = path_obj.suffix.lstrip(".").lower() or "png"
                     mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
                     encoded_refs.append(f"data:{mime};base64,{b64}")
+            if professional and len(encoded_refs) != len(ref_image_paths):
+                raise ProviderError("专业版参考图不可读取", error_code="VISUAL_REF_MISSING", http_status=422)
             if len(encoded_refs) == 1:
                 payload["image"] = encoded_refs[0]
             elif len(encoded_refs) > 1:
@@ -178,6 +187,7 @@ class SeedreamProvider(BaseAIProvider):
             width=w,
             height=h,
             is_sandbox=False,
-            estimated_cost=0.20 if resolution == "1K" else (0.32 if resolution == "2K" else 0.55),
+            estimated_cost=(0.30 if w * h <= 2610000 else 0.60) + 0.02 * max(0, min(4, len(ref_image_paths or [])) - 1)
+            if "5-0-pro" in payload["model"] else 0.20,
             metadata={"provider": "seedream", "model": payload["model"], "size": size, "cost_is_estimated": True},
         )

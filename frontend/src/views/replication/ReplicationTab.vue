@@ -72,12 +72,26 @@
       <h3 class="text-base font-semibold mb-3">原创复刻生成结果</h3>
       <div v-if="activeTask" class="space-y-3">
         <el-progress v-if="['queued', 'processing'].includes(activeTask.status)" :percentage="activeTask.progress || 15" />
-        <div class="grid grid-cols-2 gap-3">
-          <div v-for="r in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
-            <el-image :src="r.preview_url || r.file_url" :preview-src-list="activeTask.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-56" />
-            <div class="p-2 text-xs flex justify-between">
-              <span>{{ r.slot_label }}</span>
-              <a :href="r.file_url" target="_blank" download class="text-[#405CFF]">下载</a>
+        <el-alert
+          v-if="activeTask.status === 'succeeded' && !(activeTask.results?.length)"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="本次复刻任务暂未获取到可预览的生成图片，请稍后刷新或重新生成。"
+        />
+        <div v-if="activeTask.results?.length" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div v-for="(r, idx) in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
+            <el-image
+              :src="r.preview_url || r.file_url"
+              :preview-src-list="activeTask.results.map((x: any) => x.file_url)"
+              :initial-index="Number(idx)"
+              preview-teleported
+              fit="cover"
+              class="w-full h-56"
+            />
+            <div class="p-2 text-xs flex items-center justify-between gap-2">
+              <span class="min-w-0 flex-1 truncate" :title="r.slot_label">{{ r.slot_label }}</span>
+              <a :href="r.file_url" target="_blank" download class="text-[#405CFF] shrink-0 whitespace-nowrap hover:underline">下载</a>
             </div>
           </div>
         </div>

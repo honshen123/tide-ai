@@ -46,16 +46,16 @@
           <template #default="{ $index }">{{ $index + 1 }}</template>
         </el-table-column>
         <el-table-column label="SKU 编号 *" width="130">
-          <template #default="{ row }"><el-input v-model="row.sku_code" size="small" /></template>
+          <template #default="{ row }"><el-input v-model="row.sku_code" size="small" @input="clearRowServerErrors(row)" /></template>
         </el-table-column>
         <el-table-column label="颜色 *" width="100">
-          <template #default="{ row }"><el-input v-model="row.color" size="small" /></template>
+          <template #default="{ row }"><el-input v-model="row.color" size="small" @input="clearRowServerErrors(row)" /></template>
         </el-table-column>
         <el-table-column label="尺码 *" width="85">
-          <template #default="{ row }"><el-input v-model="row.size" size="small" /></template>
+          <template #default="{ row }"><el-input v-model="row.size" size="small" @input="clearRowServerErrors(row)" /></template>
         </el-table-column>
         <el-table-column label="规格备注">
-          <template #default="{ row }"><el-input v-model="row.spec" size="small" /></template>
+          <template #default="{ row }"><el-input v-model="row.spec" size="small" @input="clearRowServerErrors(row)" /></template>
         </el-table-column>
         <el-table-column label="校验" width="70" align="center">
           <template #default="{ $index }">
@@ -83,15 +83,27 @@
         </div>
       </div>
 
+      <div
+        v-if="estimatedCredits > 0 && estimatedCredits > (authStore.credits.available_credits || 0)"
+        class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center justify-between gap-2"
+      >
+        <span>当前可用积分 {{ authStore.credits.available_credits || 0 }}，本次预计需要 {{ estimatedCredits }} 积分</span>
+        <el-button size="small" type="warning" plain @click="router.push('/billing')">去充值</el-button>
+      </div>
+
+      <div v-if="estimateError" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+        {{ estimateError }}
+      </div>
+
       <el-button
         type="primary"
         size="large"
         class="w-full !rounded-xl font-semibold"
         :loading="submitting"
-        :disabled="validationErrors.length > 0"
+        :disabled="validationErrors.length > 0 || skus.length > 50 || estimating || !(estimatedCredits > 0)"
         @click="submitSkuBatch"
       >
-        批量生成 {{ skus.length }} 个 SKU 图片（自动按 SKU 编码命名）
+        {{ estimating ? '正在计算积分...' : `批量生成 ${skus.length} 个 SKU 图片${estimatedCredits > 0 ? `（预计 ${estimatedCredits} 积分）` : ''}` }}
       </el-button>
     </div>
 
@@ -127,12 +139,31 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div v-for="r in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
-            <el-image :src="r.preview_url || r.file_url" :preview-src-list="activeTask.results.map((x: any) => x.file_url)" fit="cover" class="w-full h-44" />
-            <div class="p-2.5 flex items-center justify-between text-xs">
-              <el-tag size="small">{{ r.sku_code || r.slot_label }}</el-tag>
-              <a :href="r.file_url" target="_blank" download class="text-[#3E5BFF]">下载</a>
+        <el-alert
+          v-if="activeTask.status === 'succeeded' && !(activeTask.results?.length)"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="本次 SKU 批量任务暂未获取到可预览的生成图片，请稍后刷新或重新生成。"
+        />
+
+        <div v-if="activeTask.results?.length" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div v-for="(r, idx) in activeTask.results" :key="r.id" class="rounded-xl border border-[#E8EAF0] overflow-hidden bg-white">
+            <el-image
+              :src="r.preview_url || r.file_url"
+              :preview-src-list="activeTask.results.map((x: any) => x.file_url)"
+              :initial-index="Number(idx)"
+              preview-teleported
+              fit="cover"
+              class="w-full h-44"
+            />
+            <div class="p-2.5 flex items-center justify-between gap-2 text-xs">
+              <div class="min-w-0 flex-1">
+                <el-tag size="small" class="max-w-full">
+                  <span class="block truncate" :title="r.sku_code || r.slot_label">{{ r.sku_code || r.slot_label }}</span>
+                </el-tag>
+              </div>
+              <button class="text-[#3E5BFF] hover:underline shrink-0 whitespace-nowrap" @click="downloadOne(r)">下载</button>
             </div>
           </div>
         </div>
@@ -146,14 +177,17 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { generationApi, taskApi } from '@/api'
-import { openSignedTaskZip } from '@/api/http'
+import { creditApi, generationApi, taskApi } from '@/api'
+import { openSignedAssetDownload, openSignedTaskZip } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import AssetPickerDialog from '@/components/AssetPickerDialog.vue'
 
 const props = defineProps<{ models: any[] }>()
+const router = useRouter()
 const authStore = useAuthStore()
+const estimatedCredits = ref(0)
 
 const pickerVisible = ref(false)
 const refAssets = ref<any[]>([])
@@ -173,18 +207,48 @@ const skus = ref([
   { sku_code: 'SKU-BAG-03', color: '曜石黑', size: '大号', spec: '牛皮荔枝纹' },
 ])
 
-// 实时逐行 SKU 数据校验与错误行定位
+const FORMULA_PREFIXES = ['=', '+', '@', '\t', '\r']
+function hasFormulaPrefix(val: string): boolean {
+  if (!val) return false
+  if (FORMULA_PREFIXES.includes(val[0])) return true
+  const trimmed = val.trimStart()
+  if (trimmed && ['=', '+', '@'].includes(trimmed[0])) return true
+  if (trimmed.startsWith('-') && trimmed.length > 1 && !/\d/.test(trimmed[1])) return true
+  return false
+}
+
+const estimating = ref(false)
+const estimateError = ref('')
+let estimateSeq = 0
+
+// 实时逐行 SKU 数据校验与错误行定位（与后端安全校验规则保持一致）
 const validationErrors = computed(() => {
   const seen = new Map<string, number>()
   const list: Array<{ index: number; messages: string[] }> = []
   skus.value.forEach((row, idx) => {
     const msgs: string[] = []
+    const fields: Array<[string, string]> = [
+      [row.sku_code || '', 'SKU 编号'],
+      [row.color || '', '颜色'],
+      [row.size || '', '尺码'],
+      [row.spec || '', '规格'],
+    ]
+    for (const [val, label] of fields) {
+      if (val.length > 200) msgs.push(`${label}长度不能超过 200 字符`)
+      if (hasFormulaPrefix(val)) msgs.push(`${label}不能以特殊公式符号开头`)
+    }
     const code = (row.sku_code || '').trim()
     if (!code) msgs.push('SKU 编号不能为空')
+    else if (code.length > 64) msgs.push('SKU 编号长度不能超过 64 字符')
     else if (seen.has(code)) msgs.push(`与第 ${seen.get(code)! + 1} 行编号重复`)
     else seen.set(code, idx)
     if (!(row.color || '').trim()) msgs.push('颜色不能为空')
     if (!(row.size || '').trim()) msgs.push('尺码不能为空')
+    if (Array.isArray((row as any)._serverErrors) && (row as any)._serverErrors.length > 0) {
+      for (const se of (row as any)._serverErrors) {
+        if (se && !msgs.includes(String(se))) msgs.push(String(se))
+      }
+    }
     if (msgs.length > 0) list.push({ index: idx, messages: msgs })
   })
   return list
@@ -206,6 +270,52 @@ watch(
   { immediate: true }
 )
 
+watch(
+  () => [modelId.value, skus.value.length],
+  async ([mid, qty]) => {
+    const seq = ++estimateSeq
+    if (!mid || !qty || Number(qty) > 50) {
+      estimating.value = false
+      estimatedCredits.value = 0
+      estimateError.value = Number(qty) > 50 ? '单次最多支持 50 个 SKU，请删减超出部分' : ''
+      return
+    }
+    estimating.value = true
+    estimateError.value = ''
+    estimatedCredits.value = 0
+    try {
+      const est = await creditApi.estimate({
+        model_id: Number(mid),
+        task_type: 'sku_batch',
+        resolution: '1K',
+        quantity: Number(qty),
+      })
+      if (seq !== estimateSeq) return
+      if (est && Number(est.total_credits) > 0) {
+        estimatedCredits.value = Number(est.total_credits)
+      } else {
+        estimatedCredits.value = 0
+        estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+      }
+    } catch {
+      if (seq !== estimateSeq) return
+      estimatedCredits.value = 0
+      estimateError.value = '暂无法获取最新积分报价，请稍后重试'
+    } finally {
+      if (seq === estimateSeq) estimating.value = false
+    }
+  },
+  { immediate: true }
+)
+
+async function downloadOne(r: any) {
+  if (r?.asset_file_id) {
+    await openSignedAssetDownload(Number(r.asset_file_id))
+  } else if (activeTask.value?.task_no) {
+    await openSignedTaskZip(activeTask.value.task_no)
+  }
+}
+
 function tableRowClassName({ rowIndex }: { rowIndex: number }) {
   if (highlightedRow.value === rowIndex) return '!bg-amber-100'
   if (rowErrorMap.value[rowIndex]) return '!bg-red-50'
@@ -221,7 +331,15 @@ function focusRow(index: number) {
   ElMessage.warning(`已滚动定位至第 ${index + 1} 行：${rowErrorMap.value[index]?.join('；')}`)
 }
 
+function clearRowServerErrors(row: any) {
+  if (row && row._serverErrors) delete row._serverErrors
+}
+
 function addSku() {
+  if (skus.value.length >= 50) {
+    ElMessage.warning('单次最多批量生成 50 个 SKU 图片')
+    return
+  }
   skus.value.push({ sku_code: `SKU-${skus.value.length + 1}`, color: '新色号', size: '标准码', spec: '' })
 }
 
@@ -235,7 +353,13 @@ async function importExcelOrCsv(file: File) {
   try {
     const res = await generationApi.skuParseExcel(file)
     if (Array.isArray(res.rows) && res.rows.length > 0) {
-      skus.value = res.rows.map((r: any) => ({ sku_code: r.sku_code, color: r.color, size: r.size, spec: r.spec }))
+      skus.value = res.rows.map((r: any) => ({
+        sku_code: r.sku_code,
+        color: r.color,
+        size: r.size,
+        spec: r.spec,
+        ...(Array.isArray(r.errors) && r.errors.length > 0 ? { _serverErrors: r.errors } : {}),
+      }))
       if (res.error_rows > 0) {
         ElMessage.warning(`已导入 ${res.total_rows} 行，其中 ${res.error_rows} 行存在校验错误，请根据红标定位修正`)
       } else {
@@ -251,8 +375,16 @@ async function importExcelOrCsv(file: File) {
 }
 
 async function submitSkuBatch() {
+  if (skus.value.length > 50) {
+    ElMessage.error('单次最多批量生成 50 个 SKU 图片')
+    return
+  }
   if (validationErrors.value.length > 0) {
     ElMessage.error('请先修正所有标红异常行')
+    return
+  }
+  if (estimating.value || !(estimatedCredits.value > 0)) {
+    ElMessage.warning('请等待最新积分报价加载完成后再提交')
     return
   }
   submitting.value = true

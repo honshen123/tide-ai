@@ -23,6 +23,65 @@ class AuthController
         return ApiResponse::success($data, '注册成功', 201);
     }
 
+    public function sendCode(Request $request): Response
+    {
+        $service = new AuthService();
+        $data = $service->sendVerificationCode(
+            (string)$request->post('email', ''),
+            (string)$request->post('purpose', 'register'),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($data, '验证码已发送');
+    }
+
+    public function resetPassword(Request $request): Response
+    {
+        $service = new AuthService();
+        $data = $service->resetPassword(
+            (string)$request->post('email', ''),
+            (string)$request->post('verify_code', ''),
+            (string)$request->post('new_password', ''),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($data, '密码已重置，请使用新密码登录');
+    }
+
+    public function legalDocuments(): Response
+    {
+        return ApiResponse::success((new AuthService())->legalDocuments());
+    }
+
+    /**
+     * 公开站点基础品牌配置（仅白名单字段：平台名称、标语、品牌 Logo、注册开关）
+     */
+    public function siteConfig(): Response
+    {
+        $rows = Db::name('system_config')
+            ->whereIn('config_key', ['site_name', 'site_slogan', 'site_logo', 'allow_register'])
+            ->select()
+            ->toArray();
+        $map = [];
+        foreach ($rows as $r) {
+            $map[(string)$r['config_key']] = (string)($r['config_value'] ?? '');
+        }
+        $allowRaw = strtolower(trim($map['allow_register'] ?? 'true'));
+        return ApiResponse::success([
+            'site_name'      => trim($map['site_name'] ?? '') ?: 'TIDE 潮汐 AI 电商内容工作台',
+            'site_slogan'    => trim($map['site_slogan'] ?? '') ?: '开启你的 AI 带货模式',
+            'site_logo'      => trim($map['site_logo'] ?? '') ?: '/logo-tide.svg',
+            'allow_register' => in_array($allowRaw, ['1', 'true', 'yes'], true),
+        ]);
+    }
+
+    public function submitEnterpriseLead(Request $request): Response
+    {
+        $lead = (new \app\service\EnterpriseLeadService())->submitLead(
+            $request->post(),
+            $request->ip() ?: '127.0.0.1'
+        );
+        return ApiResponse::success($lead, '预约信息已提交，专属解决方案顾问将在 1 个工作日内联系您', 201);
+    }
+
     public function login(Request $request): Response
     {
         $service = new AuthService();
@@ -68,8 +127,8 @@ class AuthController
             if (!$user || !password_verify($oldPwd, (string)$user['password_hash'])) {
                 throw new BizException('原密码验证失败', 42215, 422);
             }
-            if (strlen($newPwd) < 8) {
-                throw new BizException('新密码长度不能少于 8 位', 42216, 422);
+            if (strlen($newPwd) < (\app\common\SecurityConfig::isProduction() ? 12 : 8) || $newPwd === $oldPwd) {
+                throw new BizException('新密码长度不符合要求或与原密码相同', 42216, 422);
             }
             $update['password_hash'] = password_hash($newPwd, PASSWORD_BCRYPT);
             $update['must_change_password'] = 0;
@@ -88,32 +147,20 @@ class AuthController
     {
         $tenantId = (int)$request->tenantId;
         $userId = (int)$request->userId;
-        $items = Db::name('system_notice')
-            ->where(function ($q) use ($tenantId, $userId) {
-                $q->where('user_id', $userId)
-                  ->whereOr(function ($q2) use ($tenantId) {
-                      $q2->where('tenant_id', $tenantId)->whereNull('user_id');
-                  })
-                  ->whereOr(function ($q3) {
-                      $q3->whereNull('tenant_id')->whereNull('user_id');
-                  });
-            })
-            ->order('id', 'desc')
-            ->limit(30)
-            ->select()
-            ->toArray();
+        $items = (new \app\service\NoticeService())->listForUser($tenantId, $userId, 30);
         return ApiResponse::success($items);
     }
 
     public function markNoticeRead(Request $request, int $id): Response
     {
-        Db::name('system_notice')
-            ->where('id', $id)
-            ->where(function ($q) use ($request) {
-                $q->where('user_id', (int)$request->userId)->whereOr('tenant_id', (int)$request->tenantId);
-            })
-            ->update(['is_read' => 1]);
-        return ApiResponse::success(['read' => true]);
+        $ok = (new \app\service\NoticeService())->markRead((int)$request->tenantId, (int)$request->userId, $id);
+        return ApiResponse::success(['read' => $ok]);
+    }
+
+    public function markAllNoticesRead(Request $request): Response
+    {
+        $count = (new \app\service\NoticeService())->markAllRead((int)$request->tenantId, (int)$request->userId);
+        return ApiResponse::success(['marked' => $count], '已全部标记为已读');
     }
 
     public function loginDevices(Request $request): Response
@@ -236,12 +283,6 @@ class AuthController
     {
         $actor = $this->assertTeamManager($request);
         $tenantId = (int)$request->tenantId;
-        $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
-        $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
-        $maxMembers = (int)($tenant['max_members'] ?? 5);
-        if ($currentCount >= $maxMembers) {
-            throw new BizException("当前团队成员已达配额上限 ({$maxMembers} 人)，无法继续邀请", 40325, 403);
-        }
         $email = strtolower(trim((string)$request->post('email', '')));
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             throw new BizException('请输入有效的被邀请人邮箱', 42219, 422);
@@ -252,18 +293,36 @@ class AuthController
         if ($role === 'admin' && (int)($actor['is_owner'] ?? 0) !== 1 && (int)($request->authUser['is_super_admin'] ?? 0) !== 1) {
             throw new BizException('仅租户主账号可邀请团队管理员角色', 40329, 403);
         }
+
         $code = 'INV_' . strtoupper(bin2hex(random_bytes(8)));
         $expiresAt = date('Y-m-d H:i:s', strtotime('+7 days'));
-        $id = (int)Db::name('sys_team_invitation')->insertGetId([
-            'tenant_id'       => $tenantId,
-            'inviter_user_id' => (int)$request->userId,
-            'email'           => $email,
-            'member_role'     => $role,
-            'invite_code'     => $code,
-            'status'          => 'pending',
-            'expires_at'      => $expiresAt,
-            'created_at'      => date('Y-m-d H:i:s'),
-        ]);
+        $inviterUserId = (int)$request->userId;
+
+        $id = Db::transaction(function () use ($tenantId, $inviterUserId, $email, $role, $code, $expiresAt) {
+            $now = date('Y-m-d H:i:s');
+            $tenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+            $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
+            $pendingInvites = (int)Db::name('sys_team_invitation')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'pending')
+                ->where('expires_at', '>', $now)
+                ->count();
+            $maxMembers = (int)($tenant['max_members'] ?? 5);
+            if (($currentCount + $pendingInvites) >= $maxMembers) {
+                throw new BizException("当前团队成员及待接受邀请已达配额上限 ({$maxMembers} 人)，无法继续邀请", 40325, 403);
+            }
+            return (int)Db::name('sys_team_invitation')->insertGetId([
+                'tenant_id'       => $tenantId,
+                'inviter_user_id' => $inviterUserId,
+                'email'           => $email,
+                'member_role'     => $role,
+                'invite_code'     => $code,
+                'status'          => 'pending',
+                'expires_at'      => $expiresAt,
+                'created_at'      => $now,
+            ]);
+        });
+
         $row = Db::name('sys_team_invitation')->where('id', $id)->find();
         $row['invite_link'] = rtrim((string)\app\common\EnvLoader::get('FRONTEND_URL', 'http://localhost:5173'), '/') . "/login?invite={$code}";
         return ApiResponse::success($row, '团队邀请链接已生成', 201);
@@ -308,12 +367,6 @@ class AuthController
     {
         $this->assertTeamManager($request);
         $tenantId = (int)$request->tenantId;
-        $tenant = Db::name('sys_tenant')->where('id', $tenantId)->find();
-        $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
-        $maxMembers = (int)($tenant['max_members'] ?? 5);
-        if ($currentCount >= $maxMembers) {
-            throw new BizException("当前套餐最多支持 {$maxMembers} 名团队成员，请升级套餐", 40325, 403);
-        }
 
         $username = trim((string)$request->post('username', ''));
         $email = strtolower(trim((string)$request->post('email', '')));
@@ -331,6 +384,13 @@ class AuthController
         }
 
         $uid = Db::transaction(function () use ($tenantId, $username, $email, $password, $nickname, $memberRole) {
+            $tenant = Db::name('sys_tenant')->where('id', $tenantId)->lock(true)->find();
+            $currentCount = (int)Db::name('sys_tenant_user')->where('tenant_id', $tenantId)->where('status', 1)->count();
+            $maxMembers = (int)($tenant['max_members'] ?? 5);
+            if ($currentCount >= $maxMembers) {
+                throw new BizException("当前套餐最多支持 {$maxMembers} 名团队成员，请升级套餐", 40325, 403);
+            }
+
             $now = date('Y-m-d H:i:s');
             $userId = (int)Db::name('sys_user')->insertGetId([
                 'tenant_id'            => $tenantId,
