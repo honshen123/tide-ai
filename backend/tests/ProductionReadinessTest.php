@@ -567,57 +567,64 @@ final class ProductionReadinessTest extends TestCase
         $k1 = "tenant_1/test_dtl/{$taskNo}_s1.png";
         $k2 = "tenant_1/test_dtl/{$taskNo}_s2.png";
         $k3 = "tenant_1/test_dtl/{$taskNo}_s1_edited.png";
-        $makePng($storage->getAbsolutePath($k1), 220, 60, 60);
-        $makePng($storage->getAbsolutePath($k2), 60, 180, 75);
-        $makePng($storage->getAbsolutePath($k3), 60, 100, 220);
-
-        $a1 = $storage->registerGeneratedFile(1, 1, $k1, 'slice1.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
-        $a2 = $storage->registerGeneratedFile(1, 1, $k2, 'slice2.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
-        $a3 = $storage->registerGeneratedFile(1, 1, $k3, 'slice1_edited.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
-
-        $taskId = (int)\think\facade\Db::name('ai_generation_task')->insertGetId([
-            'task_no'       => $taskNo,
-            'tenant_id'     => 1,
-            'user_id'       => 1,
-            'task_type'     => 'detail_page',
-            'title'         => '详情长图测试',
-            'model_id'      => $modelId ?: 1,
-            'model_code'    => 'verification-sandbox-image',
-            'prompt'        => '详情测试',
-            'params_json'   => json_encode(['width' => 750, 'section_height' => 1000], JSON_UNESCAPED_UNICODE),
-            'total_count'   => 2,
-            'completed_count' => 2,
-            'progress'      => 100,
-            'status'        => 'succeeded',
-            'created_at'    => $now,
-            'updated_at'    => $now,
-        ]);
-        $sub1 = (int)\think\facade\Db::name('ai_generation_subtask')->insertGetId([
-            'task_id' => $taskId, 'subtask_no' => $taskNo . '_S1', 'seq_index' => 0,
-            'slot_type' => 'detail_section', 'slot_label' => '首屏', 'prompt' => 'p1', 'status' => 'succeeded',
-            'created_at' => $now, 'updated_at' => $now,
-        ]);
-        $sub2 = (int)\think\facade\Db::name('ai_generation_subtask')->insertGetId([
-            'task_id' => $taskId, 'subtask_no' => $taskNo . '_S2', 'seq_index' => 1,
-            'slot_type' => 'detail_section', 'slot_label' => '卖点', 'prompt' => 'p2', 'status' => 'succeeded',
-            'created_at' => $now, 'updated_at' => $now,
-        ]);
-        $res1 = (int)\think\facade\Db::name('ai_generation_result')->insertGetId([
-            'task_id' => $taskId, 'subtask_id' => $sub1, 'tenant_id' => 1, 'user_id' => 1,
-            'asset_file_id' => (int)$a1['id'], 'result_type' => 'image', 'slot_type' => 'detail_section',
-            'slot_label' => '首屏', 'file_url' => $a1['file_url'], 'width' => 750, 'height' => 1000,
-            'mime_type' => 'image/png', 'file_size' => (int)$a1['file_size'], 'created_at' => $now,
-        ]);
-        \think\facade\Db::name('ai_generation_result')->insertGetId([
-            'task_id' => $taskId, 'subtask_id' => $sub2, 'tenant_id' => 1, 'user_id' => 1,
-            'asset_file_id' => (int)$a2['id'], 'result_type' => 'image', 'slot_type' => 'detail_section',
-            'slot_label' => '卖点', 'file_url' => $a2['file_url'], 'width' => 750, 'height' => 1000,
-            'mime_type' => 'image/png', 'file_size' => (int)$a2['file_size'], 'created_at' => $now,
-        ]);
-
+        $kBad = "tenant_1/test_dtl/{$taskNo}_corrupt.png";
         $zipPath = '';
-        $createdAssetIds = [(int)$a1['id'], (int)$a2['id'], (int)$a3['id']];
+        $zipPath2 = '';
+        $taskId = 0;
+        $createdAssetIds = [];
         try {
+            $makePng($storage->getAbsolutePath($k1), 220, 60, 60);
+            $makePng($storage->getAbsolutePath($k2), 60, 180, 75);
+            $makePng($storage->getAbsolutePath($k3), 60, 100, 220);
+            file_put_contents($storage->getAbsolutePath($kBad), 'NOT_A_VALID_PNG_BINARY');
+
+            $a1 = $storage->registerGeneratedFile(1, 1, $k1, 'slice1.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
+            $a2 = $storage->registerGeneratedFile(1, 1, $k2, 'slice2.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
+            $a3 = $storage->registerGeneratedFile(1, 1, $k3, 'slice1_edited.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
+            $aBad = $storage->registerGeneratedFile(1, 1, $kBad, 'corrupt.png', 'detail_page', $taskNo, null, null, 750, 1000, 'image/png');
+            $createdAssetIds = [(int)$a1['id'], (int)$a2['id'], (int)$a3['id'], (int)$aBad['id']];
+
+            $taskId = (int)\think\facade\Db::name('ai_generation_task')->insertGetId([
+                'task_no'         => $taskNo,
+                'idempotency_key' => 'test_detail_' . $suffix,
+                'tenant_id'       => 1,
+                'user_id'         => 1,
+                'task_type'       => 'detail_page',
+                'title'           => '详情长图测试',
+                'model_id'        => $modelId ?: 1,
+                'model_code'      => 'verification-sandbox-image',
+                'prompt'          => '详情测试',
+                'params_json'     => json_encode(['width' => 750, 'section_height' => 1000], JSON_UNESCAPED_UNICODE),
+                'total_count'     => 2,
+                'completed_count' => 2,
+                'progress'        => 100,
+                'status'          => 'succeeded',
+                'created_at'      => $now,
+                'updated_at'      => $now,
+            ]);
+            $sub1 = (int)\think\facade\Db::name('ai_generation_subtask')->insertGetId([
+                'task_id' => $taskId, 'task_no' => $taskNo, 'tenant_id' => 1, 'subtask_no' => $taskNo . '_S1', 'seq_index' => 0,
+                'slot_type' => 'detail_section', 'slot_label' => '首屏', 'prompt' => 'p1', 'status' => 'succeeded',
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $sub2 = (int)\think\facade\Db::name('ai_generation_subtask')->insertGetId([
+                'task_id' => $taskId, 'task_no' => $taskNo, 'tenant_id' => 1, 'subtask_no' => $taskNo . '_S2', 'seq_index' => 1,
+                'slot_type' => 'detail_section', 'slot_label' => '卖点', 'prompt' => 'p2', 'status' => 'succeeded',
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $res1 = (int)\think\facade\Db::name('ai_generation_result')->insertGetId([
+                'task_id' => $taskId, 'subtask_id' => $sub1, 'tenant_id' => 1, 'user_id' => 1,
+                'asset_file_id' => (int)$a1['id'], 'result_type' => 'image', 'slot_type' => 'detail_section',
+                'slot_label' => '首屏', 'file_url' => $a1['file_url'], 'width' => 750, 'height' => 1000,
+                'mime_type' => 'image/png', 'file_size' => (int)$a1['file_size'], 'created_at' => $now,
+            ]);
+            \think\facade\Db::name('ai_generation_result')->insertGetId([
+                'task_id' => $taskId, 'subtask_id' => $sub2, 'tenant_id' => 1, 'user_id' => 1,
+                'asset_file_id' => (int)$a2['id'], 'result_type' => 'image', 'slot_type' => 'detail_section',
+                'slot_label' => '卖点', 'file_url' => $a2['file_url'], 'width' => 750, 'height' => 1000,
+                'mime_type' => 'image/png', 'file_size' => (int)$a2['file_size'], 'created_at' => $now,
+            ]);
+
             // 1. 替换结果资产触发母版无损 PNG 合成（真实 MySQL + linked_task_no 查询）
             $detail1 = $svc->replaceResultAsset(1, $taskNo, $res1, (int)$a1['id']);
             $this->assertNotEmpty($detail1['detail_master']['asset_file_id']);
@@ -649,17 +656,52 @@ final class ProductionReadinessTest extends TestCase
             $manifest2 = json_decode((string)$za2->getFromName('manifest.json'), true);
             $za2->close();
             $this->assertNotSame($firstMasterSha, (string)$manifest2['detail_master']['sha256']);
+
+            // 4. 负向断言：损坏图片拒绝替换（42242），跨租户拒绝替换（40410）
+            $corruptRejected = false;
+            try {
+                $svc->replaceResultAsset(1, $taskNo, $res1, (int)$aBad['id']);
+            } catch (\app\common\BizException $e) {
+                $corruptRejected = ($e->getBizCode() === 42242);
+            }
+            $this->assertTrue($corruptRejected, '不可解码的损坏图片必须被拒绝替换');
+
+            $crossTenantRejected = false;
+            try {
+                $svc->replaceResultAsset(999999, $taskNo, $res1, (int)$a3['id']);
+            } catch (\app\common\BizException $e) {
+                $crossTenantRejected = ($e->getBizCode() === 40410);
+            }
+            $this->assertTrue($crossTenantRejected, '跨租户必须被拒绝替换结果资产');
+
+            // 5. 负向断言：违规素材（is_violation=1）拒绝替换（40415）
+            \think\facade\Db::name('asset_file')->where('id', (int)$a1['id'])->update(['is_violation' => 1]);
+            $violationRejected = false;
+            try {
+                $svc->replaceResultAsset(1, $taskNo, $res1, (int)$a1['id']);
+            } catch (\app\common\BizException $e) {
+                $violationRejected = ($e->getBizCode() === 40415);
+            }
+            $this->assertTrue($violationRejected, '违规素材必须被拒绝替换结果资产');
         } finally {
             if ($zipPath !== '') {
                 @unlink($zipPath);
             }
+            if ($zipPath2 !== '') {
+                @unlink($zipPath2);
+            }
             @unlink($storage->getAbsolutePath($k1));
             @unlink($storage->getAbsolutePath($k2));
             @unlink($storage->getAbsolutePath($k3));
-            \think\facade\Db::name('ai_generation_result')->where('task_id', $taskId)->delete();
-            \think\facade\Db::name('ai_generation_subtask')->where('task_id', $taskId)->delete();
-            \think\facade\Db::name('ai_generation_task')->where('id', $taskId)->delete();
-            \think\facade\Db::name('asset_file')->whereIn('id', array_values(array_unique($createdAssetIds)))->delete();
+            @unlink($storage->getAbsolutePath($kBad));
+            if ($taskId > 0) {
+                \think\facade\Db::name('ai_generation_result')->where('task_id', $taskId)->delete();
+                \think\facade\Db::name('ai_generation_subtask')->where('task_id', $taskId)->delete();
+                \think\facade\Db::name('ai_generation_task')->where('id', $taskId)->delete();
+            }
+            if (!empty($createdAssetIds)) {
+                \think\facade\Db::name('asset_file')->whereIn('id', array_values(array_unique($createdAssetIds)))->delete();
+            }
         }
     }
 }

@@ -124,12 +124,13 @@
     </div>
 
     <template #footer>
-      <div class="flex items-center justify-between w-full">
-        <span class="text-xs text-[#9096A5]">导出为无损 PNG，可直接上传至淘宝/抖音/TikTok Shop 详情页</span>
+      <div class="flex flex-wrap items-center justify-between gap-2 w-full">
+        <span v-if="originalLoadError" class="text-xs text-red-600">{{ originalLoadError }}</span>
+        <span v-else class="text-xs text-[#9096A5]">导出为无损 PNG，可直接上传至淘宝/抖音/TikTok Shop 详情页</span>
         <div class="flex items-center gap-2">
           <el-button @click="emit('update:modelValue', false)">关闭</el-button>
-          <el-button plain @click="downloadPng">下载高清 PNG</el-button>
-          <el-button type="primary" :loading="saving" @click="saveToAssetLibrary">保存至资产库</el-button>
+          <el-button plain :disabled="loadingBg || Boolean(originalLoadError)" @click="downloadPng">下载高清 PNG</el-button>
+          <el-button type="primary" :loading="saving" :disabled="loadingBg || Boolean(originalLoadError)" @click="saveToAssetLibrary">保存至资产库</el-button>
         </div>
       </div>
     </template>
@@ -183,6 +184,7 @@ const emit = defineEmits<{
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const loadingBg = ref(false)
+const originalLoadError = ref('')
 const saving = ref(false)
 const canvasW = ref(750)
 const canvasH = ref(1000)
@@ -191,6 +193,7 @@ const selectedId = ref<string>('')
 
 let bgImage: HTMLImageElement | null = null
 let objectUrl = ''
+let loadSeq = 0
 let dragging = false
 let dragOffsetX = 0
 let dragOffsetY = 0
@@ -206,8 +209,11 @@ function revokeBg() {
 }
 
 async function initEditor() {
+  const seq = ++loadSeq
   revokeBg()
   bgImage = null
+  originalLoadError.value = ''
+  loadingBg.value = false
   layers.value = []
   selectedId.value = ''
   canvasW.value = props.defaultWidth || 750
@@ -221,20 +227,28 @@ async function initEditor() {
         headers: { Authorization: `Bearer ${localStorage.getItem('tide_access_token') || ''}` },
         cache: 'no-store',
       })
+      if (seq !== loadSeq) return
       if (resp.ok) {
         const blob = await resp.blob()
+        if (seq !== loadSeq) return
         objectUrl = URL.createObjectURL(blob)
         src = objectUrl
+      } else {
+        originalLoadError.value = '高清原图加载失败，为避免低清覆盖原图，已禁止保存，请关闭重试'
       }
     } catch {
-      // fallback
+      if (seq !== loadSeq) return
+      originalLoadError.value = '高清原图加载失败，为避免低清覆盖原图，已禁止保存，请关闭重试'
     } finally {
-      loadingBg.value = false
+      if (seq === loadSeq) {
+        loadingBg.value = false
+      }
     }
-  }
-  if (!src && props.imageUrl) {
+  } else if (props.imageUrl) {
     src = props.imageUrl
   }
+
+  if (seq !== loadSeq) return
 
   if (src) {
     loadingBg.value = true
@@ -242,14 +256,22 @@ async function initEditor() {
       const img = new Image()
       img.crossOrigin = 'anonymous'
       img.onload = () => {
-        bgImage = img
-        canvasW.value = img.naturalWidth || 750
-        canvasH.value = img.naturalHeight || 1000
+        if (seq === loadSeq) {
+          bgImage = img
+          canvasW.value = img.naturalWidth || 750
+          canvasH.value = img.naturalHeight || 1000
+        }
         resolve()
       }
-      img.onerror = () => resolve()
+      img.onerror = () => {
+        if (seq === loadSeq && (props.assetId || props.imageUrl)) {
+          originalLoadError.value = '高清原图解码失败，已禁止导出与保存，请关闭重试'
+        }
+        resolve()
+      }
       img.src = src
     })
+    if (seq !== loadSeq) return
     loadingBg.value = false
   }
 
@@ -262,19 +284,27 @@ async function initEditor() {
   }
 
   await nextTick()
+  if (seq !== loadSeq) return
   renderCanvas()
 }
 
 watch(
   () => props.modelValue,
   (open) => {
-    if (open) initEditor()
-    else revokeBg()
+    if (open) {
+      initEditor()
+    } else {
+      loadSeq++
+      revokeBg()
+    }
   },
   { immediate: true }
 )
 
-onBeforeUnmount(revokeBg)
+onBeforeUnmount(() => {
+  loadSeq++
+  revokeBg()
+})
 
 function makeId() {
   return 'lyr_' + Math.random().toString(36).slice(2, 9)
@@ -564,6 +594,10 @@ async function exportCleanPngBlob(): Promise<Blob | null> {
 }
 
 async function downloadPng() {
+  if (loadingBg.value || originalLoadError.value || ((props.assetId || props.imageUrl) && !bgImage)) {
+    ElMessage.error(originalLoadError.value || '高清底图尚未就绪，暂不能导出')
+    return
+  }
   const blob = await exportCleanPngBlob()
   if (!blob) {
     ElMessage.error('导出 PNG 失败，请重试')
@@ -579,6 +613,10 @@ async function downloadPng() {
 }
 
 async function saveToAssetLibrary() {
+  if (loadingBg.value || originalLoadError.value || ((props.assetId || props.imageUrl) && !bgImage)) {
+    ElMessage.error(originalLoadError.value || '高清原图尚未就绪，暂不能保存覆盖')
+    return
+  }
   saving.value = true
   try {
     const blob = await exportCleanPngBlob()

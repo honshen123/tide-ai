@@ -1401,70 +1401,109 @@ class TaskQueueService
     }
 
     /**
-     * BETA-P1-05: 详情切片经在线图文编辑器保存后，替换原结果资产并同步重合成无损 PNG 母版（失败自动回滚）
+     * BETA-P1-05: 详情切片经在线图文编辑器保存后，替换原结果资产并同步重合成无损 PNG 母版（事务原子性 + 行锁串行化 + 失败清理物理文件）
      */
     public function replaceResultAsset(int $tenantId, string $taskNo, int $resultId, int $assetFileId): array
     {
-        $task = Db::name('ai_generation_task')
-            ->where('task_no', $taskNo)
-            ->where('tenant_id', $tenantId)
-            ->whereNull('deleted_at')
-            ->find();
-        if (!$task) {
-            throw new BizException('任务不存在或无权访问', 40410, 404);
-        }
-        $result = Db::name('ai_generation_result')
-            ->where('id', $resultId)
-            ->where('task_id', (int)$task['id'])
-            ->where('tenant_id', $tenantId)
-            ->find();
-        if (!$result) {
-            throw new BizException('生成结果不存在', 40414, 404);
-        }
-        $asset = Db::name('asset_file')
-            ->where('id', $assetFileId)
-            ->where('tenant_id', $tenantId)
-            ->whereNull('deleted_at')
-            ->find();
-        if (!$asset || !in_array((string)($asset['mime_type'] ?? ''), ['image/png', 'image/jpeg', 'image/webp'], true)) {
-            throw new BizException('目标素材不存在、无权访问或不是有效图片', 40415, 404);
-        }
+        $createdMasterAbs = null;
+        try {
+            Db::transaction(function () use ($tenantId, $taskNo, $resultId, $assetFileId, &$createdMasterAbs) {
+                $task = Db::name('ai_generation_task')
+                    ->where('task_no', $taskNo)
+                    ->where('tenant_id', $tenantId)
+                    ->whereNull('deleted_at')
+                    ->lock(true)
+                    ->find();
+                if (!$task) {
+                    throw new BizException('任务不存在或无权访问', 40410, 404);
+                }
+                $result = Db::name('ai_generation_result')
+                    ->where('id', $resultId)
+                    ->where('task_id', (int)$task['id'])
+                    ->where('tenant_id', $tenantId)
+                    ->lock(true)
+                    ->find();
+                if (!$result) {
+                    throw new BizException('生成结果不存在', 40414, 404);
+                }
+                $asset = Db::name('asset_file')
+                    ->where('id', $assetFileId)
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_violation', 0)
+                    ->where('status', 1)
+                    ->whereNull('deleted_at')
+                    ->find();
+                if (!$asset || !in_array((string)($asset['mime_type'] ?? ''), ['image/png', 'image/jpeg', 'image/webp'], true)) {
+                    throw new BizException('目标素材不存在、无权访问或不是有效图片', 40415, 404);
+                }
 
-        $prevResultSnapshot = [
-            'asset_file_id' => $result['asset_file_id'],
-            'file_url'      => $result['file_url'],
-            'preview_url'   => $result['preview_url'],
-            'thumbnail_url' => $result['thumbnail_url'],
-            'width'         => $result['width'],
-            'height'        => $result['height'],
-            'mime_type'     => $result['mime_type'],
-            'file_size'     => $result['file_size'],
-        ];
+                // 幂等早退：目标资产未变化且母版签名已匹配时，直接返回不重复写盘
+                if ((int)$result['asset_file_id'] === $assetFileId) {
+                    if (($task['task_type'] ?? '') !== 'detail_page') {
+                        return;
+                    }
+                    $params = json_decode((string)($task['params_json'] ?? '{}'), true) ?: [];
+                    $currentMasterSig = (string)($params['detail_master']['result_sig'] ?? '');
+                    if ($currentMasterSig !== '') {
+                        $results = Db::name('ai_generation_result')
+                            ->alias('r')
+                            ->leftJoin('ai_generation_subtask s', 's.id = r.subtask_id')
+                            ->where('r.task_id', (int)$task['id'])
+                            ->whereNotNull('r.asset_file_id')
+                            ->field('r.id, r.asset_file_id, s.seq_index')
+                            ->orderRaw('COALESCE(s.seq_index, 999999) ASC, r.id ASC')
+                            ->select()
+                            ->toArray();
+                        $expectedSig = implode(',', array_map(fn($r) => $r['id'] . ':' . (int)$r['asset_file_id'], $results));
+                        if ($expectedSig !== '' && $currentMasterSig === $expectedSig) {
+                            return;
+                        }
+                    }
+                }
 
-        Db::name('ai_generation_result')->where('id', $resultId)->update([
-            'asset_file_id' => (int)$asset['id'],
-            'file_url'      => $asset['file_url'],
-            'preview_url'   => $asset['preview_url'] ?: $asset['file_url'],
-            'thumbnail_url' => $asset['thumbnail_url'] ?: $asset['file_url'],
-            'width'         => $asset['width'],
-            'height'        => $asset['height'],
-            'mime_type'     => $asset['mime_type'],
-            'file_size'     => (int)$asset['file_size'],
-        ]);
+                $storage = new StorageService();
+                $newAbs = $this->resolveSafeLocalPath($storage, (string)($asset['storage_key'] ?? ''));
+                if ($newAbs === null) {
+                    throw new BizException('目标素材存储文件不可用', 42241, 422);
+                }
+                if (function_exists('imagecreatefromstring')) {
+                    $probeRaw = @file_get_contents($newAbs);
+                    $probeImg = $probeRaw !== false ? @imagecreatefromstring($probeRaw) : false;
+                    if (!$probeImg) {
+                        throw new BizException('目标素材图片已损坏或无法解码，拒绝替换', 42242, 422);
+                    }
+                    imagedestroy($probeImg);
+                }
 
-        if (($task['task_type'] ?? '') === 'detail_page') {
-            $synthesized = false;
-            try {
-                $synthesized = $this->maybeSynthesizeDetailPageMaster($taskNo, $tenantId, true);
-            } catch (\Throwable $e) {
-                error_log("[TIDE] detail master re-synthesis failed for {$taskNo}: " . $e->getMessage());
-                $synthesized = false;
+                Db::name('ai_generation_result')->where('id', $resultId)->update([
+                    'asset_file_id' => (int)$asset['id'],
+                    'file_url'      => $asset['file_url'],
+                    'preview_url'   => $asset['preview_url'] ?: $asset['file_url'],
+                    'thumbnail_url' => $asset['thumbnail_url'] ?: $asset['file_url'],
+                    'width'         => $asset['width'],
+                    'height'        => $asset['height'],
+                    'mime_type'     => $asset['mime_type'],
+                    'file_size'     => (int)$asset['file_size'],
+                ]);
+
+                if (($task['task_type'] ?? '') === 'detail_page') {
+                    $synthesized = false;
+                    try {
+                        $synthesized = $this->maybeSynthesizeDetailPageMaster($taskNo, $tenantId, true, $createdMasterAbs);
+                    } catch (\Throwable $e) {
+                        error_log("[TIDE] detail master re-synthesis failed for {$taskNo}: " . $e->getMessage());
+                        $synthesized = false;
+                    }
+                    if (!$synthesized) {
+                        throw new BizException('完整长图母版重新合成失败，已回滚本次替换，请稍后重试', 50034, 500);
+                    }
+                }
+            });
+        } catch (\Throwable $e) {
+            if ($createdMasterAbs !== null && is_file($createdMasterAbs)) {
+                @unlink($createdMasterAbs);
             }
-            if (!$synthesized) {
-                // 回滚切片指针，绝不出现切片已改而母版仍指向旧版的不一致状态
-                Db::name('ai_generation_result')->where('id', $resultId)->update($prevResultSnapshot);
-                throw new BizException('完整长图母版重新合成失败，已回滚本次替换，请稍后重试', 50034, 500);
-            }
+            throw $e;
         }
 
         return $this->getTaskDetail($tenantId, $taskNo, false);
@@ -1473,7 +1512,7 @@ class TaskQueueService
     /**
      * BETA-P1-05: 详情长图进入终态（succeeded/partial_success）后，按 seq_index 顺序合成无损 PNG 母版 W×(H×N) 并登记入资产库
      */
-    private function maybeSynthesizeDetailPageMaster(string $taskNo, int $tenantId, bool $force = false): bool
+    private function maybeSynthesizeDetailPageMaster(string $taskNo, int $tenantId, bool $force = false, ?string &$createdMasterAbs = null): bool
     {
         if (!function_exists('imagecreatetruecolor') || !function_exists('imagecreatefromstring')) {
             return false;
@@ -1544,7 +1583,10 @@ class TaskQueueService
             $decodedSlices[] = $src;
             $packedSubIds[(int)$r['subtask_id']] = true;
         }
-        if (empty($decodedSlices)) {
+        if (empty($decodedSlices) || ($force && count($decodedSlices) < count($results))) {
+            foreach ($decodedSlices as $src) {
+                imagedestroy($src);
+            }
             return false;
         }
 
@@ -1599,7 +1641,7 @@ class TaskQueueService
         }
 
         $dateDir = date('Y/m/d');
-        $verSuffix = $force ? ('_v' . time()) : '';
+        $verSuffix = $force ? ('_v' . bin2hex(random_bytes(4))) : '';
         $masterKey = "tenant_{$tenantId}/{$dateDir}/generated/{$taskNo}/detail_master_{$targetW}x{$totalH}{$verSuffix}.png";
         $masterAbs = $storage->getAbsolutePath($masterKey);
         $masterDir = dirname($masterAbs);
@@ -1611,6 +1653,7 @@ class TaskQueueService
         if (!$savedOk || !is_file($masterAbs)) {
             return false;
         }
+        $createdMasterAbs = $masterAbs;
 
         $masterAsset = $storage->registerGeneratedFile(
             $tenantId,
