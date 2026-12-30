@@ -130,7 +130,7 @@
           <div
             v-for="(r, idx) in activeTask.results"
             :key="r.id"
-            class="w-full max-w-[460px] bg-white overflow-hidden"
+            class="w-full max-w-[460px] shrink-0 bg-white overflow-hidden"
             :class="previewMode === 'seamless' ? '' : 'rounded-lg shadow-xs border border-[#E8EAF0]'"
           >
             <el-image
@@ -141,7 +141,7 @@
               fit="cover"
               class="w-full block"
             />
-            <div v-if="previewMode === 'split'" class="px-3 py-2 bg-[#FAFBFD] border-t border-[#E8EAF0] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div v-if="previewMode === 'split'" class="min-h-[38px] px-3 py-2 bg-[#FAFBFD] border-t border-[#E8EAF0] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span class="text-[#5B6275] font-medium min-w-0 truncate">
                 第 {{ (r.seq_index ?? Number(idx)) + 1 }} 屏 · {{ r.slot_label || '详情切片' }}
                 <span v-if="r.width && r.height" class="text-[#9096A5] ml-1">{{ r.width }}×{{ r.height }}</span>

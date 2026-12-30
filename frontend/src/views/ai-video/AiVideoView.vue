@@ -404,23 +404,32 @@
                 class="p-3.5 rounded-xl border border-[#E8EAF0] bg-[#FAFBFD] hover:border-[#3E5BFF]/40 transition space-y-2.5 cursor-pointer"
                 @click="activeTask = item"
               >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0 flex-1">
-                    <span class="text-xs font-semibold text-[#1A1D24] truncate">{{ item.title || item.task_no }}</span>
-                    <el-tag size="small" effect="plain" class="max-w-[140px] min-w-0">
-                      <span class="block truncate" :title="modelDisplayName(item.model_code)">{{ modelDisplayName(item.model_code) }}</span>
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <span
+                      class="text-xs font-semibold text-[#1A1D24] min-w-0 flex-1 truncate"
+                      :title="item.title || item.task_no"
+                    >
+                      {{ item.title || item.task_no }}
+                    </span>
+                    <div class="flex items-center gap-2 text-[11px] shrink-0" @click.stop>
+                      <button class="text-[#3E5BFF] hover:underline whitespace-nowrap" @click="reuseVideoPrompt(item)">编辑</button>
+                      <button
+                        v-if="item.status === 'failed'"
+                        class="text-amber-600 hover:underline whitespace-nowrap"
+                        @click="retryVideoTask(item.task_no)"
+                      >
+                        重试
+                      </button>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <el-tag size="small" effect="plain" class="max-w-[180px] overflow-hidden">
+                      <span class="block max-w-full truncate" :title="modelDisplayName(item.model_code)">
+                        {{ modelDisplayName(item.model_code) }}
+                      </span>
                     </el-tag>
                     <el-tag size="small" :type="statusType(item.status)" class="shrink-0">{{ statusLabel(item.status) }}</el-tag>
-                  </div>
-                  <div class="flex items-center gap-2 text-[11px] shrink-0" @click.stop>
-                    <button class="text-[#3E5BFF] hover:underline" @click="reuseVideoPrompt(item)">编辑</button>
-                    <button
-                      v-if="item.status === 'failed'"
-                      class="text-amber-600 hover:underline"
-                      @click="retryVideoTask(item.task_no)"
-                    >
-                      重试
-                    </button>
                   </div>
                 </div>
 
